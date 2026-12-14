@@ -443,6 +443,12 @@ function Test-KokoroAudioMeasurement {
     # later differs in waveform but not in magnitude spectrum.
     $tone=Read-KokoroAudioBytes (New-KokoroAudioTestWave -Rate 24000 -Amplitude 0.5 -Frequency 220 -Seconds 1)
     $same=Compare-KokoroAudioData $tone $tone 'tone.wav' 'tone.wav' $null
+    if (-not [double]::IsFinite($same.ReferenceEnergy) -or $same.ReferenceEnergy -le 0 -or $same.ReferenceEnergy -ne $same.CandidateEnergy) {
+        throw 'STOP comparison: identical tones require equal nonzero signal energy.'
+    }
+    $quiet=Read-KokoroAudioBytes (New-KokoroAudioTestWave -Rate 24000 -Amplitude 0 -Seconds 1)
+    $silentPair=Compare-KokoroAudioData $quiet $quiet 'quiet.wav' 'quiet.wav' $null
+    if ($silentPair.ReferenceEnergy -ne 0 -or $silentPair.CandidateEnergy -ne 0) { throw 'STOP comparison: silence has nonzero energy.' }
     if (-not [double]::IsPositiveInfinity($same.WaveformSnrDb) -or $same.LogSpectralDistanceDb -ne 0 -or $same.MelCepstralDistortionDb -ne 0 -or $same.F0RmseCents -ne 0 -or
         [Math]::Abs($same.ReferenceF0MeanHz/220-1) -gt 0.005) { throw 'STOP comparison: a tone against itself is not exact, or its f0 is not 220 Hz.' }
     $shifted=Compare-KokoroAudioData $tone (Read-KokoroAudioBytes (New-KokoroAudioTestWave -Rate 24000 -Amplitude 0.5 -Frequency 220 -Seconds 1 -Phase ([Math]::PI/2))) 'tone.wav' 'shifted.wav' $null
@@ -459,6 +465,8 @@ class KokoroAudioResolution {
     [double]$SpectralConvergence
 }
 class KokoroAudioComparison {
+    [double]$ReferenceEnergy
+    [double]$CandidateEnergy
     [string]$Reference
     [string]$Candidate
     [double]$Seconds
@@ -737,7 +745,12 @@ function Compare-KokoroAudioData {
     $result=[KokoroAudioComparison]::new(); $result.Reference=$ReferenceName; $result.Candidate=$CandidateName; $result.Seconds=$count/[double]$rate
     $snr={ param([double]$Signal,[double]$Residual) if ($Residual -le 0) { [double]::PositiveInfinity } else { 10*[Math]::Log10($Signal/$Residual) } }
     # Waveform: SNR at zero lag, and the lag (within 20 ms) of greatest cross-correlation.
-    $signal=0.0; $residual=0.0; for ($n=0; $n -lt $count; $n++) { $signal+=$a[$n]*$a[$n]; $d=$a[$n]-$b[$n]; $residual+=$d*$d }
+    $signal=0.0; $candidateSignal=0.0; $residual=0.0
+    for ($n=0; $n -lt $count; $n++) {
+        $signal+=$a[$n]*$a[$n]; $candidateSignal+=$b[$n]*$b[$n]
+        $d=$a[$n]-$b[$n]; $residual+=$d*$d
+    }
+    $result.ReferenceEnergy=$signal; $result.CandidateEnergy=$candidateSignal
     $result.WaveformSnrDb=& $snr $signal $residual
     $maxLag=[int]($rate*0.02); $xc=[double[]]::new(2*$maxLag+1); $kernels.Correlate.Invoke($a,$b,$maxLag,$xc)
     $result.BestLagSamples=[Array]::IndexOf($xc,[Linq.Enumerable]::Max($xc))-$maxLag

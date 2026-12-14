@@ -330,7 +330,7 @@ try {
         if ($prepared) {
             if ($pack['FloatSynthesis'] -or $pack['AlbertPacked128']) { throw 'Incompatible prepared speech settings.' }
             Import-Module ([IO.Path]::Combine($root, 'Kokoro.ProsodyBank.psm1'))
-            Assert-KokoroControlArrays $pack['Controls']
+            if ($pack['Controls'] -isnot [Collections.IDictionary]) { throw 'Missing prepared speech controls.' }
         }
         $lines.Add("SpeechProsody=$prosody PackSHA256=$packHash")
         $frontRoot = [IO.Path]::Combine($hostFiles, 'kokoro-frontend')
@@ -355,7 +355,11 @@ try {
             $read = { param([string]$Name) , [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, $Name)) }
             $decoderTables = & $read 'decoder-tables.bin'; $decoderWeights = & $read 'decoder-weights.bin'; $coefficients = & $read 'decoder-coefficients.bin'
             $generatorTables = & $read 'tables.bin'; $generatorWeights = & $read 'weights.bin'
-            $text = [IO.File]::ReadAllText([IO.Path]::Combine($dir, 'speech-text.txt')).Trim()
+            $textBytes = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'speech-text.txt'))
+            if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($textBytes)) -cne $pack['TextSHA256']) {
+                throw 'Speech text differs from the staged request.'
+            }
+            $text = [Text.Encoding]::UTF8.GetString($textBytes).Trim()
             $wave = [IO.Path]::Combine($dir, 'speech.wav'); if ([IO.File]::Exists($wave)) { [IO.File]::Delete($wave) }
             $speechPcm = $null; $speechHash = $null; $allOk = $true
             for ($run = 0; $run -lt $runs; $run++) {
@@ -419,7 +423,15 @@ try {
                 $totalMs = $total.Elapsed.TotalMilliseconds
                 if (-not $pack['FloatSynthesis']) {
                     $encoderStages = 0
-                    foreach ($stage in (& $port { $profile | Where-Object Kind -In 'FrontEndStage','TextEncoderTotal' })) {
+                    foreach ($stage in (& $port { $profile })) {
+                        if ($stage.Kind -notin 'FrontEndStage','TextEncoderTotal') {
+                            # The encoder can delegate its three convolutions to the host port.
+                            if ($prepared -and ($stage.Kind -notin 'DirectConvolution','Convolution' -or
+                                $stage.Stage -notin 'cnn.0.0','cnn.1.0','cnn.2.0')) {
+                                throw "Unexpected prepared operator: $($stage.Kind) $($stage.Stage)"
+                            }
+                            continue
+                        }
                         if ($stage.Kind -eq 'TextEncoderTotal') { $encoderStages++ }
                         if ($prepared -and $stage.Kind -eq 'FrontEndStage') { throw "Unexpected prediction stage: $($stage.Stage)" }
                         $lines.Add("SpeechStage Run=$run Stage=$($stage.Stage) Ms=$($stage.Milliseconds.ToString('F2', $inv))")

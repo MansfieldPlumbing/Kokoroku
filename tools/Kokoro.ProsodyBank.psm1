@@ -200,61 +200,88 @@ function New-KokoroProsodyBank {
 function Get-KokoroSpeechArguments {
     param([Parameter(Mandatory)][string]$Phonemes,
           [Parameter(Mandatory)][string]$SuppliedPhonemes,
-          [Parameter(Mandatory)][int[]]$SuppliedDurations,
-          [Parameter(Mandatory)][float[]]$SuppliedF0,
-          [Parameter(Mandatory)][float[]]$SuppliedN)
+          [Parameter(Mandatory)][Collections.IList]$SuppliedDurations,
+          [Parameter(Mandatory)][Collections.IList]$SuppliedF0,
+          [Parameter(Mandatory)][Collections.IList]$SuppliedN)
     if (-not [string]::Equals($Phonemes,$SuppliedPhonemes,[StringComparison]::Ordinal)) {
         throw 'Prepared prosody belongs to a different pronunciation.'
     }
-    [long]$frames = 0
-    foreach ($duration in $SuppliedDurations) {
-        if ($duration -lt 1) { throw 'Every padded token needs at least one duration frame.' }
-        $frames += $duration
-    }
-    if ($SuppliedF0.Length -ne 2*$frames -or $SuppliedN.Length -ne 2*$frames) {
-        throw 'Prepared F0 and N must each contain two ticks per duration frame.'
-    }
-    for ($i = 0; $i -lt $SuppliedF0.Length; $i++) {
-        if (-not [float]::IsFinite($SuppliedF0[$i]) -or -not [float]::IsFinite($SuppliedN[$i])) {
-            throw "Nonfinite speech control at tick $i."
-        }
-    }
+    Assert-KokoroControlArrays $PSBoundParameters
     # A parameter splat into the existing Invoke-OfflineSpeech contract.
-    @{SuppliedDurations=$SuppliedDurations; SuppliedF0=$SuppliedF0; SuppliedN=$SuppliedN}
+    @{SuppliedDurations=[int[]]$SuppliedDurations; SuppliedF0=[float[]]$SuppliedF0; SuppliedN=[float[]]$SuppliedN}
 }
 
 # Inspect the original numeric objects before PowerShell can round durations,
 # accept a scalar as an array or convert a missing F0 sample to zero.
 function Assert-KokoroControlArrays([Collections.IDictionary]$Controls) {
     if ($null -eq $Controls) { throw 'Missing speech controls.' }
+    [long]$frames = 0
     foreach ($key in 'SuppliedDurations','SuppliedF0','SuppliedN') {
         $values = $Controls[$key]
-        if ($values -isnot [array] -or $values.Rank -ne 1 -or $values.Length -eq 0) { throw "Expected a nonempty vector for $key." }
+        if ($values -isnot [Collections.IList] -or ($values -is [array] -and $values.Rank -ne 1) -or $values.Count -eq 0) {
+            throw "Expected a nonempty vector for $key."
+        }
+        if ($key -ne 'SuppliedDurations' -and $values.Count -ne 2*$frames) {
+            throw "Expected two ticks per duration frame for $key."
+        }
         foreach ($value in $values) {
-            if ($value -is [int] -or $value -is [long]) { continue }
-            if ($key -ne 'SuppliedDurations' -and ($value -is [float] -or $value -is [double])) { continue }
-            throw "Invalid numeric type in $key."
+            $integer = $value -is [int] -or $value -is [long]
+            if ($key -eq 'SuppliedDurations') {
+                if (-not $integer -or $value -lt 1 -or $value -gt [int]::MaxValue) { throw 'Expected a positive Int32 duration.' }
+                $frames += $value
+                continue
+            }
+            if (-not $integer -and $value -isnot [float] -and $value -isnot [double]) { throw "Invalid numeric type in $key." }
+            $sample = [float]$value
+            if (-not [float]::IsFinite($sample) -or ($sample -eq 0 -and [double]$value -ne 0)) {
+                throw "Nonfinite or underflowing float32 sample in $key."
+            }
         }
     }
 }
 
-function Assert-KokoroSpeechRuns([object[]]$Rows, [int]$Runs, [int]$Ticks) {
+function Assert-KokoroSpeechRuns([object[]]$Rows, [int]$Runs, [int]$Ticks, [string[]]$StageLines) {
     if ($Rows.Count -ne $Runs) { throw 'Incomplete speech receipt.' }
+    if ($null -eq $StageLines -or $StageLines.Length -ne 2*$Runs) { throw 'Incomplete prepared frontend timings.' }
+    $encoder = [double[]]::new($Runs)
+    $validation = [double[]]::new($Runs)
+    [Array]::Fill[double]($encoder,-1)
+    [Array]::Fill[double]($validation,-1)
+    foreach ($line in $StageLines) {
+        $parts = $line.Split(' ')
+        if ($parts.Length -ne 4 -or $parts[0] -cne 'SpeechStage' -or -not $parts[1].StartsWith('Run=',[StringComparison]::Ordinal) -or
+            -not $parts[3].StartsWith('Ms=',[StringComparison]::Ordinal)) { throw 'Malformed speech stage.' }
+        $run = [int]::Parse($parts[1].Substring(4),[Globalization.NumberStyles]::None,[Globalization.CultureInfo]::InvariantCulture)
+        $ms = [double]::Parse($parts[3].Substring(3),[Globalization.NumberStyles]::Float,[Globalization.CultureInfo]::InvariantCulture)
+        if ($run -ge $Runs -or -not [double]::IsFinite($ms) -or $ms -lt 0) { throw 'Invalid speech stage measurement.' }
+        switch -CaseSensitive ($parts[2]) {
+            'Stage=text_encoder' { $target = $encoder }
+            'Stage=control_validation' { $target = $validation }
+            default { throw "Unexpected prepared stage: $line" }
+        }
+        if ($target[$run] -ge 0) { throw "Duplicate speech stage: $line" }
+        $target[$run] = $ms
+    }
     for ($i=0; $i -lt $Runs; $i++) {
         $row=$Rows[$i]
         if ($row.Run -ne $i -or $row.Ticks -ne $Ticks) { throw "Unexpected speech run or tick count at $i." }
         $digest=[string]$row.PcmSHA256
         if ($digest.Length -ne 64 -or $digest -cne $Rows[0].PcmSHA256) { throw "Missing or inconsistent PCM digest at $i." }
         $null=[Convert]::FromHexString($digest)
+        $row | Add-Member -NotePropertyName TextEncoderMs -NotePropertyValue $encoder[$i]
+        $row | Add-Member -NotePropertyName ControlValidationMs -NotePropertyValue $validation[$i]
     }
 }
 
 # Both writers emit mono float32 with a 44-byte header. The audio comparator
 # measures only the common prefix, so a truncated file cannot pass on SNR.
 function Assert-KokoroPreparedAudio([long]$ReferenceBytes,[long]$PhoneBytes,[int]$Ticks,
-    [bool]$Identical,[double]$WaveformSnrDb,[double]$MinimumSnrDb) {
+    [bool]$Identical,[double]$WaveformSnrDb,[double]$MinimumSnrDb,[double]$ReferenceEnergy,[double]$PhoneEnergy) {
     if ($Ticks -le 0 -or $ReferenceBytes -ne (44L + 1200L*$Ticks) -or $PhoneBytes -ne $ReferenceBytes) {
         throw 'Unexpected prepared WAV length.'
+    }
+    if (-not [double]::IsFinite($ReferenceEnergy) -or -not [double]::IsFinite($PhoneEnergy) -or $ReferenceEnergy -le 0 -or $PhoneEnergy -le 0) {
+        throw 'Prepared speech must have finite nonzero signal energy in both renders.'
     }
     if (-not $Identical -and (-not $MinimumSnrDb -or -not ($WaveformSnrDb -ge $MinimumSnrDb))) {
         throw "Prepared audio differs from the host reference (waveform SNR $WaveformSnrDb dB)."
