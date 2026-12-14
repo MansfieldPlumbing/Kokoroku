@@ -2085,10 +2085,12 @@ function Invoke-KokoroPhoneSpeech {
     if((Get-FileHash -LiteralPath $driverPath).Hash -cne $driverReceipt.AssemblySha256){throw 'Compiled English phonemizer integrity mismatch.'}
     $phonemize=[Reflection.Assembly]::LoadFrom($driverPath).GetType('CoreDriver',$true).GetMethod('Run').CreateDelegate([Func[string,object]])
     # The host front end compiles the numeric kernels the phone loads prebuilt, and gives this text's tick count.
-    $port=New-Module -Name KokoroPhoneSpeechHost -ArgumentList (Join-Path $Root 'tools/Invoke-KokoroPrecomputedDecoder.ps1'),(Join-Path $out 'port'),8 -ScriptBlock {
-        param([string]$Reference,[string]$Output,[int]$WorkerThreads) . $Reference -Mode Library -OutputDirectory $Output -Threads $WorkerThreads; Export-ModuleMember -Function Invoke-OfflineSpeech,Write-OfflineWave }
+    $port=New-Module -Name KokoroPhoneSpeechHost -ArgumentList (Join-Path $Root 'tools/Invoke-KokoroPrecomputedDecoder.ps1'),(Join-Path $out 'port'),8,$prepared -ScriptBlock {
+        param([string]$Reference,[string]$Output,[int]$WorkerThreads,[bool]$RequireControls) . $Reference -Mode Library -OutputDirectory $Output -Threads $WorkerThreads -SuppliedProsodyOnly:$RequireControls; Export-ModuleMember -Function Invoke-OfflineSpeech,Write-OfflineWave }
     try {
-        $phonemes=[string]$phonemize.Invoke($Text).KokoroPhones; if(-not $phonemes){throw 'The phonemizer gave no phonemes for this text.'}
+        $pronunciation=$phonemize.Invoke($Text)
+        if (-not $pronunciation.Complete) { throw 'Host phonemizer left unresolved input.' }
+        $phonemes=[string]$pronunciation.KokoroPhones; if(-not $phonemes){throw 'The phonemizer gave no phonemes for this text.'}
         if ($prepared) {
             Import-Module (Join-Path $Root 'tools/Kokoro.ProsodyBank.psm1')
             $controls = Get-KokoroSpeechArguments -Phonemes $phonemes -SuppliedPhonemes $SuppliedPhonemes -SuppliedDurations $SuppliedDurations -SuppliedF0 $SuppliedF0 -SuppliedN $SuppliedN

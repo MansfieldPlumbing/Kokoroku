@@ -123,7 +123,8 @@ param(
     [switch] $VectorLstmRecurrence,
     [switch] $ReuseText,
     [ValidateRange(1,65536)][int] $TextPreparationCapacity = 1,
-    [switch] $h
+    [switch] $h,
+    [switch] $SuppliedProsodyOnly
 )
 
 # A token sequence is a value: two are equal when every token is equal. It keeps its own copy of the tokens, so a
@@ -1745,6 +1746,9 @@ function Test-OfflineNode([string] $NodeName, [float[]] $InputValues) {
 }
 
 function Read-OfflineWeight([string] $Name) {
+    if ($SuppliedProsodyOnly -and -not $Name.StartsWith('text_encoder.module.', [StringComparison]::Ordinal)) {
+        throw "Unexpected model weight in supplied-prosody frontend: $Name"
+    }
     if ($weightCache.ContainsKey($Name)) { return , $weightCache[$Name] }
     $tensor = $checkpoint.Tensors[$Name]
     if ($null -eq $tensor -or $tensor.DType -cne 'float32') { throw "Missing/non-FP32 weight: $Name" }
@@ -3055,6 +3059,7 @@ function Invoke-OfflineAlbertResidualNorm([float[]]$Projection,[float[]]$Residua
 }
 
 function Invoke-OfflineAlbert([int[]] $Ids) {
+    if ($SuppliedProsodyOnly) { throw 'ALBERT is disabled for supplied prosody.' }
     # transformers AlbertModel as used by stock CustomAlbert: one shared layer applied 12 times.
     $p = 'bert.module.'; $layer = $p + 'encoder.albert_layer_groups.0.albert_layers.0.'; $t = $Ids.Length
     $x = $upstreamMath::AlbertEmbeddings($Ids, (Read-OfflineWeight ($p + 'embeddings.word_embeddings.weight')),
@@ -3192,6 +3197,9 @@ function Invoke-OfflineSpeech {
     # With -SuppliedF0 every control is supplied. Without it, -SuppliedDurations (and -SuppliedN) replace the predictor's
     # durations (and N) while its F0 branch runs on those durations.
     $supplied = $null -ne $SuppliedF0
+    if ($SuppliedProsodyOnly -and (-not $supplied -or -not $SkipDecoder -or $null -ne $SuppliedFeatures)) {
+        throw 'This frontend requires supplied prosody and stops at the aligned text encoding.'
+    }
     # Retain exact token preparations up to the caller's capacity, keyed by the token sequence
     # (OfflineTokenSequence compares complete sequences). Experiments bypass it.
     $reuse = $ReuseText -and $null -eq $TensorObservationSink -and -not $RecomputeText -and -not $supplied -and $null -eq $script:OfflineAlbertTrace -and $null -eq $script:OfflineAlbertFormat

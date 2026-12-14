@@ -333,9 +333,9 @@ try {
         $clock = [Diagnostics.Stopwatch]::StartNew()
         Import-Module ([IO.Path]::Combine($root, 'Kokoro.CaptureKernels.psm1'))
         $phonemize = [Reflection.Assembly]::LoadFrom([IO.Path]::Combine($frontRoot, 'build/prebuilt/Phonemizer.dll')).GetType('CoreDriver', $true).GetMethod('Run').CreateDelegate([Func[string,object]])
-        $port = New-Module -Name KokoroSpeechFrontEnd -ArgumentList ([IO.Path]::Combine($frontRoot, 'tools/Invoke-KokoroPrecomputedDecoder.ps1')), ([IO.Path]::Combine($frontRoot, 'build/speech-port')), 8, ([IO.Path]::Combine($frontRoot, 'build/prebuilt/Kokoro.OfflineRender.dll')), ([bool]$pack['AlbertPacked128']) -ScriptBlock {
-            param([string] $Reference, [string] $Output, [int] $WorkerThreads, [string] $Prebuilt, [bool] $Packed128)
-            . $Reference -Mode Library -OutputDirectory $Output -Threads $WorkerThreads -CompiledAssembly $Prebuilt -AlbertPacked128:$Packed128
+        $port = New-Module -Name KokoroSpeechFrontEnd -ArgumentList ([IO.Path]::Combine($frontRoot, 'tools/Invoke-KokoroPrecomputedDecoder.ps1')), ([IO.Path]::Combine($frontRoot, 'build/speech-port')), 8, ([IO.Path]::Combine($frontRoot, 'build/prebuilt/Kokoro.OfflineRender.dll')), ([bool]$pack['AlbertPacked128']), $prepared -ScriptBlock {
+            param([string] $Reference, [string] $Output, [int] $WorkerThreads, [string] $Prebuilt, [bool] $Packed128, [bool] $RequireControls)
+            . $Reference -Mode Library -OutputDirectory $Output -Threads $WorkerThreads -CompiledAssembly $Prebuilt -AlbertPacked128:$Packed128 -SuppliedProsodyOnly:$RequireControls
             Export-ModuleMember -Function Invoke-OfflineSpeech, Write-OfflineWave }
         $lines.Add("SpeechLoadMs=$($clock.Elapsed.TotalMilliseconds.ToString('F1', $inv))")
         # The decoder's library under its own name beside the generator's, on a second handle of this session.
@@ -353,7 +353,11 @@ try {
             $speechPcm = $null; $speechHash = $null; $allOk = $true
             for ($run = 0; $run -lt $runs; $run++) {
                 $total = [Diagnostics.Stopwatch]::StartNew()
-                $clock.Restart(); $phonemes = [string]$phonemize.Invoke($text).KokoroPhones; $phonemizeMs = $clock.Elapsed.TotalMilliseconds
+                $clock.Restart()
+                $pronunciation = $phonemize.Invoke($text)
+                if (-not $pronunciation.Complete -or -not $pronunciation.KokoroPhones) { throw 'Phone phonemizer left unresolved input.' }
+                $phonemes = [string]$pronunciation.KokoroPhones
+                $phonemizeMs = $clock.Elapsed.TotalMilliseconds
                 if ($pack['FloatSynthesis']) {
                     $clock.Restart()
                     $floatSpeech = Invoke-OfflineSpeech -Phonemes $phonemes -Voice $pack.Voice
