@@ -319,20 +319,27 @@ try {
         # DSP, both packed by Kokoro.CaptureKernels.psm1 as the host renderer packs them. speech-pack.json (written by
         # Invoke-KokoroPhoneSpeech) holds the decoder job's layout, the units and the noise seed; the text is in
         # speech-text.txt. Every run times each stage; run 0 writes speech.wav and later runs must give the same PCM.
-        $pack = [IO.File]::ReadAllText([IO.Path]::Combine($dir, 'speech-pack.json')) | ConvertFrom-Json -AsHashtable
-        $prosody = if ($pack.ContainsKey('Prosody')) { $pack.Prosody } else { 'Stock' }
-        if ($prosody -cnotin 'Stock','Prepared') { throw 'Unsupported phone speech prosody.' }
+        $packBytes = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'speech-pack.json'))
+        $packHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($packBytes))
+        if ($kv['SpeechPackSHA256'] -cne $packHash) { throw 'Stale or damaged speech pack.' }
+        $pack = [Text.Encoding]::UTF8.GetString($packBytes) | ConvertFrom-Json -AsHashtable
+        $prosody = $pack['Prosody']
+        if ($prosody -isnot [string] -or $prosody -cnotin 'Stock','Prepared') { throw 'Unsupported phone speech prosody.' }
         $prepared = $prosody -ceq 'Prepared'
         $controls = @{}
         if ($prepared) {
             if ($pack['FloatSynthesis'] -or $pack['AlbertPacked128']) { throw 'Incompatible prepared speech settings.' }
             Import-Module ([IO.Path]::Combine($root, 'Kokoro.ProsodyBank.psm1'))
+            Assert-KokoroControlArrays $pack['Controls']
         }
-        $lines.Add("SpeechProsody=$prosody")
+        $lines.Add("SpeechProsody=$prosody PackSHA256=$packHash")
         $frontRoot = [IO.Path]::Combine($hostFiles, 'kokoro-frontend')
         $clock = [Diagnostics.Stopwatch]::StartNew()
         Import-Module ([IO.Path]::Combine($root, 'Kokoro.CaptureKernels.psm1'))
-        $phonemize = [Reflection.Assembly]::LoadFrom([IO.Path]::Combine($frontRoot, 'build/prebuilt/Phonemizer.dll')).GetType('CoreDriver', $true).GetMethod('Run').CreateDelegate([Func[string,object]])
+        $driverPath = [IO.Path]::Combine($frontRoot, 'build/prebuilt/Phonemizer.dll')
+        $driverHash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($driverPath)))
+        if ($driverHash -cne $pack['DriverSHA256']) { throw 'Phone phonemizer integrity mismatch.' }
+        $phonemize = [Reflection.Assembly]::LoadFrom($driverPath).GetType('CoreDriver', $true).GetMethod('Run').CreateDelegate([Func[string,object]])
         $port = New-Module -Name KokoroSpeechFrontEnd -ArgumentList ([IO.Path]::Combine($frontRoot, 'tools/Invoke-KokoroPrecomputedDecoder.ps1')), ([IO.Path]::Combine($frontRoot, 'build/speech-port')), 8, ([IO.Path]::Combine($frontRoot, 'build/prebuilt/Kokoro.OfflineRender.dll')), ([bool]$pack['AlbertPacked128']), $prepared -ScriptBlock {
             param([string] $Reference, [string] $Output, [int] $WorkerThreads, [string] $Prebuilt, [bool] $Packed128, [bool] $RequireControls)
             . $Reference -Mode Library -OutputDirectory $Output -Threads $WorkerThreads -CompiledAssembly $Prebuilt -AlbertPacked128:$Packed128 -SuppliedProsodyOnly:$RequireControls
@@ -355,7 +362,7 @@ try {
                 $total = [Diagnostics.Stopwatch]::StartNew()
                 $clock.Restart()
                 $pronunciation = $phonemize.Invoke($text)
-                if (-not $pronunciation.Complete -or -not $pronunciation.KokoroPhones) { throw 'Phone phonemizer left unresolved input.' }
+                if (($prepared -and -not $pronunciation.Complete) -or -not $pronunciation.KokoroPhones) { throw 'Phone phonemizer left unresolved input.' }
                 $phonemes = [string]$pronunciation.KokoroPhones
                 $phonemizeMs = $clock.Elapsed.TotalMilliseconds
                 if ($pack['FloatSynthesis']) {
@@ -376,6 +383,8 @@ try {
                     if ($prepared) {
                         $controls = Get-KokoroSpeechArguments -Phonemes $phonemes -SuppliedPhonemes $pack.SuppliedPhonemes -SuppliedDurations $pack.Controls.SuppliedDurations -SuppliedF0 $pack.Controls.SuppliedF0 -SuppliedN $pack.Controls.SuppliedN
                     }
+                    $controlMs = $clock.Elapsed.TotalMilliseconds
+                    $clock.Restart()
                     $front = Invoke-OfflineSpeech -Phonemes $phonemes -Voice $pack.Voice -SkipDecoder @controls
                     $frontMs = $clock.Elapsed.TotalMilliseconds
                     if ($prepared -and ($null -ne $front.Bert -or $null -ne $front.BertEncoder -or $null -ne $front.DurationFeatures)) {
@@ -409,9 +418,15 @@ try {
                 }
                 $totalMs = $total.Elapsed.TotalMilliseconds
                 if (-not $pack['FloatSynthesis']) {
+                    $encoderStages = 0
                     foreach ($stage in (& $port { $profile | Where-Object Kind -In 'FrontEndStage','TextEncoderTotal' })) {
+                        if ($stage.Kind -eq 'TextEncoderTotal') { $encoderStages++ }
                         if ($prepared -and $stage.Kind -eq 'FrontEndStage') { throw "Unexpected prediction stage: $($stage.Stage)" }
                         $lines.Add("SpeechStage Run=$run Stage=$($stage.Stage) Ms=$($stage.Milliseconds.ToString('F2', $inv))")
+                    }
+                    if ($prepared) {
+                        if ($encoderStages -ne 1) { throw 'Prepared speech needs exactly one text encoder stage.' }
+                        $lines.Add("SpeechStage Run=$run Stage=control_validation Ms=$($controlMs.ToString('F2', $inv))")
                     }
                 }
                 if ($run -eq 0) { $speechHash = $hash; $speechPcm = $pcm; Write-OfflineWave $wave $pcm }

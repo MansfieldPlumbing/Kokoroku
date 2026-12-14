@@ -95,7 +95,10 @@ if ($CapturePcm) {
 }
 if ($ExpectedPcmSHA256) { [IO.File]::AppendAllText($spec, "ExpectedPcmSHA256=$ExpectedPcmSHA256`n") }
 if ($Serve) { [IO.File]::AppendAllText($spec, "Serve=True`n") }
-if ($Speech) { [IO.File]::AppendAllText($spec, "Speech=True`n") }
+if ($Speech) {
+    $speechHash = (Get-FileHash -LiteralPath $StageFiles['kokoro/generator-tail/speech-pack.json']).Hash
+    [IO.File]::AppendAllText($spec, "Speech=True`nSpeechPackSHA256=$speechHash`n")
+}
 $ready = if ($Serve) { '(?m)^(Listening|Passed)=' } else { '(?m)^Passed=' }
 if ($AttributeBuffers) { [IO.File]::AppendAllText($spec, "AttributeBuffers=True`n") }
 if ($ResidentPayloads) {

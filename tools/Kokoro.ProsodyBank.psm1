@@ -223,4 +223,42 @@ function Get-KokoroSpeechArguments {
     @{SuppliedDurations=$SuppliedDurations; SuppliedF0=$SuppliedF0; SuppliedN=$SuppliedN}
 }
 
-Export-ModuleMember -Function New-KokoroProsodyBank, Get-KokoroSpeechArguments
+# Inspect the original numeric objects before PowerShell can round durations,
+# accept a scalar as an array or convert a missing F0 sample to zero.
+function Assert-KokoroControlArrays([Collections.IDictionary]$Controls) {
+    if ($null -eq $Controls) { throw 'Missing speech controls.' }
+    foreach ($key in 'SuppliedDurations','SuppliedF0','SuppliedN') {
+        $values = $Controls[$key]
+        if ($values -isnot [array] -or $values.Rank -ne 1 -or $values.Length -eq 0) { throw "Expected a nonempty vector for $key." }
+        foreach ($value in $values) {
+            if ($value -is [int] -or $value -is [long]) { continue }
+            if ($key -ne 'SuppliedDurations' -and ($value -is [float] -or $value -is [double])) { continue }
+            throw "Invalid numeric type in $key."
+        }
+    }
+}
+
+function Assert-KokoroSpeechRuns([object[]]$Rows, [int]$Runs, [int]$Ticks) {
+    if ($Rows.Count -ne $Runs) { throw 'Incomplete speech receipt.' }
+    for ($i=0; $i -lt $Runs; $i++) {
+        $row=$Rows[$i]
+        if ($row.Run -ne $i -or $row.Ticks -ne $Ticks) { throw "Unexpected speech run or tick count at $i." }
+        $digest=[string]$row.PcmSHA256
+        if ($digest.Length -ne 64 -or $digest -cne $Rows[0].PcmSHA256) { throw "Missing or inconsistent PCM digest at $i." }
+        $null=[Convert]::FromHexString($digest)
+    }
+}
+
+# Both writers emit mono float32 with a 44-byte header. The audio comparator
+# measures only the common prefix, so a truncated file cannot pass on SNR.
+function Assert-KokoroPreparedAudio([long]$ReferenceBytes,[long]$PhoneBytes,[int]$Ticks,
+    [bool]$Identical,[double]$WaveformSnrDb,[double]$MinimumSnrDb) {
+    if ($Ticks -le 0 -or $ReferenceBytes -ne (44L + 1200L*$Ticks) -or $PhoneBytes -ne $ReferenceBytes) {
+        throw 'Unexpected prepared WAV length.'
+    }
+    if (-not $Identical -and (-not $MinimumSnrDb -or -not ($WaveformSnrDb -ge $MinimumSnrDb))) {
+        throw "Prepared audio differs from the host reference (waveform SNR $WaveformSnrDb dB)."
+    }
+}
+
+Export-ModuleMember -Function New-KokoroProsodyBank, Get-KokoroSpeechArguments, Assert-KokoroControlArrays, Assert-KokoroSpeechRuns, Assert-KokoroPreparedAudio

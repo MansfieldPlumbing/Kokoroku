@@ -2060,7 +2060,8 @@ function Invoke-KokoroPhoneSpeech {
         # capacity; longer text falls back) or Chunks (the layer job in overlap-save chunks). The reference is also
         # decoded on the other schedule and its x compared byte for byte.
         [ValidateSet('Spans','Chunks')][string]$DecoderSchedule='Spans',
-        [string]$SuppliedPhonemes,[int[]]$SuppliedDurations,[float[]]$SuppliedF0,[float[]]$SuppliedN)
+        [string]$SuppliedPhonemes,[int[]]$SuppliedDurations,[float[]]$SuppliedF0,[float[]]$SuppliedN,
+        [ValidateRange(1,200)][double]$MinimumPreparedSnrDb)
     $hostPreparation = [Diagnostics.Stopwatch]::StartNew()
     $prepared = $PSBoundParameters.ContainsKey('SuppliedPhonemes') -or $PSBoundParameters.ContainsKey('SuppliedDurations') -or
         $PSBoundParameters.ContainsKey('SuppliedF0') -or $PSBoundParameters.ContainsKey('SuppliedN')
@@ -2089,7 +2090,7 @@ function Invoke-KokoroPhoneSpeech {
         param([string]$Reference,[string]$Output,[int]$WorkerThreads,[bool]$RequireControls) . $Reference -Mode Library -OutputDirectory $Output -Threads $WorkerThreads -SuppliedProsodyOnly:$RequireControls; Export-ModuleMember -Function Invoke-OfflineSpeech,Write-OfflineWave }
     try {
         $pronunciation=$phonemize.Invoke($Text)
-        if (-not $pronunciation.Complete) { throw 'Host phonemizer left unresolved input.' }
+        if ($prepared -and -not $pronunciation.Complete) { throw 'Host phonemizer left unresolved input.' }
         $phonemes=[string]$pronunciation.KokoroPhones; if(-not $phonemes){throw 'The phonemizer gave no phonemes for this text.'}
         if ($prepared) {
             Import-Module (Join-Path $Root 'tools/Kokoro.ProsodyBank.psm1')
@@ -2130,6 +2131,7 @@ function Invoke-KokoroPhoneSpeech {
     [ordered]@{Voice='af_heart';Ticks=$ticks;DecoderCapacity=$(if($spans){$renderer.DecoderSpanCapacity}else{$renderer.Capacity});DecoderTiles=[int]$decoderLayout.Tiles;DecoderInputBytes=[long]$decoderLayout.InputBytes
         FloatSynthesis=[bool]$FloatSynthesis;AlbertPacked128=[bool]$AlbertPacked128
         Prosody=$prosody;SuppliedPhonemes=$SuppliedPhonemes;Controls=$controls
+        DriverSHA256=$driverReceipt.AssemblySha256;RequestId=[Guid]::NewGuid().ToString('N')
         DecoderFramesOffset=[long]$decoderLayout.FramesOffset;DecoderCoefficientsOffset=[long]$(if($spans){$renderer.DecoderSpanLayout.Input.KmDeltas}else{$renderer.DecoderLayout.Input.KmDeltas});DecoderOutputBytes=[int]$decoderLayout.OutputBytes
         DecoderSchedule=$DecoderSchedule;DecoderDelayTicks=$(if($spans){[int]$decoderLayout.OutputDelayTicks}else{0})
         DecoderPcmOffset=[int]$decoderLayout.PcmOffset;DecoderSamples=[int]$decoderLayout.Samples;DecoderOutputOffset=[long]$decoderLayout.OutputOffset
@@ -2158,17 +2160,20 @@ function Invoke-KokoroPhoneSpeech {
     $receiptText=$lines -join "`n"
     if($receiptText -notmatch '(?m)^Passed=True\s*$' -or $receiptText -notmatch '(?m)^StartupRestored=True\s*$' -or $receiptText -notmatch '(?m)^SpeechPath=(\S+)'){ throw "Phone speech run failed: $(($lines | Select-Object -Last 4) -join ' | ')" }
     $phoneWave=$Matches[1]
-    if ($prepared -and $lines -cnotcontains 'SpeechProsody=Prepared') { throw 'Phone did not confirm prepared prosody.' }
+    $packHash=(Get-FileHash -LiteralPath (Join-Path $pack 'speech-pack.json')).Hash
+    if ($lines -cnotcontains "SpeechProsody=$prosody PackSHA256=$packHash") { throw 'Phone did not confirm the current speech pack.' }
     $speechRuns=@(foreach($line in $lines | Where-Object { $_ -like 'Speech Run=*' }){ $row=[ordered]@{}
         foreach($field in $line.Substring(7).Split(' ')){ $pair=$field.Split('=',2); $row[$pair[0]]=if($pair[0] -ceq 'PcmSHA256'){$pair[1]}else{[double]::Parse($pair[1],[Globalization.CultureInfo]::InvariantCulture)} }
         $row.RealTimeFactor = $row.TotalMs / ($ticks * 12.5)
         [pscustomobject]$row })
-    if ($prepared -and $speechRuns.Count -ne $Runs) { throw 'Incomplete prepared speech receipt.' }
+    if ($prepared) { Assert-KokoroSpeechRuns $speechRuns $Runs $ticks }
     Import-Module (Join-Path $Root 'tools/Kokoro.AudioMeasurement.psm1')
     $comparison=Compare-KokoroAudio -Reference $referenceWave -Candidate $phoneWave -ImageDirectory (Join-Path $out 'compare')
     $result=[pscustomobject]@{PSTypeName='Kokoro.PhoneSpeech';Text=$Text;Synthesis=$(if($FloatSynthesis){'Float'}else{'DSP'});Phonemes=$phonemes.Length;Ticks=$ticks;AudioSeconds=$ticks/80.0;Runs=$speechRuns
         LoadMs=$(if($receiptText -match '(?m)^SpeechLoadMs=(\S+)'){[double]$Matches[1]}); PhoneWave=$phoneWave;ReferenceWave=$referenceWave
-        Prosody=$prosody; IncludesProsodyProduction=(-not $prepared)
+        Prosody=$prosody; IncludesProsodyProduction=(-not $prepared); PackSHA256=$packHash
+        WaveIdentical=((Get-FileHash -LiteralPath $referenceWave).Hash -ceq (Get-FileHash -LiteralPath $phoneWave).Hash)
+        MinimumPreparedSnrDb=$MinimumPreparedSnrDb
         HostPreparationMs=$hostPreparation.Elapsed.TotalMilliseconds; ProbeWallMs=$probeWall.Elapsed.TotalMilliseconds; Seed=$renderer.Seed; Voice='af_heart'; AlbertPacked128=[bool]$AlbertPacked128
         ReferenceDecoderDspMs=$decoded.DspMs;ReferenceGeneratorDspMs=$rendering.DspMs;Comparison=$comparison
         DecoderSchedule=$DecoderSchedule;DecoderLibrarySHA256=$decoderEmission.LibrarySHA256;OtherSchedule=$otherSchedule;OtherDecoderDspMs=$(if($other){$other.DspMs})
@@ -2192,6 +2197,11 @@ function Invoke-KokoroPhoneSpeech {
     if ($null -eq $quality.Passed) { Write-Warning $quality.Reason }
     $receiptPath = Join-Path $out 'phone-speech.clixml'
     $result | Export-Clixml -LiteralPath $receiptPath -Depth 6
+    if ($prepared) {
+        try {
+            Assert-KokoroPreparedAudio (Get-Item -LiteralPath $referenceWave).Length (Get-Item -LiteralPath $phoneWave).Length $ticks $result.WaveIdentical $comparison.WaveformSnrDb $MinimumPreparedSnrDb
+        } catch { throw "$($_.Exception.Message) Receipt: $receiptPath" }
+    }
     if ($quality.Passed -eq $false) { throw "Phone audio failed the quality check. WAV: $phoneWave. Receipt: $receiptPath." }
     $result
 }
@@ -5060,6 +5070,10 @@ switch ($Command) {
     }
     'PhoneSpeech' {
         if (-not $Parameters -or -not $Parameters.Text) { throw 'PhoneSpeech needs -Parameters @{Text=<sentence>}.' }
+        if ($Parameters.Contains('SuppliedDurations') -or $Parameters.Contains('SuppliedF0') -or $Parameters.Contains('SuppliedN')) {
+            Import-Module (Join-Path $Root 'tools/Kokoro.ProsodyBank.psm1')
+            Assert-KokoroControlArrays $Parameters
+        }
         $speech = @{}; foreach ($k in $Parameters.Keys) { $speech[$k] = $Parameters[$k] }
         if ($OutputDirectory) { $speech.OutputDirectory = $OutputDirectory }
         if ($Reference) { $speech.QualityReference = $Reference }
