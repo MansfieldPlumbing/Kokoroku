@@ -195,4 +195,32 @@ function New-KokoroProsodyBank {
     } finally { $recordWriter.Dispose(); $records.Dispose(); $pitch.Dispose(); $noise.Dispose() }
 }
 
-Export-ModuleMember -Function New-KokoroProsodyBank
+# Bind a prepared performance to the exact pronunciation used by the live driver.
+# The renderer checks the padded token count after applying its own vocabulary.
+function Get-KokoroSpeechArguments {
+    param([Parameter(Mandatory)][string]$Phonemes,
+          [Parameter(Mandatory)][string]$SuppliedPhonemes,
+          [Parameter(Mandatory)][int[]]$SuppliedDurations,
+          [Parameter(Mandatory)][float[]]$SuppliedF0,
+          [Parameter(Mandatory)][float[]]$SuppliedN)
+    if (-not [string]::Equals($Phonemes,$SuppliedPhonemes,[StringComparison]::Ordinal)) {
+        throw 'Prepared prosody belongs to a different pronunciation.'
+    }
+    [long]$frames = 0
+    foreach ($duration in $SuppliedDurations) {
+        if ($duration -lt 1) { throw 'Every padded token needs at least one duration frame.' }
+        $frames += $duration
+    }
+    if ($SuppliedF0.Length -ne 2*$frames -or $SuppliedN.Length -ne 2*$frames) {
+        throw 'Prepared F0 and N must each contain two ticks per duration frame.'
+    }
+    for ($i = 0; $i -lt $SuppliedF0.Length; $i++) {
+        if (-not [float]::IsFinite($SuppliedF0[$i]) -or -not [float]::IsFinite($SuppliedN[$i])) {
+            throw "Nonfinite speech control at tick $i."
+        }
+    }
+    # A parameter splat into the existing Invoke-OfflineSpeech contract.
+    @{SuppliedDurations=$SuppliedDurations; SuppliedF0=$SuppliedF0; SuppliedN=$SuppliedN}
+}
+
+Export-ModuleMember -Function New-KokoroProsodyBank, Get-KokoroSpeechArguments

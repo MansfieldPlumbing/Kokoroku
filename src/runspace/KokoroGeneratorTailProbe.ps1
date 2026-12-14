@@ -320,6 +320,15 @@ try {
         # Invoke-KokoroPhoneSpeech) holds the decoder job's layout, the units and the noise seed; the text is in
         # speech-text.txt. Every run times each stage; run 0 writes speech.wav and later runs must give the same PCM.
         $pack = [IO.File]::ReadAllText([IO.Path]::Combine($dir, 'speech-pack.json')) | ConvertFrom-Json -AsHashtable
+        $prosody = if ($pack.ContainsKey('Prosody')) { $pack.Prosody } else { 'Stock' }
+        if ($prosody -cnotin 'Stock','Prepared') { throw 'Unsupported phone speech prosody.' }
+        $prepared = $prosody -ceq 'Prepared'
+        $controls = @{}
+        if ($prepared) {
+            if ($pack['FloatSynthesis'] -or $pack['AlbertPacked128']) { throw 'Incompatible prepared speech settings.' }
+            Import-Module ([IO.Path]::Combine($root, 'Kokoro.ProsodyBank.psm1'))
+        }
+        $lines.Add("SpeechProsody=$prosody")
         $frontRoot = [IO.Path]::Combine($hostFiles, 'kokoro-frontend')
         $clock = [Diagnostics.Stopwatch]::StartNew()
         Import-Module ([IO.Path]::Combine($root, 'Kokoro.CaptureKernels.psm1'))
@@ -359,7 +368,15 @@ try {
                     $lines.Add("FloatSynthesisMs=$($clock.Elapsed.TotalMilliseconds.ToString('F1', $inv)) Run=$run")
                 } else {
                     & $port { $profile.Clear() }
-                    $clock.Restart(); $front = Invoke-OfflineSpeech -Phonemes $phonemes -Voice $pack.Voice -SkipDecoder; $frontMs = $clock.Elapsed.TotalMilliseconds
+                    $clock.Restart()
+                    if ($prepared) {
+                        $controls = Get-KokoroSpeechArguments -Phonemes $phonemes -SuppliedPhonemes $pack.SuppliedPhonemes -SuppliedDurations $pack.Controls.SuppliedDurations -SuppliedF0 $pack.Controls.SuppliedF0 -SuppliedN $pack.Controls.SuppliedN
+                    }
+                    $front = Invoke-OfflineSpeech -Phonemes $phonemes -Voice $pack.Voice -SkipDecoder @controls
+                    $frontMs = $clock.Elapsed.TotalMilliseconds
+                    if ($prepared -and ($null -ne $front.Bert -or $null -ne $front.BertEncoder -or $null -ne $front.DurationFeatures)) {
+                        throw 'Unexpected stock prediction in prepared phone synthesis.'
+                    }
                     $speechTicks = 2 * [int](([int[]]$front.Durations | Measure-Object -Sum).Sum)
                     if ($speechTicks -ne [int]$pack.Ticks) { throw "The front end gave $speechTicks ticks; this generator library renders $($pack.Ticks)." }
                     $clock.Restart()
@@ -389,6 +406,7 @@ try {
                 $totalMs = $total.Elapsed.TotalMilliseconds
                 if (-not $pack['FloatSynthesis']) {
                     foreach ($stage in (& $port { $profile | Where-Object Kind -In 'FrontEndStage','TextEncoderTotal' })) {
+                        if ($prepared -and $stage.Kind -eq 'FrontEndStage') { throw "Unexpected prediction stage: $($stage.Stage)" }
                         $lines.Add("SpeechStage Run=$run Stage=$($stage.Stage) Ms=$($stage.Milliseconds.ToString('F2', $inv))")
                     }
                 }
