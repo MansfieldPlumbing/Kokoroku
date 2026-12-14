@@ -2,7 +2,7 @@
 .SYNOPSIS
 Offline float32 decoder/generator admission and precomputed-unit join experiment.
 .DESCRIPTION
-Numeric kernels are lowered through the unchanged frontend PSLowering pin.
+Host numeric kernels are lowered through the pinned PSC revision.
 No phone access. -h prints help. Admission precedes the render gates.
 .PARAMETER Mode
 Admit checks compiled SIMD workers; Nodes compares 25 dog intermediates;
@@ -55,6 +55,10 @@ Compare every boundary with an existing Speech receipt instead of rendering a se
 .PARAMETER Dense
 Vector uses packed double-precision SIMD for dense layers and independent recurrent direction workers.
 Scalar retains the original accumulation loops. Both preserve the same rounding boundaries.
+.PARAMETER ReferenceFrontEnd
+Use the original vector front-end kernels for comparison. AVX-512 hosts
+otherwise select the optimized ALBERT and predictor kernels automatically
+when no individual front-end tuning switches are specified.
 .PARAMETER ConvolutionTileFrames
 Maximum time tile in frames. Each phase reduces it to fit the declared active-cache budget.
 .PARAMETER SelectedUnits
@@ -94,6 +98,7 @@ param(
     [switch] $CompareConvolution,
     [string] $ReferenceSpeechDirectory = '',
     [ValidateSet('Vector','Scalar')][string] $Dense = 'Vector',
+    [switch] $AlbertPacked128,
     [ValidateRange(8,1024)][int] $ConvolutionTileFrames = 1024,
     [Collections.IDictionary] $SelectedUnits = $null,
     [Collections.IDictionary] $AlbertQuantization = $null,
@@ -103,6 +108,7 @@ param(
     [string] $CompiledAssembly = '',
     # Additional original voice-pack pins, supplied by the caller's verified catalog.
     [Collections.Generic.Dictionary[string,string]] $VoicePins = $null,
+    [switch] $ReferenceFrontEnd,
     [switch] $AlbertWideDense,
     [switch] $AlbertTiledDense,
     [switch] $AlbertRegisterDense,
@@ -648,6 +654,42 @@ class OfflineDenseWorker {
                     $s3 = [System.Runtime.Intrinsics.Vector256]::Add($s3, [System.Runtime.Intrinsics.Vector256]::Multiply($w, [System.Runtime.Intrinsics.Vector256]::Create([double]$this.Input[$xAt + 3 * $this.InputChannels + $i])))
                 }
                 $this.Store($s0, $block, $r); $this.Store($s1, $block, $r + 1); $this.Store($s2, $block, $r + 2); $this.Store($s3, $block, $r + 3)
+            }
+        }
+    }
+
+    # Keep the same four-output packing and accumulation order as Run. ARM64 lowers
+    # these two-double operations to AdvSIMD, with separate multiply and add.
+    [void] RunPacked128() {
+        for ($block = $this.FirstBlock; $block -lt $this.LastBlock; $block++) {
+            $blockBias = $this.Bias[$block]
+            for ($r = 0; $r -lt $this.Rows; $r += 4) {
+                $lo0 = [System.Runtime.Intrinsics.Vector256]::GetLower($blockBias)
+                $hi0 = [System.Runtime.Intrinsics.Vector256]::GetUpper($blockBias)
+                $lo1 = $lo0; $lo2 = $lo0; $lo3 = $lo0
+                $hi1 = $hi0; $hi2 = $hi0; $hi3 = $hi0
+                $xAt = $r * $this.InputChannels; $wAt = $block * $this.InputChannels
+                for ($i = 0; $i -lt $this.InputChannels; $i++) {
+                    $w = $this.Packed[$wAt + $i]
+                    $loWeight = [System.Runtime.Intrinsics.Vector256]::GetLower($w)
+                    $hiWeight = [System.Runtime.Intrinsics.Vector256]::GetUpper($w)
+                    $x0 = [System.Runtime.Intrinsics.Vector128]::Create([double]$this.Input[$xAt + $i])
+                    $lo0 = [System.Runtime.Intrinsics.Vector128]::Add($lo0, [System.Runtime.Intrinsics.Vector128]::Multiply($loWeight, $x0))
+                    $hi0 = [System.Runtime.Intrinsics.Vector128]::Add($hi0, [System.Runtime.Intrinsics.Vector128]::Multiply($hiWeight, $x0))
+                    $x1 = [System.Runtime.Intrinsics.Vector128]::Create([double]$this.Input[$xAt + $this.InputChannels + $i])
+                    $lo1 = [System.Runtime.Intrinsics.Vector128]::Add($lo1, [System.Runtime.Intrinsics.Vector128]::Multiply($loWeight, $x1))
+                    $hi1 = [System.Runtime.Intrinsics.Vector128]::Add($hi1, [System.Runtime.Intrinsics.Vector128]::Multiply($hiWeight, $x1))
+                    $x2 = [System.Runtime.Intrinsics.Vector128]::Create([double]$this.Input[$xAt + 2 * $this.InputChannels + $i])
+                    $lo2 = [System.Runtime.Intrinsics.Vector128]::Add($lo2, [System.Runtime.Intrinsics.Vector128]::Multiply($loWeight, $x2))
+                    $hi2 = [System.Runtime.Intrinsics.Vector128]::Add($hi2, [System.Runtime.Intrinsics.Vector128]::Multiply($hiWeight, $x2))
+                    $x3 = [System.Runtime.Intrinsics.Vector128]::Create([double]$this.Input[$xAt + 3 * $this.InputChannels + $i])
+                    $lo3 = [System.Runtime.Intrinsics.Vector128]::Add($lo3, [System.Runtime.Intrinsics.Vector128]::Multiply($loWeight, $x3))
+                    $hi3 = [System.Runtime.Intrinsics.Vector128]::Add($hi3, [System.Runtime.Intrinsics.Vector128]::Multiply($hiWeight, $x3))
+                }
+                $this.Store([System.Runtime.Intrinsics.Vector256]::Create($lo0, $hi0), $block, $r)
+                $this.Store([System.Runtime.Intrinsics.Vector256]::Create($lo1, $hi1), $block, $r + 1)
+                $this.Store([System.Runtime.Intrinsics.Vector256]::Create($lo2, $hi2), $block, $r + 2)
+                $this.Store([System.Runtime.Intrinsics.Vector256]::Create($lo3, $hi3), $block, $r + 3)
             }
         }
     }
@@ -1494,6 +1536,24 @@ class OfflineUpstreamMath {
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 if ($h) { Get-Help $PSCommandPath -Detailed; return }
+
+$frontEndTuning = 'AlbertWideDense', 'AlbertTiledDense', 'AlbertRegisterDense', 'AlbertWideInput',
+    'AlbertExpansionDense', 'AlbertFusedFfn', 'AlbertFfnTileRows', 'AlbertWideAttention',
+    'AlbertBlockedAttention', 'AlbertParallelGelu', 'VectorLstmProjection', 'VectorLstmRecurrence'
+if (-not $ReferenceFrontEnd -and $Dense -eq 'Vector' -and $null -eq $AlbertQuantization -and
+    [System.Runtime.Intrinsics.X86.Avx512F]::IsSupported -and
+    -not ($frontEndTuning | Where-Object { $PSBoundParameters.ContainsKey($_) })) {
+    $AlbertWideDense = $true
+    $AlbertRegisterDense = $true
+    $AlbertWideInput = $true
+    $AlbertExpansionDense = $true
+    $AlbertFusedFfn = $true
+    $AlbertWideAttention = $true
+    $AlbertBlockedAttention = $true
+    $VectorLstmProjection = $true
+    $VectorLstmRecurrence = $true
+}
+
 if ($Mode -eq 'Speech' -and [string]::IsNullOrWhiteSpace($Text)) { throw 'Speech requires Text.' }
 if ($CompareConvolution -and $Mode -ne 'Speech') { throw 'CompareConvolution requires Speech mode.' }
 if ($ReferenceSpeechDirectory -and $Mode -ne 'Speech') { throw 'ReferenceSpeechDirectory requires Speech mode.' }
@@ -1534,21 +1594,13 @@ if ($CompiledAssembly) {
     $admission = [pscustomobject]@{ SHA256 = (Get-FileHash -LiteralPath $dll).Hash; ClrOnlyAdmitted = $true }
 }
 else {
-    # The pinned single-file PSLowering compiler (as Invoke-HexagonDevelopment.ps1 pins it), cached under build/ by hash.
-    $loweringCommit = 'bb0f67a2bf16e54086c35ff96c0d8a5e523f0519'
-    $loweringHash = '6900FC735D5F463ECFDB0241B326D959CF7A8B8A252B56B1A7734F20D3BD9BD6'
-    $compiler = Join-Path $root "build/lowered-hexagon/compiler/$loweringHash/Export-LoweredAssembly.ps1"
-    if (-not [IO.File]::Exists($compiler)) {
-        $loweringBytes = (Invoke-WebRequest -Uri "https://raw.githubusercontent.com/MansfieldPlumbing/PSC/$loweringCommit/Export-LoweredAssembly.ps1" -UseBasicParsing).RawContentStream.ToArray()
-        if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($loweringBytes)) -cne $loweringHash) { throw 'Pinned PSLowering compiler hash mismatch.' }
-        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($compiler)); [IO.File]::WriteAllBytes($compiler, $loweringBytes)
-    }
-    if ((Get-FileHash -LiteralPath $compiler).Hash -cne $loweringHash) { throw 'Pinned compiler integrity mismatch.' }
+    . (Join-Path $PSScriptRoot 'Kokoro.PscCompiler.ps1')
+    $compiler = Get-KokoroPscCompiler -Root $root
     $dllDirectory = Join-Path $output $sourceHash
     [void][IO.Directory]::CreateDirectory($dllDirectory)
     $dll = Join-Path $dllDirectory 'Kokoro.OfflineRender.dll'
     if ([IO.File]::Exists($dll)) { throw 'Existing compiled artifact is immutable; choose a fresh output directory.' }
-    $null = & $compiler -SourcePath $PSCommandPath -ClassName OfflineConvolutionWorker -OutputPath $dll -Deterministic
+    $null = & $compiler -SourcePath $PSCommandPath -ClassName OfflineConvolutionWorker -DeclarationsOnly -OutputPath $dll -Deterministic
     $admission = & $compiler -Mode Inspect -AssemblyPath $dll
     if (-not $admission.ClrOnlyAdmitted) { throw 'Offline numeric kernels reference SMA.' }
     $assembly = [Reflection.Assembly]::LoadFrom($dll)
@@ -1947,7 +1999,7 @@ function Invoke-OfflineDecoder {
     param([float[]] $AsrValues, [float[]] $PitchCurve, [float[]] $EnergyCurve, [float[]] $AcousticStyle,
         [int[]] $TokenDurations, [ValidateSet('Live','Supplied')][string] $LevelMode = 'Live',
         [Collections.Generic.Dictionary[string,object]] $SuppliedLevels = $null,
-        [Action[object,float[],int,object[]]] $ObservationSink=$null)
+        [System.Action[object,float[],int,object[]]] $ObservationSink=$null)
     $previousDecoderSink=$script:OfflineDecoderObservationSink
     $script:OfflineDecoderObservationSink=$ObservationSink
     try {
@@ -2721,7 +2773,8 @@ function Invoke-OfflineLinear([float[]] $Rows, [int] $rowCount, [string] $Prefix
         }
         $weight = $script:OfflineFormatWeights[$cacheKey]
     }
-    if ($AlbertWideDense -and $Dense -eq 'Vector' -and $null -eq $script:OfflineAlbertFormat -and $Prefix.StartsWith('bert.module.',[StringComparison]::Ordinal) -and $bias.Length % 8 -eq 0 -and [System.Runtime.Intrinsics.X86.Avx512F]::IsSupported) {
+    $packed128 = $AlbertPacked128 -and $null -eq $script:OfflineAlbertFormat -and $Prefix.StartsWith('bert.module.', [StringComparison]::Ordinal)
+    if (!$packed128 -and $AlbertWideDense -and $Dense -eq 'Vector' -and $null -eq $script:OfflineAlbertFormat -and $Prefix.StartsWith('bert.module.',[StringComparison]::Ordinal) -and $bias.Length % 8 -eq 0 -and [System.Runtime.Intrinsics.X86.Avx512F]::IsSupported) {
         $values = Invoke-OfflineAlbertDense $Rows $rowCount $inputs $weight $bias $Prefix $PackedInput64
     } elseif ($Dense -eq 'Scalar') {
         $values = $upstreamMath::Linear($Rows, $rowCount, $inputs, $weight, $bias, $bias.Length)
@@ -2737,7 +2790,7 @@ function Invoke-OfflineLinear([float[]] $Rows, [int] $rowCount, [string] $Prefix
         $values = [float[]]::new($rowCount * $bias.Length)
         $blocks = [int][Math]::Ceiling($bias.Length / 4.0); $workerCount = [Math]::Min($Threads, $blocks)
         $running = [Collections.Generic.List[Threading.Tasks.Task]]::new(); $keepWorkers = [Collections.Generic.List[object]]::new()
-        $denseRun = $denseWorker.GetMethod('Run')
+        $denseRun = $denseWorker.GetMethod($(if ($packed128) { 'RunPacked128' } else { 'Run' }))
         for ($workerIndex = 0; $workerIndex -lt $workerCount; $workerIndex++) {
             $worker = [Activator]::CreateInstance($denseWorker)
             $worker.Input = $paddedRows; $worker.Packed = $packed.Weights; $worker.Bias = $packed.Bias; $worker.Output = $values
@@ -2899,9 +2952,9 @@ class OfflineAlbertFfnJob {
     [int] $TileRows
     [OfflineAlbertDenseJob] $Expand
     [OfflineAlbertDenseJob] $Contract
-    [Action[float[],int,int,double[]]] $Pack
-    [Action[OfflineAlbertDenseJob]] $ExpandRun
-    [Action[OfflineAlbertDenseJob]] $ContractRun
+    [System.Action[float[],int,int,double[]]] $Pack
+    [System.Action[OfflineAlbertDenseJob]] $ExpandRun
+    [System.Action[OfflineAlbertDenseJob]] $ContractRun
 }
 function New-OfflineAlbertFfnSlicePack([int]$TileRows=12) {
     $op=[Reflection.Emit.OpCodes];$dm=[Reflection.Emit.DynamicMethod]::new('PackAlbertFfnSlice',[void],[type[]]@([float[]],[int],[int],[double[]]),$true);$il=$dm.GetILGenerator()
@@ -2913,7 +2966,7 @@ function New-OfflineAlbertFfnSlicePack([int]$TileRows=12) {
     $il.Emit($op::Ldarg_3);$il.Emit($op::Ldloc,$dst);$il.Emit($op::Ldloc,$k);$il.Emit($op::Ldc_I4,$TileRows);$il.Emit($op::Mul);$il.Emit($op::Add);$il.Emit($op::Ldarg_0);$il.Emit($op::Ldloc,$src);$il.Emit($op::Ldloc,$k);$il.Emit($op::Add);$il.Emit($op::Ldelem_R4);$il.Emit($op::Conv_R8);$il.Emit($op::Stelem_R8)
     $il.Emit($op::Ldloc,$k);$il.Emit($op::Ldc_I4_1);$il.Emit($op::Add);$il.Emit($op::Stloc,$k);$il.Emit($op::Br,$kl);$il.MarkLabel($ke)
     $il.Emit($op::Ldloc,$r);$il.Emit($op::Ldc_I4_1);$il.Emit($op::Add);$il.Emit($op::Stloc,$r);$il.Emit($op::Br,$rl);$il.MarkLabel($re);$il.Emit($op::Ret)
-    return $dm.CreateDelegate([Action[float[],int,int,double[]]])
+    return $dm.CreateDelegate([System.Action[float[],int,int,double[]]])
 }
 function New-OfflineAlbertFfnWorker {
     $op=[Reflection.Emit.OpCodes];$job=[OfflineAlbertFfnJob];$dense=[OfflineAlbertDenseJob]
@@ -2923,12 +2976,12 @@ function New-OfflineAlbertFfnWorker {
     function LD([string]$n){$il.Emit($op::Ldloc,$loc[$n])};function ST([string]$n){$il.Emit($op::Stloc,$loc[$n])}
     $loop=$il.DefineLabel();$end=$il.DefineLabel();LD First;ST at;$il.MarkLabel($loop);LD at;LD Last;$il.Emit($op::Bge,$end)
     LD Last;LD at;$il.Emit($op::Sub);LD TileRows;$il.Emit($op::Call,[Math].GetMethod('Min',[type[]]@([int],[int])));ST rows
-    LD Pack;LD Input;LD at;LD rows;LD Expand;$il.Emit($op::Callvirt,$dense.GetProperty('Input64').GetMethod);$il.Emit($op::Callvirt,[Action[float[],int,int,double[]]].GetMethod('Invoke'))
+    LD Pack;LD Input;LD at;LD rows;LD Expand;$il.Emit($op::Callvirt,$dense.GetProperty('Input64').GetMethod);$il.Emit($op::Callvirt,[System.Action[float[],int,int,double[]]].GetMethod('Invoke'))
     LD Expand;LD rows;$il.Emit($op::Callvirt,$dense.GetProperty('Rows').SetMethod)
     LD Contract;LD rows;$il.Emit($op::Callvirt,$dense.GetProperty('Rows').SetMethod)
     LD Contract;LD at;$il.Emit($op::Callvirt,$dense.GetProperty('OutputRowOffset').SetMethod)
-    LD ExpandRun;LD Expand;$il.Emit($op::Callvirt,[Action[OfflineAlbertDenseJob]].GetMethod('Invoke'))
-    LD ContractRun;LD Contract;$il.Emit($op::Callvirt,[Action[OfflineAlbertDenseJob]].GetMethod('Invoke'))
+    LD ExpandRun;LD Expand;$il.Emit($op::Callvirt,[System.Action[OfflineAlbertDenseJob]].GetMethod('Invoke'))
+    LD ContractRun;LD Contract;$il.Emit($op::Callvirt,[System.Action[OfflineAlbertDenseJob]].GetMethod('Invoke'))
     LD at;LD rows;$il.Emit($op::Add);ST at;$il.Emit($op::Br,$loop);$il.MarkLabel($end);$il.Emit($op::Ret);return $dm
 }
 $script:OfflineAlbertSharedPack=$null;$script:OfflineAlbertFfnExpand=$null;$script:OfflineAlbertFfnContract=$null;$script:OfflineAlbertFfnWorker=$null;$script:OfflineAlbertFfnPack=$null
@@ -2949,8 +3002,8 @@ function Invoke-OfflineAlbertFusedFfn([float[]]$InputValues,[int]$Rows,[string]$
     $a=$script:OfflineAlbertDenseCache[$Layer+'ffn'];$b=$script:OfflineAlbertDenseCache[$Layer+'ffn_output']
     if($a.Item1.Length -ne 256*768 -or $a.Item2.Length -ne 256 -or $b.Item1.Length -ne 96*2048 -or $b.Item2.Length -ne 96){throw 'ALBERT FFN packed shape mismatch'}
     if($null -eq $script:OfflineAlbertFfnWorker){
-        $script:OfflineAlbertFfnExpand=(New-OfflineAlbertRegisterMethod -WideInput -TileRows 12 -Groups 2 -GeluPackedOutput).CreateDelegate([Action[OfflineAlbertDenseJob]])
-        $script:OfflineAlbertFfnContract=(New-OfflineAlbertRegisterMethod -WideInput -OutputOffset).CreateDelegate([Action[OfflineAlbertDenseJob]])
+        $script:OfflineAlbertFfnExpand=(New-OfflineAlbertRegisterMethod -WideInput -TileRows 12 -Groups 2 -GeluPackedOutput).CreateDelegate([System.Action[OfflineAlbertDenseJob]])
+        $script:OfflineAlbertFfnContract=(New-OfflineAlbertRegisterMethod -WideInput -OutputOffset).CreateDelegate([System.Action[OfflineAlbertDenseJob]])
         $script:OfflineAlbertFfnPack=New-OfflineAlbertFfnSlicePack;$script:OfflineAlbertFfnWorker=New-OfflineAlbertFfnWorker
     }
     $output=[float[]]::new($Rows*768);$tiles=[int][Math]::Ceiling($Rows/[double]$AlbertFfnTileRows);$count=[Math]::Min($Threads,$tiles);$tasks=[Threading.Tasks.Task[]]::new($count)
@@ -2991,7 +3044,7 @@ function New-OfflineAlbertResidualNorm {
         $il.Emit($op::Ldarg_0);LD idx;$il.Emit($op::Ldarg_0);LD idx;$il.Emit($op::Ldelem_R4);$il.Emit($op::Conv_R8);LD mean;$il.Emit($op::Sub);LD inv;$il.Emit($op::Mul)
         $il.Emit($op::Ldarg_3);LD c;$il.Emit($op::Ldelem_R4);$il.Emit($op::Conv_R8);$il.Emit($op::Mul);$il.Emit($op::Ldarg_S,[byte]4);LD c;$il.Emit($op::Ldelem_R4);$il.Emit($op::Conv_R8);$il.Emit($op::Add);$il.Emit($op::Conv_R4);$il.Emit($op::Stelem_R4)
     }
-    Inc r;$il.Emit($op::Br,$rl);$il.MarkLabel($re);$il.Emit($op::Ret);return $dm.CreateDelegate([Action[float[],float[],int,float[],float[]]])
+    Inc r;$il.Emit($op::Br,$rl);$il.MarkLabel($re);$il.Emit($op::Ret);return $dm.CreateDelegate([System.Action[float[],float[],int,float[],float[]]])
 }
 $script:OfflineAlbertResidualNorm=$null
 function Invoke-OfflineAlbertResidualNorm([float[]]$Projection,[float[]]$Residual,[int]$Rows,[string]$Prefix){
@@ -3115,10 +3168,10 @@ function Invoke-OfflineSpeech {
     param([Parameter(Mandatory)][string] $Phonemes, [string] $Voice = 'af_heart', [double] $Speed = 1, [switch] $SkipGenerator,
         [int[]] $SuppliedDurations = $null, [float[]] $SuppliedF0 = $null, [float[]] $SuppliedN = $null, [switch] $SkipDecoder,
         [float[]] $SuppliedFeatures = $null, [switch] $TraceResiduals, [string[]] $DropResiduals = @(), [scriptblock] $ResidualHook = $null,
-        [Action[Management.Automation.InvocationInfo,psvariable[]]] $ObservationSink=$null,
+        [System.Action[Management.Automation.InvocationInfo,psvariable[]]] $ObservationSink=$null,
         [switch] $RecomputeText,
-        [Action[object,float[],int,object[]]] $DecoderObservationSink=$null,
-        [Action[string,string,int,Array]] $TensorObservationSink=$null)
+        [System.Action[object,float[],int,object[]]] $DecoderObservationSink=$null,
+        [System.Action[string,string,int,Array]] $TensorObservationSink=$null)
     $previousObservationSink=$script:OfflineObservationSink
     $script:OfflineObservationSink=$ObservationSink
     $previousTensorSink=$script:OfflineTensorSink
@@ -3172,14 +3225,18 @@ function Invoke-OfflineSpeech {
     }
     $durationFeatures = $x
     if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke('predictor.duration_features', 'token,channel', $t, $x) }
-    $logits = Invoke-OfflineLinear (Invoke-OfflineLstm $durationFeatures $t 'predictor.module.lstm') $t 'predictor.module.duration_proj.linear_layer'
-    $durations = $upstreamMath::Durations($logits, $t, 50, $Speed)
-    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke('predictor.durations', 'token', $t, $durations) }
-    & $endStage 'predictor.duration' $t
     if ($null -ne $SuppliedDurations) {
         if ($SuppliedDurations.Length -ne $t) { throw "SuppliedDurations has $($SuppliedDurations.Length) values for $t token ids." }
-        $durations = [int[]]$SuppliedDurations
+        foreach ($duration in $SuppliedDurations) {
+            if ($duration -lt 1) { throw 'SuppliedDurations must contain positive frame counts.' }
+        }
+        $durations = $SuppliedDurations
+    } else {
+        $logits = Invoke-OfflineLinear (Invoke-OfflineLstm $durationFeatures $t 'predictor.module.lstm') $t 'predictor.module.duration_proj.linear_layer'
+        $durations = $upstreamMath::Durations($logits, $t, 50, $Speed)
     }
+    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke('predictor.durations', 'token', $t, $durations) }
+    & $endStage 'predictor.duration' $t
     $frames = 0; foreach ($duration in $durations) { $frames += $duration }
     if ($Dense -eq 'Scalar' -or $null -ne $script:OfflineTensorSink) {
         $aligned = $upstreamMath::ExpandChannels($durationFeatures, $t, 640, $durations)
@@ -3354,14 +3411,14 @@ function Invoke-OfflineJoinExperiment {
     $offsets = $experimentType.GetMethod('Offsets').CreateDelegate([Func[int[],int[]]])
     $encoderSlice = $experimentType.GetMethod('EncoderSlice').CreateDelegate([Func[short[],float[],int,int,int,float[]]])
     $halfSlice = $experimentType.GetMethod('HalfSlice').CreateDelegate([Func[ushort[],int,int,float[]]])
-    $copyFrames = $experimentType.GetMethod('CopyFrames').CreateDelegate([Action[float[],int,int,int,float[],int,int]])
-    $addMoments = $experimentType.GetMethod('AddTokenMoments').CreateDelegate([Action[double[],int,int,int,double[]]])
+    $copyFrames = $experimentType.GetMethod('CopyFrames').CreateDelegate([System.Action[float[],int,int,int,float[],int,int]])
+    $addMoments = $experimentType.GetMethod('AddTokenMoments').CreateDelegate([System.Action[double[],int,int,int,double[]]])
     $finishMoments = $experimentType.GetMethod('FinishMoments').CreateDelegate([Func[double[],int,double[]]])
-    $addLive = $experimentType.GetMethod('AddLiveLevels').CreateDelegate([Action[double[],double[]]])
+    $addLive = $experimentType.GetMethod('AddLiveLevels').CreateDelegate([System.Action[double[],double[]]])
     $averageLevels = $experimentType.GetMethod('AverageLevels').CreateDelegate([Func[double[],int,double[]]])
     $levelErrors = $experimentType.GetMethod('LevelErrors').CreateDelegate([Func[double[],double[],int,double[]]])
     $windows = $experimentType.GetMethod('Windows').CreateDelegate([Func[int[],int,float[]]])
-    $addWindow = $experimentType.GetMethod('AddWindowedUnit').CreateDelegate([Action[float[],int,int,int,float[],float[],int]])
+    $addWindow = $experimentType.GetMethod('AddWindowedUnit').CreateDelegate([System.Action[float[],int,int,int,float[],float[],int]])
     $joinMetrics = $experimentType.GetMethod('JoinMetrics').CreateDelegate([Func[float[],int[],double[]]])
     # Verify half conversion against the existing runtime on all 65,536 encodings
     # that represent finite half values; this is data-format admission, not fitting.

@@ -15,29 +15,23 @@ function Initialize-KokoroTextEncoder {
     $checkpointHash = '496DBA118D1A58F5F3DB2EFC88DBDC216E0483FC89FE6E47EE1F2C53F18AD1E4'
     if ((Get-FileHash -LiteralPath $CheckpointPath).Hash -cne $checkpointHash) { throw 'Checkpoint integrity mismatch.' }
     $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
-    # The pinned single-file PSLowering compiler (as Invoke-HexagonDevelopment.ps1 pins it), cached under build/ by hash.
-    $loweringCommit = 'bb0f67a2bf16e54086c35ff96c0d8a5e523f0519'
-    $loweringHash = '6900FC735D5F463ECFDB0241B326D959CF7A8B8A252B56B1A7734F20D3BD9BD6'
-    $compiler = Join-Path $root "build/lowered-hexagon/compiler/$loweringHash/Export-LoweredAssembly.ps1"
-    if (-not [IO.File]::Exists($compiler)) {
-        $loweringBytes = (Invoke-WebRequest -Uri "https://raw.githubusercontent.com/MansfieldPlumbing/PSLowering/$loweringCommit/Export-LoweredAssembly.ps1" -UseBasicParsing).RawContentStream.ToArray()
-        if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($loweringBytes)) -cne $loweringHash) { throw 'Pinned PSLowering compiler hash mismatch.' }
-        [void][IO.Directory]::CreateDirectory([IO.Path]::GetDirectoryName($compiler)); [IO.File]::WriteAllBytes($compiler, $loweringBytes)
-    }
-    if ((Get-FileHash -LiteralPath $compiler).Hash -cne $loweringHash) { throw 'Compiler integrity mismatch.' }
+    . (Join-Path $PSScriptRoot 'Kokoro.PscCompiler.ps1')
     $source = Join-Path $root 'src/frontend/Kokoro.TextEncoder.ps1'
     $sourceHash = (Get-FileHash -LiteralPath $source).Hash
-    $directory = Join-Path $root "build/frontend/encoder/$sourceHash/$loweringCommit"
+    $directory = Join-Path $root "build/frontend/encoder/$sourceHash/$KokoroPscCommit"
     [void][IO.Directory]::CreateDirectory($directory)
     $dll = Join-Path $directory 'Kokoro.TextEncoder.dll'; $digestPath = $dll + '.sha256'
     if (-not (Test-Path -LiteralPath $dll)) {
-        $null = & $compiler -SourcePath $source -ClassName KokoroTextEncoder -OutputPath $dll -Deterministic
+        $compiler = Get-KokoroPscCompiler -Root $root
+        $null = & $compiler -SourcePath $source -ClassName KokoroTextEncoder -DeclarationsOnly -OutputPath $dll -Deterministic
         [IO.File]::WriteAllText($digestPath, (Get-FileHash -LiteralPath $dll).Hash)
     }
     if (-not (Test-Path -LiteralPath $digestPath) -or (Get-FileHash -LiteralPath $dll).Hash -cne [IO.File]::ReadAllText($digestPath)) { throw 'Compiled encoder integrity mismatch.' }
-    $admission = & $compiler -Mode Inspect -AssemblyPath $dll
-    if (-not $admission.ClrOnlyAdmitted -or $admission.AssemblyReferences.Count -ne 1 -or $admission.AssemblyReferences[0] -cne 'System.Private.CoreLib') { throw 'Encoder is not CoreLib-only.' }
-    $assembly = [Reflection.Assembly]::LoadFrom($dll); $type = $assembly.GetType('KokoroTextEncoder', $true)
+    $assembly = [Reflection.Assembly]::LoadFrom($dll)
+    $references = @($assembly.GetReferencedAssemblies() | ForEach-Object Name)
+    if ($references.Count -ne 1 -or $references[0] -cne 'System.Private.CoreLib') { throw 'Encoder is not CoreLib-only.' }
+    $admission = [pscustomobject]@{ AssemblyPath = $dll; SHA256 = [IO.File]::ReadAllText($digestPath); AssemblyReferences = $references; SmaReferenced = $false; ClrOnlyAdmitted = $true }
+    $type = $assembly.GetType('KokoroTextEncoder', $true)
     $engine = [Activator]::CreateInstance($type)
     $fold = $type.GetMethod('FoldWeightNorm').CreateDelegate([Func[float[],float[],float[]]])
     $maxError = $type.GetMethod('MaxError').CreateDelegate([Func[float[],float[],float]])

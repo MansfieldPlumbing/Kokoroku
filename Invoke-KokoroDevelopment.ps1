@@ -2054,12 +2054,13 @@ function Invoke-KokoroGeneratorScore {
 function Invoke-KokoroPhoneSpeech {
     param([Parameter(Mandatory)][string]$Text,[string]$OutputDirectory,[string]$Soc='SM8550',[string]$Package='dev.mansfieldplumbing.kokoro',[ValidateRange(1,20)][int]$Runs=3,
         # The voice bases (a decoder constants table, DecoderVoiceBase; generator constants, VoiceBase); by default the newest under build/.
-        [string]$DecoderBase,[string]$GeneratorBase,[string]$QualityReference,[switch]$FloatSynthesis,
+        [string]$DecoderBase,[string]$GeneratorBase,[string]$QualityReference,[switch]$FloatSynthesis,[switch]$AlbertPacked128,
         [string]$Phonemizer='build/phonemizer/english/driver/340D763896245937C41417BF7D3D197B6FE407AC750130B9299062E4D3152348-library-dll',
         # The decoder on the phone and in the reference: Spans (the span decoder in one job, up to the renderer's span
         # capacity; longer text falls back) or Chunks (the layer job in overlap-save chunks). The reference is also
         # decoded on the other schedule and its x compared byte for byte.
         [ValidateSet('Spans','Chunks')][string]$DecoderSchedule='Spans')
+    $hostPreparation = [Diagnostics.Stopwatch]::StartNew()
     $out=if($OutputDirectory){[IO.Path]::GetFullPath($OutputDirectory)}else{Join-Path $Build ('phone-speech-{0:yyyyMMddTHHmmss}' -f [DateTime]::UtcNow)}
     if(Test-Path -LiteralPath $out){throw "Output directory already exists: $out"}; [void][IO.Directory]::CreateDirectory($out)
     $newest={param([string]$Given,[string]$Wildcard,[string]$What)
@@ -2108,7 +2109,7 @@ function Invoke-KokoroPhoneSpeech {
     [IO.File]::WriteAllText((Join-Path $pack 'speech-text.txt'),$Text)
     $decoderLayout=$decoderEmission.Layout
     [ordered]@{Voice='af_heart';Ticks=$ticks;DecoderCapacity=$(if($spans){$renderer.DecoderSpanCapacity}else{$renderer.Capacity});DecoderTiles=[int]$decoderLayout.Tiles;DecoderInputBytes=[long]$decoderLayout.InputBytes
-        FloatSynthesis=[bool]$FloatSynthesis
+        FloatSynthesis=[bool]$FloatSynthesis;AlbertPacked128=[bool]$AlbertPacked128
         DecoderFramesOffset=[long]$decoderLayout.FramesOffset;DecoderCoefficientsOffset=[long]$(if($spans){$renderer.DecoderSpanLayout.Input.KmDeltas}else{$renderer.DecoderLayout.Input.KmDeltas});DecoderOutputBytes=[int]$decoderLayout.OutputBytes
         DecoderSchedule=$DecoderSchedule;DecoderDelayTicks=$(if($spans){[int]$decoderLayout.OutputDelayTicks}else{0})
         DecoderPcmOffset=[int]$decoderLayout.PcmOffset;DecoderSamples=[int]$decoderLayout.Samples;DecoderOutputOffset=[long]$decoderLayout.OutputOffset
@@ -2117,27 +2118,34 @@ function Invoke-KokoroPhoneSpeech {
         ConvertTo-Json -Depth 3 | Set-Content -LiteralPath (Join-Path $pack 'speech-pack.json') -Encoding utf8NoBOM
     # Files the phone loads besides the job's: the shared packing, the speech pack, and the front end in its repository layout.
     $revision='f3ff3571791e39611d31c381e3a41a3af07b4987'
-    $encoderSource=Join-Path $Root 'src/frontend/Kokoro.TextEncoder.ps1'; $encoderDirectory="build/frontend/encoder/$((Get-FileHash -LiteralPath $encoderSource).Hash)/bb0f67a2bf16e54086c35ff96c0d8a5e523f0519"
-    $compiler='build/lowered-hexagon/compiler/6900FC735D5F463ECFDB0241B326D959CF7A8B8A252B56B1A7734F20D3BD9BD6/Export-LoweredAssembly.ps1'
+    . (Join-Path $Root 'tools/Kokoro.PscCompiler.ps1')
+    $encoderSource=Join-Path $Root 'src/frontend/Kokoro.TextEncoder.ps1'
+    $encoderDirectory="build/frontend/encoder/$((Get-FileHash -LiteralPath $encoderSource).Hash)/$KokoroPscCommit"
     $stage=@{'kokoro/Kokoro.CaptureKernels.psm1'=(Join-Path $Root 'tools/Kokoro.CaptureKernels.psm1')
         'kokoro-frontend/build/prebuilt/Kokoro.OfflineRender.dll'=$kernelDll; 'kokoro-frontend/build/prebuilt/Phonemizer.dll'=$driverPath}
     foreach($name in 'decoder.so','decoder-tables.bin','decoder-weights.bin','decoder-coefficients.bin','speech-text.txt','speech-pack.json'){ $stage["kokoro/generator-tail/$name"]=Join-Path $pack $name }
-    foreach($relative in 'tools/Invoke-KokoroPrecomputedDecoder.ps1','tools/Kokoro.TextEncoder.psm1','src/frontend/Kokoro.TextEncoder.ps1','src/runspace/Torch.Checkpoint.psm1','lib/manifest.json',
-        "build/inputs/kokoro/$revision/kokoro-v1_0.pth","build/inputs/kokoro/$revision/config.json","build/inputs/kokoro/$revision/voices/af_heart.pt",$compiler,"$encoderDirectory/Kokoro.TextEncoder.dll","$encoderDirectory/Kokoro.TextEncoder.dll.sha256"){
+    foreach($relative in 'tools/Invoke-KokoroPrecomputedDecoder.ps1','tools/Kokoro.TextEncoder.psm1','tools/Kokoro.PscCompiler.ps1','src/frontend/Kokoro.TextEncoder.ps1','src/runspace/Torch.Checkpoint.psm1','lib/manifest.json',
+        "build/inputs/kokoro/$revision/kokoro-v1_0.pth","build/inputs/kokoro/$revision/config.json","build/inputs/kokoro/$revision/voices/af_heart.pt","$encoderDirectory/Kokoro.TextEncoder.dll","$encoderDirectory/Kokoro.TextEncoder.dll.sha256"){
         $local=Join-Path $Root $relative; if(-not (Test-Path -LiteralPath $local -PathType Leaf)){throw "Front-end file missing (run the host port once first): $relative"}
         $stage["kokoro-frontend/$relative"]=$local }
     Import-Evaluator
-    $lines=@(& (Join-Path $Root 'tools/Invoke-GeneratorTailProbe.ps1') -EmissionDirectory $generator.Emission.Directory -EmissionArtifact $generator.Emission -FixtureDirectory $pack -Soc $Soc -Runs $Runs -Package $Package -TimeoutSeconds 600 -Adb (Get-KokoroAdbClient) -Speech -StageFiles $stage 2>&1 | ForEach-Object { "$_" -split "`r?`n" })
+    $adb = Get-KokoroAdbClient
+    $hostPreparation.Stop()
+    $probeWall = [Diagnostics.Stopwatch]::StartNew()
+    $lines=@(& (Join-Path $Root 'tools/Invoke-GeneratorTailProbe.ps1') -EmissionDirectory $generator.Emission.Directory -EmissionArtifact $generator.Emission -FixtureDirectory $pack -Soc $Soc -Runs $Runs -Package $Package -TimeoutSeconds 600 -Adb $adb -Speech -StageFiles $stage 2>&1 | ForEach-Object { "$_" -split "`r?`n" })
+    $probeWall.Stop()
     $receiptText=$lines -join "`n"
     if($receiptText -notmatch '(?m)^Passed=True\s*$' -or $receiptText -notmatch '(?m)^StartupRestored=True\s*$' -or $receiptText -notmatch '(?m)^SpeechPath=(\S+)'){ throw "Phone speech run failed: $(($lines | Select-Object -Last 4) -join ' | ')" }
     $phoneWave=$Matches[1]
     $speechRuns=@(foreach($line in $lines | Where-Object { $_ -like 'Speech Run=*' }){ $row=[ordered]@{}
         foreach($field in $line.Substring(7).Split(' ')){ $pair=$field.Split('=',2); $row[$pair[0]]=if($pair[0] -ceq 'PcmSHA256'){$pair[1]}else{[double]::Parse($pair[1],[Globalization.CultureInfo]::InvariantCulture)} }
+        $row.RealTimeFactor = $row.TotalMs / ($ticks * 12.5)
         [pscustomobject]$row })
     Import-Module (Join-Path $Root 'tools/Kokoro.AudioMeasurement.psm1')
     $comparison=Compare-KokoroAudio -Reference $referenceWave -Candidate $phoneWave -ImageDirectory (Join-Path $out 'compare')
     $result=[pscustomobject]@{PSTypeName='Kokoro.PhoneSpeech';Text=$Text;Synthesis=$(if($FloatSynthesis){'Float'}else{'DSP'});Phonemes=$phonemes.Length;Ticks=$ticks;AudioSeconds=$ticks/80.0;Runs=$speechRuns
         LoadMs=$(if($receiptText -match '(?m)^SpeechLoadMs=(\S+)'){[double]$Matches[1]}); PhoneWave=$phoneWave;ReferenceWave=$referenceWave
+        HostPreparationMs=$hostPreparation.Elapsed.TotalMilliseconds; ProbeWallMs=$probeWall.Elapsed.TotalMilliseconds; Seed=$renderer.Seed; Voice='af_heart'; AlbertPacked128=[bool]$AlbertPacked128
         ReferenceDecoderDspMs=$decoded.DspMs;ReferenceGeneratorDspMs=$rendering.DspMs;Comparison=$comparison
         DecoderSchedule=$DecoderSchedule;DecoderLibrarySHA256=$decoderEmission.LibrarySHA256;OtherSchedule=$otherSchedule;OtherDecoderDspMs=$(if($other){$other.DspMs})
         ReferenceXSHA256=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([byte[]]$decoded.XCroutons))

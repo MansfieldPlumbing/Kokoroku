@@ -169,6 +169,8 @@ try {
         }
         $present = ((& $run @('shell', "run-as $Package sha256sum $destination 2>/dev/null || true")) -join '').Split(' ')[0]
         if ($present -eq $localHash) { continue }
+        $parent = $destination.Substring(0, $destination.LastIndexOf('/'))
+        $null = & $run @('shell', 'run-as', $Package, 'mkdir', '-p', $parent)
         $null = & $run @('push', $file[0], "$temp/$name")
         $existing = (& $run @('shell', "if run-as $Package test -f $destination; then echo yes; fi")) -join ''
         if ($existing -eq 'yes') { $null = & $run @('shell', "run-as $Package cp $destination $backup/$name"); $replaced.Add($destination) }
