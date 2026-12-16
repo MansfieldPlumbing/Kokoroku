@@ -1,0 +1,27 @@
+1 Exact Q8
+2 Exact Q8
+3 Exact Coverage-Q8
+4 Exact Q8
+5 Exact Coverage-Q8
+6 Exact Coverage-Q8
+7 Exact Q8
+8 Exact Q8
+9 Exact Q8
+10 Exact Coverage-Q8
+11 Exact Coverage-Q8
+12 Exact Coverage-Q8
+13 Exact Coverage-Q8
+14 Exact Coverage-Q8
+15 Exact Coverage-Q8
+16 Exact Coverage-Q8
+17 Exact Q8
+18 PhonemizerRejected �:UnsupportedSymbol|�:UnsupportedSymbol
+19 ChunkingRequired phoneme code units=1694
+20 Exact Coverage-Q8
+
+[32;1mName              [0m[32;1m Count[0m
+[32;1m----              [0m [32;1m-----[0m
+ChunkingRequired       1
+Exact                 18
+PhonemizerRejected     1
+

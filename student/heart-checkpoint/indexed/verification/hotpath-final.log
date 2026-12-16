@@ -1,0 +1,44 @@
+Init 1240.0659 ms
+Cold OOV (includes first lexical initialization) 1291.7659 ms; Loaded=True; Trained=False; exact phones
+PASS 1 score 124.04 -> 1.33 ms, field 58.57 -> 0.92 ms
+PASS 2 score 44.8 -> 1.37 ms, field 13.42 -> 2.03 ms
+PASS 3 score 71.7 -> 2.4 ms, field 14.38 -> 3.66 ms
+PASS 4 score 92.2 -> 2.74 ms, field 35.34 -> 4.51 ms
+PASS 5 score 224.76 -> 7.81 ms, field 60.36 -> 14.02 ms
+PASS 6 score 9.92 -> 0.76 ms, field 7.96 -> 1.2 ms
+PASS 7 score 8.66 -> 1.88 ms, field 6.92 -> 1.94 ms
+PASS 8 score 19 -> 0.74 ms, field 10.5 -> 1.89 ms
+PASS 9 score 11.73 -> 1.23 ms, field 9.09 -> 1 ms
+PASS 10 score 14.23 -> 1.31 ms, field 7.38 -> 1.9 ms
+PASS 11 score 19.26 -> 0.9 ms, field 8.02 -> 1.85 ms
+PASS 12 score 27.77 -> 0.82 ms, field 15.46 -> 3.18 ms
+PASS 13 score 62.38 -> 5.72 ms, field 44.38 -> 6.72 ms
+PASS 14 score 72.41 -> 3.5 ms, field 25.5 -> 7.01 ms
+PASS 15 score 75.28 -> 5.53 ms, field 31.26 -> 6.72 ms
+PASS 16 score 58.83 -> 4.37 ms, field 17.43 -> 4.73 ms
+PASS 17 score 25.3 -> 0.82 ms, field 29.07 -> 8.54 ms
+PASS 18 score 47.31 -> 1.02 ms, field 15.82 -> 4 ms
+PASS 19 score 42.4 -> 4.83 ms, field 25.89 -> 4.86 ms
+PASS 20 score 37.38 -> 0.95 ms, field 7.94 -> 3.15 ms
+PASS 21 score 16.49 -> 4.26 ms, field 9.98 -> 2.95 ms
+PASS 22 score 57.36 -> 2.3 ms, field 15.41 -> 2.47 ms
+PASS 23 score 32.26 -> 5.12 ms, field 11.25 -> 2.85 ms
+PASS 24 score 22.02 -> 1.9 ms, field 8.12 -> 2.09 ms
+PASS 25 score 10.22 -> 1.06 ms, field 3.63 -> 0.73 ms
+PASS 26 score 26.29 -> 1.22 ms, field 7.56 -> 0.99 ms
+PASS 27 score 13.69 -> 1.06 ms, field 7.44 -> 1.42 ms
+PASS 28 score 14.71 -> 1.23 ms, field 6.16 -> 2.12 ms
+PASS 29 score 17.69 -> 1.16 ms, field 6.93 -> 1.26 ms
+PASS 30 score 11.81 -> 0.97 ms, field 4.63 -> 0.88 ms
+PASS 31 score 13.59 -> 0.96 ms, field 5.11 -> 1.15 ms
+PASS 32 score 13.47 -> 1.06 ms, field 7.82 -> 2.01 ms
+PASS 33 score 21.94 -> 1.75 ms, field 11.97 -> 3.09 ms
+PASS 34 score 25.92 -> 1.18 ms, field 7.15 -> 2.29 ms
+PASS 35 score 14.4 -> 0.84 ms, field 5.03 -> 1.82 ms
+PASS 36 score 21.13 -> 0.97 ms, field 7.19 -> 2.88 ms
+PASS 37 score 14.84 -> 0.92 ms, field 8.25 -> 1.88 ms
+PASS 38 score 15.69 -> 1.01 ms, field 9.22 -> 1.94 ms
+PASS 39 score 15.64 -> 1.35 ms, field 9.96 -> 2.46 ms
+PASS 40 score 17.71 -> 0.75 ms, field 7.19 -> 2.2 ms
+Indexed: 222.45 seconds / 288.2155 ms = 771.82x
+Reference: 222.45 seconds / 1910.7544 ms = 116.42x

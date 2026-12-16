@@ -1,0 +1,47 @@
+1 PackedExact max ratio 30750 risk 0
+2 RangeRejected max ratio 50219.5 risk 41
+3 PackedExact max ratio 32556.9 risk 0
+4 RangeRejected max ratio 47508.3 risk 46
+5 RangeRejected max ratio 33513.5 risk 1
+6 PackedExact max ratio 32556.9 risk 0
+7 PackedExact max ratio 32556.9 risk 0
+8 PackedExact max ratio 32556.9 risk 0
+9 PackedExact max ratio 30750 risk 0
+10 PackedExact max ratio 32556.9 risk 0
+11 PackedExact max ratio 32556.9 risk 0
+12 PackedExact max ratio 32556.9 risk 0
+13 PackedExact max ratio 32556.9 risk 0
+14 RangeRejected max ratio 50219.5 risk 42
+15 PackedExact max ratio 32556.9 risk 0
+16 PackedExact max ratio 32261 risk 0
+17 PackedExact max ratio 32556.9 risk 0
+18 PackedExact max ratio 32556.9 risk 0
+19 PackedExact max ratio 32556.9 risk 0
+20 PackedExact max ratio 32556.9 risk 0
+21 PackedExact max ratio 32556.9 risk 0
+22 RangeRejected max ratio 35687.3 risk 1
+23 RangeRejected max ratio 50219.5 risk 41
+24 PackedExact max ratio 30750 risk 0
+25 PackedExact max ratio 32556.9 risk 0
+26 PackedExact max ratio 32556.9 risk 0
+27 PackedExact max ratio 30750 risk 0
+28 PackedExact max ratio 32556.9 risk 0
+29 RangeRejected max ratio 36511.5 risk 1
+30 PackedExact max ratio 32556.9 risk 0
+31 PackedExact max ratio 32556.9 risk 0
+32 RangeRejected max ratio 33184.8 risk 1
+33 RangeRejected max ratio 33591.7 risk 2
+34 PackedExact max ratio 32556.9 risk 0
+35 PackedExact max ratio 30750 risk 0
+36 PackedExact max ratio 32556.9 risk 0
+37 RangeRejected max ratio 39850.5 risk 1
+38 RangeRejected max ratio 50219.5 risk 41
+39 PackedExact max ratio 32556.9 risk 0
+40 PackedExact max ratio 32556.9 risk 0
+
+[32;1mName         [0m[32;1m Count[0m
+[32;1m----         [0m [32;1m-----[0m
+PackedExact      29
+RangeRejected    11
+
+Max code 50219.5158676378; total exact bytes 4674944
