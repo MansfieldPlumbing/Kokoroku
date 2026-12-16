@@ -1,0 +1,8 @@
+"Condition","Seconds","SpeechPeakDb","TailSibCount","TailSibWindow","AllSibCount","FieldHash","WaveHash","WavPath"
+"C0_ProcBaseline","1.675","-22.5","1","1.438..1.512 (-33.1dB, 6741Hz)","3","8EC839D88EBD","3B415B49089C","C:\Dev\Kokoroku-observer\build\causal-we-need-more-time\C0_ProcBaseline.wav"
+"C1_TeachDur_ProcF0N","1.75","-21.6","1","1.462..1.525 (-42.8dB, 6337Hz)","2","8963E71A039C","F33BD93866E3","C:\Dev\Kokoroku-observer\build\causal-we-need-more-time\C1_TeachDur_ProcF0N.wav"
+"C2_TeachProsody_ProcF","1.75","-21.1","0","NONE","1","2B85DEF5662D","5554328B8A9C","C:\Dev\Kokoroku-observer\build\causal-we-need-more-time\C2_TeachProsody_ProcF.wav"
+"C3_TeachF0_ProcDurN","1.675","-21.6","1","1.450..1.500 (-37.1dB, 7817Hz)","3","A44F9AD2EC9C","50BF9919635F","C:\Dev\Kokoroku-observer\build\causal-we-need-more-time\C3_TeachF0_ProcDurN.wav"
+"C4_TeachN_ProcDurF0","1.675","-22.4","0","NONE","2","AC8649B42066","16F73F7F8C93","C:\Dev\Kokoroku-observer\build\causal-we-need-more-time\C4_TeachN_ProcDurF0.wav"
+"C5_TeachField_ProcF0N","1.75","-18.7","0","NONE","1","9EE49B8F1BB2","B2238E8C80E3","C:\Dev\Kokoroku-observer\build\causal-we-need-more-time\C5_TeachField_ProcF0N.wav"
+"C6_TeachFull_Gen","1.75","-19","0","NONE","1","9EE49B8F1BB2","46B0561979C1","C:\Dev\Kokoroku-observer\build\causal-we-need-more-time\C6_TeachFull_Gen.wav"

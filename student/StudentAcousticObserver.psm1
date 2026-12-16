@@ -274,8 +274,420 @@ function New-StudentNacKernel {
     [Expression]::Lambda([Func[double[], int, int, double]], $body, [ParameterExpression[]]@($x, $len, $lag)).Compile()
 }
 
+class StudentAcousticFrameBatch {
+    [int]     $WinSamples
+    [int]     $HopSamples
+    [int]     $NFft
+    [double]  $BinHz
+    [double]  $WindowSeconds
+    [int]     $NacStep
+    [double]  $NacRate
+    [int]     $NacLen
+    [int]     $MinLag
+    [int]     $MaxLag
+    [double]  $MinF0Hz
+    [double]  $MaxF0Hz
+    [float[]] $Rms
+    [float[]] $Dbfs
+    [float[]] $Peak
+    [float[]] $CrestFactor
+    [int[]]   $ZeroCrossings
+    [float[]] $ZcrHz
+    [float[]] $DiffRatio
+    [float[]] $EstimatedF0Hz
+    [float[]] $Periodicity
+    [float[]] $BandLowRatio
+    [float[]] $BandMidRatio
+    [float[]] $BandHighRatio
+    [float[]] $BandSibilantRatio
+    [float[]] $BandMidHighRatio
+    [float[]] $SpectralCentroidHz
+    [float[]] $SpectralSpreadHz
+    [float[]] $SpectralFlatness
+    [float[]] $LogEnergyFluxDb
+    [float[]] $HighBandFluxDb
+    [float]   $SpeechPeakDbfs
+    [float]   $NoiseFloorDbfs
+}
+
+function New-StudentFrameBatchKernel {
+    $samples    = [Expression]::Parameter([float[]], 'samples')
+    $frameCount = [Expression]::Parameter([int], 'frameCount')
+    $hann       = [Expression]::Parameter([double[]], 'hann')
+    $cosT       = [Expression]::Parameter([double[]], 'cosT')
+    $sinT       = [Expression]::Parameter([double[]], 'sinT')
+    $fftFn      = [Expression]::Parameter([Action[double[], double[], double[], double[], int]], 'fftFn')
+    $nacFn      = [Expression]::Parameter([Func[double[], int, int, double]], 'nacFn')
+    $batch      = [Expression]::Parameter([StudentAcousticFrameBatch], 'batch')
+
+    $winSamples = [Expression]::Property($batch, 'WinSamples')
+    $hopSamples = [Expression]::Property($batch, 'HopSamples')
+    $nFft       = [Expression]::Property($batch, 'NFft')
+    $binHz      = [Expression]::Property($batch, 'BinHz')
+    $winSec     = [Expression]::Property($batch, 'WindowSeconds')
+    $nacStep    = [Expression]::Property($batch, 'NacStep')
+    $nacRate    = [Expression]::Property($batch, 'NacRate')
+    $nacLen     = [Expression]::Property($batch, 'NacLen')
+    $minLag     = [Expression]::Property($batch, 'MinLag')
+    $maxLag     = [Expression]::Property($batch, 'MaxLag')
+    $minF0Hz    = [Expression]::Property($batch, 'MinF0Hz')
+    $maxF0Hz    = [Expression]::Property($batch, 'MaxF0Hz')
+
+    # Local variables
+    $f = [Expression]::Variable([int], 'f')
+    $i = [Expression]::Variable([int], 'i')
+    $b = [Expression]::Variable([int], 'b')
+    $k = [Expression]::Variable([int], 'k')
+    $j = [Expression]::Variable([int], 'j')
+    $lag = [Expression]::Variable([int], 'lag')
+    $start = [Expression]::Variable([int], 'start')
+    $bins = [Expression]::Variable([int], 'bins')
+    $zc = [Expression]::Variable([int], 'zc')
+    $chosen = [Expression]::Variable([int], 'chosen')
+    $specBins = [Expression]::Variable([int], 'specBins')
+
+    $re = [Expression]::Variable([double[]], 're')
+    $im = [Expression]::Variable([double[]], 'im')
+    $nacBuf = [Expression]::Variable([double[]], 'nacBuf')
+    $corr = [Expression]::Variable([double[]], 'corr')
+
+    $mean = [Expression]::Variable([double], 'mean')
+    $sumSq = [Expression]::Variable([double], 'sumSq')
+    $peak = [Expression]::Variable([double], 'peak')
+    $diffSq = [Expression]::Variable([double], 'diffSq')
+    $prev = [Expression]::Variable([double], 'prev')
+    $raw = [Expression]::Variable([double], 'raw')
+    $av = [Expression]::Variable([double], 'av')
+    $d = [Expression]::Variable([double], 'd')
+    $rms = [Expression]::Variable([double], 'rms')
+    $dbfs = [Expression]::Variable([double], 'dbfs')
+    $crest = [Expression]::Variable([double], 'crest')
+    $diffRatio = [Expression]::Variable([double], 'diffRatio')
+    $zcrHz = [Expression]::Variable([double], 'zcrHz')
+    $totalPow = [Expression]::Variable([double], 'totalPow')
+    $lowPow = [Expression]::Variable([double], 'lowPow')
+    $midPow = [Expression]::Variable([double], 'midPow')
+    $highPow = [Expression]::Variable([double], 'highPow')
+    $sibPow = [Expression]::Variable([double], 'sibPow')
+    $midHighPow = [Expression]::Variable([double], 'midHighPow')
+    $centNum = [Expression]::Variable([double], 'centNum')
+    $logSum = [Expression]::Variable([double], 'logSum')
+    $p = [Expression]::Variable([double], 'p')
+    $freq = [Expression]::Variable([double], 'freq')
+    $centroid = [Expression]::Variable([double], 'centroid')
+    $spreadVar = [Expression]::Variable([double], 'spreadVar')
+    $df = [Expression]::Variable([double], 'df')
+    $spread = [Expression]::Variable([double], 'spread')
+    $arithMean = [Expression]::Variable([double], 'arithMean')
+    $geomMean = [Expression]::Variable([double], 'geomMean')
+    $flatness = [Expression]::Variable([double], 'flatness')
+    $high2kDb = [Expression]::Variable([double], 'high2kDb')
+    $fluxDb = [Expression]::Variable([double], 'fluxDb')
+    $highFluxDb = [Expression]::Variable([double], 'highFluxDb')
+    $prevLogRms = [Expression]::Variable([double], 'prevLogRms')
+    $prevHighDb = [Expression]::Variable([double], 'prevHighDb')
+    $speechPeakDb = [Expression]::Variable([double], 'speechPeakDb')
+    $noiseFloorDb = [Expression]::Variable([double], 'noiseFloorDb')
+    $estF0 = [Expression]::Variable([double], 'estF0')
+    $periodicity = [Expression]::Variable([double], 'periodicity')
+    $nMean = [Expression]::Variable([double], 'nMean')
+    $v = [Expression]::Variable([double], 'v')
+    $peakCorr = [Expression]::Variable([double], 'peakCorr')
+    $ca = [Expression]::Variable([double], 'ca')
+    $cb = [Expression]::Variable([double], 'cb')
+    $cc = [Expression]::Variable([double], 'cc')
+    $den = [Expression]::Variable([double], 'den')
+    $off = [Expression]::Variable([double], 'off')
+    $hz = [Expression]::Variable([double], 'hz')
+
+    $mAbs   = [Math].GetMethod('Abs', [Type[]]@([double]))
+    $mSqrt  = [Math].GetMethod('Sqrt', [Type[]]@([double]))
+    $mLog10 = [Math].GetMethod('Log10', [Type[]]@([double]))
+    $mLog   = [Math].GetMethod('Log', [Type[]]@([double]))
+    $mExp   = [Math].GetMethod('Exp', [Type[]]@([double]))
+    $mMax   = [Math].GetMethod('Max', [Type[]]@([double], [double]))
+    $mMin   = [Math].GetMethod('Min', [Type[]]@([double], [double]))
+    $mClear = [Array].GetMethod('Clear', [Type[]]@([Array], [int], [int]))
+
+    function C($val) { [Expression]::Constant($val) }
+    function ForRange($var, $lo, $hiExpr, $stmts) {
+        $brk = [Expression]::Label()
+        [Expression]::Block(
+            [Expression]::Assign($var, $lo),
+            [Expression]::Loop(
+                [Expression]::IfThenElse(
+                    [Expression]::LessThan($var, $hiExpr),
+                    [Expression]::Block(@($stmts) + @([Expression]::PostIncrementAssign($var))),
+                    [Expression]::Break($brk)
+                ),
+                $brk
+            )
+        )
+    }
+
+    $meanLoop = ForRange $i (C 0) $winSamples @(
+        [Expression]::AddAssign($mean, [Expression]::Convert([Expression]::ArrayIndex($samples, [Expression]::Add($start, $i)), [double]))
+    )
+
+    $winLoop = ForRange $i (C 0) $winSamples @(
+        [Expression]::Assign($raw, [Expression]::Convert([Expression]::ArrayIndex($samples, [Expression]::Add($start, $i)), [double])),
+        [Expression]::AddAssign($sumSq, [Expression]::Multiply($raw, $raw)),
+        [Expression]::Assign($av, [Expression]::Call($mAbs, $raw)),
+        [Expression]::IfThen([Expression]::GreaterThan($av, $peak), [Expression]::Assign($peak, $av)),
+        [Expression]::IfThen([Expression]::GreaterThan($i, (C 0)), [Expression]::Block(
+            [Expression]::IfThen(
+                [Expression]::OrElse(
+                    [Expression]::AndAlso([Expression]::GreaterThanOrEqual($raw, (C 0.0)), [Expression]::LessThan($prev, (C 0.0))),
+                    [Expression]::AndAlso([Expression]::LessThan($raw, (C 0.0)), [Expression]::GreaterThanOrEqual($prev, (C 0.0)))
+                ),
+                [Expression]::PostIncrementAssign($zc)
+            ),
+            [Expression]::Assign($d, [Expression]::Subtract($raw, $prev)),
+            [Expression]::AddAssign($diffSq, [Expression]::Multiply($d, $d))
+        )),
+        [Expression]::Assign($prev, $raw),
+        [Expression]::Assign([Expression]::ArrayAccess($re, $i), [Expression]::Multiply([Expression]::Subtract($raw, $mean), [Expression]::ArrayIndex($hann, $i)))
+    )
+
+    $specLoop = ForRange $b (C 1) $bins @(
+        [Expression]::Assign($p, [Expression]::Add(
+            [Expression]::Multiply([Expression]::ArrayIndex($re, $b), [Expression]::ArrayIndex($re, $b)),
+            [Expression]::Multiply([Expression]::ArrayIndex($im, $b), [Expression]::ArrayIndex($im, $b))
+        )),
+        [Expression]::Assign($freq, [Expression]::Multiply([Expression]::Convert($b, [double]), $binHz)),
+        [Expression]::AddAssign($totalPow, $p),
+        [Expression]::AddAssign($centNum, [Expression]::Multiply($freq, $p)),
+        [Expression]::AddAssign($logSum, [Expression]::Call($mLog, [Expression]::Call($mMax, $p, (C 1e-24)))),
+        [Expression]::PostIncrementAssign($specBins),
+        [Expression]::IfThenElse(
+            [Expression]::LessThan($freq, (C 1000.0)),
+            [Expression]::AddAssign($lowPow, $p),
+            [Expression]::IfThenElse(
+                [Expression]::LessThan($freq, (C 4000.0)),
+                [Expression]::AddAssign($midPow, $p),
+                [Expression]::AddAssign($highPow, $p)
+            )
+        ),
+        [Expression]::IfThen(
+            [Expression]::AndAlso([Expression]::GreaterThanOrEqual($freq, (C 5000.0)), [Expression]::LessThanOrEqual($freq, (C 10500.0))),
+            [Expression]::AddAssign($sibPow, $p)
+        ),
+        [Expression]::IfThen(
+            [Expression]::AndAlso([Expression]::GreaterThanOrEqual($freq, (C 2000.0)), [Expression]::LessThanOrEqual($freq, (C 4500.0))),
+            [Expression]::AddAssign($midHighPow, $p)
+        )
+    )
+
+    $spreadLoop = ForRange $b (C 1) $bins @(
+        [Expression]::Assign($p, [Expression]::Add(
+            [Expression]::Multiply([Expression]::ArrayIndex($re, $b), [Expression]::ArrayIndex($re, $b)),
+            [Expression]::Multiply([Expression]::ArrayIndex($im, $b), [Expression]::ArrayIndex($im, $b))
+        )),
+        [Expression]::Assign($df, [Expression]::Subtract([Expression]::Multiply([Expression]::Convert($b, [double]), $binHz), $centroid)),
+        [Expression]::AddAssign($spreadVar, [Expression]::Multiply([Expression]::Multiply($df, $df), $p))
+    )
+
+    $decimInner = ForRange $j (C 0) $nacStep @(
+        [Expression]::AddAssign($v, [Expression]::Convert([Expression]::ArrayIndex($samples, [Expression]::Add([Expression]::Add($start, [Expression]::Multiply($k, $nacStep)), $j)), [double]))
+    )
+    $decimLoop = ForRange $k (C 0) $nacLen @(
+        [Expression]::Assign($v, (C 0.0)),
+        $decimInner,
+        [Expression]::Assign([Expression]::ArrayAccess($nacBuf, $k), [Expression]::Divide($v, [Expression]::Convert($nacStep, [double]))),
+        [Expression]::AddAssign($nMean, [Expression]::ArrayIndex($nacBuf, $k))
+    )
+    $subMeanLoop = ForRange $k (C 0) $nacLen @(
+        [Expression]::SubtractAssign([Expression]::ArrayAccess($nacBuf, $k), $nMean)
+    )
+    $lagLoop = ForRange $lag ([Expression]::Subtract($minLag, (C 1))) ([Expression]::Add($maxLag, (C 2))) @(
+        [Expression]::Assign([Expression]::ArrayAccess($corr, $lag), [Expression]::Invoke($nacFn, $nacBuf, $nacLen, $lag)),
+        [Expression]::IfThen(
+            [Expression]::AndAlso(
+                [Expression]::AndAlso([Expression]::GreaterThanOrEqual($lag, $minLag), [Expression]::LessThanOrEqual($lag, $maxLag)),
+                [Expression]::GreaterThan([Expression]::ArrayIndex($corr, $lag), $peakCorr)
+            ),
+            [Expression]::Assign($peakCorr, [Expression]::ArrayIndex($corr, $lag))
+        )
+    )
+    $brkChoose = [Expression]::Label()
+    $chooseLoop = [Expression]::Block(
+        [Expression]::Assign($lag, $minLag),
+        [Expression]::Loop(
+            [Expression]::IfThenElse(
+                [Expression]::LessThanOrEqual($lag, $maxLag),
+                [Expression]::Block(
+                    [Expression]::IfThen(
+                        [Expression]::AndAlso(
+                            [Expression]::GreaterThanOrEqual([Expression]::ArrayIndex($corr, $lag), [Expression]::Multiply((C 0.9), $peakCorr)),
+                            [Expression]::AndAlso(
+                                [Expression]::GreaterThanOrEqual([Expression]::ArrayIndex($corr, $lag), [Expression]::ArrayIndex($corr, [Expression]::Subtract($lag, (C 1)))),
+                                [Expression]::GreaterThanOrEqual([Expression]::ArrayIndex($corr, $lag), [Expression]::ArrayIndex($corr, [Expression]::Add($lag, (C 1))))
+                            )
+                        ),
+                        [Expression]::Block([Expression]::Assign($chosen, $lag), [Expression]::Break($brkChoose))
+                    ),
+                    [Expression]::PostIncrementAssign($lag)
+                ),
+                [Expression]::Break($brkChoose)
+            ),
+            $brkChoose
+        )
+    )
+
+    $nacBlock = [Expression]::IfThen(
+        [Expression]::AndAlso([Expression]::GreaterThanOrEqual($rms, (C 0.002)), [Expression]::GreaterThan($maxLag, $minLag)),
+        [Expression]::Block(
+            [Expression]::Assign($nMean, (C 0.0)),
+            $decimLoop,
+            [Expression]::Assign($nMean, [Expression]::Divide($nMean, [Expression]::Convert($nacLen, [double]))),
+            $subMeanLoop,
+            [Expression]::Assign($peakCorr, (C (-1.0))),
+            $lagLoop,
+            [Expression]::IfThen([Expression]::GreaterThan($peakCorr, (C 0.0)), [Expression]::Block(
+                [Expression]::Assign($periodicity, $peakCorr),
+                [Expression]::Assign($chosen, (C 0)),
+                $chooseLoop,
+                [Expression]::IfThen([Expression]::GreaterThan($chosen, (C 0)), [Expression]::Block(
+                    [Expression]::Assign($ca, [Expression]::ArrayIndex($corr, [Expression]::Subtract($chosen, (C 1)))),
+                    [Expression]::Assign($cb, [Expression]::ArrayIndex($corr, $chosen)),
+                    [Expression]::Assign($cc, [Expression]::ArrayIndex($corr, [Expression]::Add($chosen, (C 1)))),
+                    [Expression]::Assign($den, [Expression]::Add([Expression]::Subtract($ca, [Expression]::Multiply((C 2.0), $cb)), $cc)),
+                    [Expression]::Assign($off, [Expression]::Condition(
+                        [Expression]::GreaterThan([Expression]::Call($mAbs, $den), (C 1e-12)),
+                        [Expression]::Call($mMax, (C (-0.5)), [Expression]::Call($mMin, (C 0.5), [Expression]::Divide([Expression]::Multiply((C 0.5), [Expression]::Subtract($ca, $cc)), $den))),
+                        (C 0.0)
+                    )),
+                    [Expression]::Assign($hz, [Expression]::Divide($nacRate, [Expression]::Add([Expression]::Convert($chosen, [double]), $off))),
+                    [Expression]::IfThen(
+                        [Expression]::AndAlso([Expression]::GreaterThanOrEqual($hz, $minF0Hz), [Expression]::LessThanOrEqual($hz, $maxF0Hz)),
+                        [Expression]::Assign($estF0, $hz)
+                    )
+                ))
+            ))
+        )
+    )
+
+    function SetOut($prop, $valExpr, $type) {
+        [Expression]::Assign([Expression]::ArrayAccess([Expression]::Property($batch, $prop), $f), [Expression]::Convert($valExpr, $type))
+    }
+
+    $frameLoop = ForRange $f (C 0) $frameCount @(
+        [Expression]::Assign($start, [Expression]::Multiply($f, $hopSamples)),
+        [Expression]::Assign($sumSq, (C 0.0)),
+        [Expression]::Assign($peak, (C 0.0)),
+        [Expression]::Assign($zc, (C 0)),
+        [Expression]::Assign($diffSq, (C 0.0)),
+        [Expression]::Assign($mean, (C 0.0)),
+        $meanLoop,
+        [Expression]::Assign($mean, [Expression]::Divide($mean, [Expression]::Convert($winSamples, [double]))),
+        [Expression]::Call($mClear, [Expression]::Convert($re, [Array]), (C 0), $nFft),
+        [Expression]::Call($mClear, [Expression]::Convert($im, [Array]), (C 0), $nFft),
+        [Expression]::Assign($prev, (C 0.0)),
+        $winLoop,
+        [Expression]::Assign($rms, [Expression]::Call($mSqrt, [Expression]::Divide($sumSq, [Expression]::Convert($winSamples, [double])))),
+        [Expression]::Assign($dbfs, [Expression]::Condition(
+            [Expression]::GreaterThan($rms, (C 1e-12)),
+            [Expression]::Multiply((C 20.0), [Expression]::Call($mLog10, $rms)),
+            (C (-120.0))
+        )),
+        [Expression]::IfThen([Expression]::GreaterThan($dbfs, $speechPeakDb), [Expression]::Assign($speechPeakDb, $dbfs)),
+        [Expression]::IfThen([Expression]::LessThan($dbfs, $noiseFloorDb), [Expression]::Assign($noiseFloorDb, $dbfs)),
+        [Expression]::Assign($crest, [Expression]::Condition([Expression]::GreaterThan($rms, (C 1e-12)), [Expression]::Divide($peak, $rms), (C 0.0))),
+        [Expression]::Assign($diffRatio, [Expression]::Condition([Expression]::GreaterThan($sumSq, (C 1e-18)), [Expression]::Divide($diffSq, $sumSq), (C 0.0))),
+        [Expression]::Assign($zcrHz, [Expression]::Divide([Expression]::Divide([Expression]::Convert($zc, [double]), (C 2.0)), $winSec)),
+
+        [Expression]::Invoke($fftFn, $re, $im, $cosT, $sinT, $nFft),
+        [Expression]::Assign($totalPow, (C 0.0)),
+        [Expression]::Assign($lowPow, (C 0.0)),
+        [Expression]::Assign($midPow, (C 0.0)),
+        [Expression]::Assign($highPow, (C 0.0)),
+        [Expression]::Assign($sibPow, (C 0.0)),
+        [Expression]::Assign($midHighPow, (C 0.0)),
+        [Expression]::Assign($centNum, (C 0.0)),
+        [Expression]::Assign($logSum, (C 0.0)),
+        [Expression]::Assign($specBins, (C 0)),
+        $specLoop,
+        [Expression]::Assign($centroid, [Expression]::Condition([Expression]::GreaterThan($totalPow, (C 1e-24)), [Expression]::Divide($centNum, $totalPow), (C 0.0))),
+        [Expression]::Assign($spreadVar, (C 0.0)),
+        [Expression]::IfThen([Expression]::GreaterThan($totalPow, (C 1e-24)), [Expression]::Block(
+            $spreadLoop,
+            [Expression]::Assign($spreadVar, [Expression]::Divide($spreadVar, $totalPow))
+        )),
+        [Expression]::Assign($spread, [Expression]::Call($mSqrt, $spreadVar)),
+        [Expression]::Assign($arithMean, [Expression]::Condition([Expression]::GreaterThan($specBins, (C 0)), [Expression]::Divide($totalPow, [Expression]::Convert($specBins, [double])), (C 1e-24))),
+        [Expression]::Assign($geomMean, [Expression]::Condition([Expression]::GreaterThan($specBins, (C 0)), [Expression]::Call($mExp, [Expression]::Divide($logSum, [Expression]::Convert($specBins, [double]))), (C 1e-24))),
+        [Expression]::Assign($flatness, [Expression]::Condition([Expression]::GreaterThan($arithMean, (C 1e-24)), [Expression]::Call($mMin, (C 1.0), [Expression]::Divide($geomMean, $arithMean)), (C 0.0))),
+
+        [Expression]::Assign($high2kDb, [Expression]::Multiply((C 10.0), [Expression]::Call($mLog10, [Expression]::Call($mMax, [Expression]::Add($highPow, $midHighPow), (C 1e-24))))),
+        [Expression]::Assign($fluxDb, [Expression]::Condition([Expression]::Equal($f, (C 0)), (C 0.0), [Expression]::Subtract($dbfs, $prevLogRms))),
+        [Expression]::Assign($highFluxDb, [Expression]::Condition([Expression]::Equal($f, (C 0)), (C 0.0), [Expression]::Subtract($high2kDb, $prevHighDb))),
+        [Expression]::Assign($prevLogRms, $dbfs),
+        [Expression]::Assign($prevHighDb, $high2kDb),
+
+        [Expression]::Assign($estF0, (C 0.0)),
+        [Expression]::Assign($periodicity, (C 0.0)),
+        $nacBlock,
+
+        (SetOut 'Rms' $rms ([float])),
+        (SetOut 'Dbfs' $dbfs ([float])),
+        (SetOut 'Peak' $peak ([float])),
+        (SetOut 'CrestFactor' $crest ([float])),
+        (SetOut 'ZeroCrossings' $zc ([int])),
+        (SetOut 'ZcrHz' $zcrHz ([float])),
+        (SetOut 'DiffRatio' $diffRatio ([float])),
+        (SetOut 'EstimatedF0Hz' $estF0 ([float])),
+        (SetOut 'Periodicity' $periodicity ([float])),
+        [Expression]::IfThen([Expression]::GreaterThan($totalPow, (C 1e-24)), [Expression]::Block(
+            (SetOut 'BandLowRatio' ([Expression]::Divide($lowPow, $totalPow)) ([float])),
+            (SetOut 'BandMidRatio' ([Expression]::Divide($midPow, $totalPow)) ([float])),
+            (SetOut 'BandHighRatio' ([Expression]::Divide($highPow, $totalPow)) ([float])),
+            (SetOut 'BandSibilantRatio' ([Expression]::Divide($sibPow, $totalPow)) ([float])),
+            (SetOut 'BandMidHighRatio' ([Expression]::Divide($midHighPow, $totalPow)) ([float]))
+        )),
+        (SetOut 'SpectralCentroidHz' $centroid ([float])),
+        (SetOut 'SpectralSpreadHz' $spread ([float])),
+        (SetOut 'SpectralFlatness' $flatness ([float])),
+        (SetOut 'LogEnergyFluxDb' $fluxDb ([float])),
+        (SetOut 'HighBandFluxDb' $highFluxDb ([float]))
+    )
+
+    $body = [Expression]::Block(
+        [ParameterExpression[]]@(
+            $f, $i, $b, $k, $j, $lag, $start, $bins, $zc, $chosen, $specBins,
+            $re, $im, $nacBuf, $corr,
+            $mean, $sumSq, $peak, $diffSq, $prev, $raw, $av, $d, $rms, $dbfs, $crest, $diffRatio, $zcrHz,
+            $totalPow, $lowPow, $midPow, $highPow, $sibPow, $midHighPow, $centNum, $logSum, $p, $freq,
+            $centroid, $spreadVar, $df, $spread, $arithMean, $geomMean, $flatness,
+            $high2kDb, $fluxDb, $highFluxDb, $prevLogRms, $prevHighDb, $speechPeakDb, $noiseFloorDb,
+            $estF0, $periodicity, $nMean, $v, $peakCorr, $ca, $cb, $cc, $den, $off, $hz
+        ),
+        [Expression]::Assign($bins, [Expression]::Add([Expression]::RightShift($nFft, (C 1)), (C 1))),
+        [Expression]::Assign($re, [Expression]::NewArrayBounds([double], $nFft)),
+        [Expression]::Assign($im, [Expression]::NewArrayBounds([double], $nFft)),
+        [Expression]::Assign($nacBuf, [Expression]::NewArrayBounds([double], $nacLen)),
+        [Expression]::Assign($corr, [Expression]::NewArrayBounds([double], [Expression]::Add($maxLag, (C 2)))),
+        [Expression]::Assign($prevLogRms, (C (-120.0))),
+        [Expression]::Assign($prevHighDb, (C (-120.0))),
+        [Expression]::Assign($speechPeakDb, (C (-120.0))),
+        [Expression]::Assign($noiseFloorDb, (C 0.0)),
+        $frameLoop,
+        [Expression]::Assign([Expression]::Property($batch, 'SpeechPeakDbfs'), [Expression]::Convert($speechPeakDb, [float])),
+        [Expression]::Assign([Expression]::Property($batch, 'NoiseFloorDbfs'), [Expression]::Convert($noiseFloorDb, [float])),
+        [Expression]::Empty()
+    )
+
+    $delegateType = [System.Linq.Expressions.Expression]::GetActionType(@(
+        [float[]], [int], [double[]], [double[]], [double[]],
+        [Action[double[], double[], double[], double[], int]], [Func[double[], int, int, double]], [StudentAcousticFrameBatch]
+    ))
+    [Expression]::Lambda($delegateType, $body, [ParameterExpression[]]@(
+        $samples, $frameCount, $hann, $cosT, $sinT, $fftFn, $nacFn, $batch
+    )).Compile()
+}
+
 $script:FftKernel = New-StudentRadix2FftKernel
 $script:NacKernel = New-StudentNacKernel
+$script:FrameBatchKernel = New-StudentFrameBatchKernel
 
 function Read-StudentPcmWave {
     param([Parameter(Mandatory)][string] $Path)
@@ -512,166 +924,74 @@ function Measure-StudentAcousticWave {
     } else { 0 }
     $frames = [StudentAcousticFrame[]]::new($frameCount)
 
-    $re = [double[]]::new($nFft)
-    $im = [double[]]::new($nFft)
-    $nacBuf = [double[]]::new($nacLen)
-    $corr = [double[]]::new($maxLag + 2)
-    $prevLogRms = -120.0
-    $prevHighDb = -120.0
-    $speechPeakDb = -120.0
-    $noiseFloorDb = 0.0
+    $batch = [StudentAcousticFrameBatch]@{
+        WinSamples = $winSamples
+        HopSamples = $hopSamples
+        NFft = $nFft
+        BinHz = $binHz
+        WindowSeconds = $Config.WindowSeconds
+        NacStep = $nacStep
+        NacRate = $nacRate
+        NacLen = $nacLen
+        MinLag = $minLag
+        MaxLag = $maxLag
+        MinF0Hz = $Config.MinF0Hz
+        MaxF0Hz = $Config.MaxF0Hz
+        Rms = [float[]]::new($frameCount)
+        Dbfs = [float[]]::new($frameCount)
+        Peak = [float[]]::new($frameCount)
+        CrestFactor = [float[]]::new($frameCount)
+        ZeroCrossings = [int[]]::new($frameCount)
+        ZcrHz = [float[]]::new($frameCount)
+        DiffRatio = [float[]]::new($frameCount)
+        EstimatedF0Hz = [float[]]::new($frameCount)
+        Periodicity = [float[]]::new($frameCount)
+        BandLowRatio = [float[]]::new($frameCount)
+        BandMidRatio = [float[]]::new($frameCount)
+        BandHighRatio = [float[]]::new($frameCount)
+        BandSibilantRatio = [float[]]::new($frameCount)
+        BandMidHighRatio = [float[]]::new($frameCount)
+        SpectralCentroidHz = [float[]]::new($frameCount)
+        SpectralSpreadHz = [float[]]::new($frameCount)
+        SpectralFlatness = [float[]]::new($frameCount)
+        LogEnergyFluxDb = [float[]]::new($frameCount)
+        HighBandFluxDb = [float[]]::new($frameCount)
+    }
+
+    if ($frameCount -gt 0) {
+        $script:FrameBatchKernel.Invoke(
+            $Samples, $frameCount, $hann, $cosT, $sinT, $script:FftKernel, $script:NacKernel, $batch
+        )
+    }
+    $speechPeakDb = $batch.SpeechPeakDbfs
+    $noiseFloorDb = $batch.NoiseFloorDbfs
 
     for ($f = 0; $f -lt $frameCount; $f++) {
         $start = $f * $hopSamples
-        $sumSq = 0.0
-        $peak = 0.0
-        $zc = 0
-        $diffSq = 0.0
-        $mean = 0.0
-        for ($i = 0; $i -lt $winSamples; $i++) {
-            $mean += [double]$Samples[$start + $i]
-        }
-        $mean /= $winSamples
-
-        [Array]::Clear($re, 0, $nFft)
-        [Array]::Clear($im, 0, $nFft)
-
-        $prev = 0.0
-        for ($i = 0; $i -lt $winSamples; $i++) {
-            $raw = [double]$Samples[$start + $i]
-            $sumSq += $raw * $raw
-            $av = [Math]::Abs($raw)
-            if ($av -gt $peak) { $peak = $av }
-            if ($i -gt 0) {
-                if (($raw -ge 0.0 -and $prev -lt 0.0) -or ($raw -lt 0.0 -and $prev -ge 0.0)) { $zc++ }
-                $d = $raw - $prev
-                $diffSq += $d * $d
-            }
-            $prev = $raw
-            $re[$i] = ($raw - $mean) * $hann[$i]
-        }
-
-        $rms = [Math]::Sqrt($sumSq / $winSamples)
-        $dbfs = if ($rms -gt 1e-12) { 20.0 * [Math]::Log10($rms) } else { -120.0 }
-        if ($dbfs -gt $speechPeakDb) { $speechPeakDb = $dbfs }
-        if ($dbfs -lt $noiseFloorDb) { $noiseFloorDb = $dbfs }
-        $crest = if ($rms -gt 1e-12) { $peak / $rms } else { 0.0 }
-        $diffRatio = if ($sumSq -gt 1e-18) { $diffSq / $sumSq } else { 0.0 }
-        $zcrHz = ($zc / 2.0) / $Config.WindowSeconds
-
-        # FFT power spectrum
-        $script:FftKernel.Invoke($re, $im, $cosT, $sinT, $nFft)
-        $totalPow = 0.0
-        $lowPow = 0.0; $midPow = 0.0; $highPow = 0.0; $sibPow = 0.0; $midHighPow = 0.0
-        $centNum = 0.0
-        $logSum = 0.0
-        $specBins = 0
-
-        for ($b = 1; $b -lt $bins; $b++) {
-            $p = $re[$b] * $re[$b] + $im[$b] * $im[$b]
-            $freq = $b * $binHz
-            $totalPow += $p
-            $centNum += $freq * $p
-            $logSum += [Math]::Log([Math]::Max($p, 1e-24))
-            $specBins++
-            if ($freq -lt 1000.0) { $lowPow += $p }
-            elseif ($freq -lt 4000.0) { $midPow += $p }
-            else { $highPow += $p }
-            if ($freq -ge 5000.0 -and $freq -le 10500.0) { $sibPow += $p }
-            if ($freq -ge 2000.0 -and $freq -le 4500.0) { $midHighPow += $p }
-        }
-
-        $centroid = if ($totalPow -gt 1e-24) { $centNum / $totalPow } else { 0.0 }
-        $spreadVar = 0.0
-        if ($totalPow -gt 1e-24) {
-            for ($b = 1; $b -lt $bins; $b++) {
-                $p = $re[$b] * $re[$b] + $im[$b] * $im[$b]
-                $df = ($b * $binHz) - $centroid
-                $spreadVar += $df * $df * $p
-            }
-            $spreadVar /= $totalPow
-        }
-        $spread = [Math]::Sqrt($spreadVar)
-        $arithMean = if ($specBins -gt 0) { $totalPow / $specBins } else { 1e-24 }
-        $geomMean = if ($specBins -gt 0) { [Math]::Exp($logSum / $specBins) } else { 1e-24 }
-        $flatness = if ($arithMean -gt 1e-24) { [Math]::Min(1.0, $geomMean / $arithMean) } else { 0.0 }
-
-        $high2kDb = 10.0 * [Math]::Log10([Math]::Max($highPow + $midHighPow, 1e-24))
-        $fluxDb = if ($f -eq 0) { 0.0 } else { $dbfs - $prevLogRms }
-        $highFluxDb = if ($f -eq 0) { 0.0 } else { $high2kDb - $prevHighDb }
-        $prevLogRms = $dbfs
-        $prevHighDb = $high2kDb
-
-        # Normalized autocorrelation for periodicity & F0
-        $estF0 = 0.0
-        $periodicity = 0.0
-        if ($rms -ge 0.002 -and $maxLag -gt $minLag) {
-            $nMean = 0.0
-            for ($k = 0; $k -lt $nacLen; $k++) {
-                $v = 0.0
-                $base = $start + $k * $nacStep
-                for ($j = 0; $j -lt $nacStep; $j++) {
-                    $v += [double]$Samples[$base + $j]
-                }
-                $nacBuf[$k] = $v / $nacStep
-                $nMean += $nacBuf[$k]
-            }
-            $nMean /= $nacLen
-            for ($k = 0; $k -lt $nacLen; $k++) { $nacBuf[$k] -= $nMean }
-            $peakCorr = -1.0
-            for ($lag = $minLag - 1; $lag -le $maxLag + 1; $lag++) {
-                $corr[$lag] = $script:NacKernel.Invoke($nacBuf, $nacLen, $lag)
-                if ($lag -ge $minLag -and $lag -le $maxLag -and $corr[$lag] -gt $peakCorr) {
-                    $peakCorr = $corr[$lag]
-                }
-            }
-            if ($peakCorr -gt 0.0) {
-                $periodicity = $peakCorr
-                $chosen = 0
-                for ($lag = $minLag; $lag -le $maxLag; $lag++) {
-                    if ($corr[$lag] -ge 0.9 * $peakCorr -and $corr[$lag] -ge $corr[$lag - 1] -and $corr[$lag] -ge $corr[$lag + 1]) {
-                        $chosen = $lag
-                        break
-                    }
-                }
-                if ($chosen -gt 0) {
-                    $a = $corr[$chosen - 1]; $b = $corr[$chosen]; $c = $corr[$chosen + 1]
-                    $den = $a - 2.0 * $b + $c
-                    $off = if ([Math]::Abs($den) -gt 1e-12) { [Math]::Max(-0.5, [Math]::Min(0.5, 0.5 * ($a - $c) / $den)) } else { 0.0 }
-                    $hz = $nacRate / ($chosen + $off)
-                    if ($hz -ge $Config.MinF0Hz -and $hz -le $Config.MaxF0Hz) {
-                        $estF0 = $hz
-                    }
-                }
-            }
-        }
-
         $fr = [StudentAcousticFrame]::new()
         $fr.FrameIndex = $f
         $fr.StartSeconds = $start / [double]$SampleRate
         $fr.EndSeconds = ($start + $winSamples) / [double]$SampleRate
         $fr.CenterSeconds = ($fr.StartSeconds + $fr.EndSeconds) * 0.5
-        $fr.Rms = [float]$rms
-        $fr.Dbfs = [float]$dbfs
-        $fr.Peak = [float]$peak
-        $fr.CrestFactor = [float]$crest
-        $fr.ZeroCrossings = $zc
-        $fr.ZcrHz = [float]$zcrHz
-        $fr.DiffRatio = [float]$diffRatio
-        $fr.EstimatedF0Hz = [float]$estF0
-        $fr.Periodicity = [float]$periodicity
-        if ($totalPow -gt 1e-24) {
-            $fr.BandLowRatio = [float]($lowPow / $totalPow)
-            $fr.BandMidRatio = [float]($midPow / $totalPow)
-            $fr.BandHighRatio = [float]($highPow / $totalPow)
-            $fr.BandSibilantRatio = [float]($sibPow / $totalPow)
-            $fr.BandMidHighRatio = [float]($midHighPow / $totalPow)
-        }
-        $fr.SpectralCentroidHz = [float]$centroid
-        $fr.SpectralSpreadHz = [float]$spread
-        $fr.SpectralFlatness = [float]$flatness
-        $fr.LogEnergyFluxDb = [float]$fluxDb
-        $fr.HighBandFluxDb = [float]$highFluxDb
+        $fr.Rms = $batch.Rms[$f]
+        $fr.Dbfs = $batch.Dbfs[$f]
+        $fr.Peak = $batch.Peak[$f]
+        $fr.CrestFactor = $batch.CrestFactor[$f]
+        $fr.ZeroCrossings = $batch.ZeroCrossings[$f]
+        $fr.ZcrHz = $batch.ZcrHz[$f]
+        $fr.DiffRatio = $batch.DiffRatio[$f]
+        $fr.EstimatedF0Hz = $batch.EstimatedF0Hz[$f]
+        $fr.Periodicity = $batch.Periodicity[$f]
+        $fr.BandLowRatio = $batch.BandLowRatio[$f]
+        $fr.BandMidRatio = $batch.BandMidRatio[$f]
+        $fr.BandHighRatio = $batch.BandHighRatio[$f]
+        $fr.BandSibilantRatio = $batch.BandSibilantRatio[$f]
+        $fr.BandMidHighRatio = $batch.BandMidHighRatio[$f]
+        $fr.SpectralCentroidHz = $batch.SpectralCentroidHz[$f]
+        $fr.SpectralSpreadHz = $batch.SpectralSpreadHz[$f]
+        $fr.SpectralFlatness = $batch.SpectralFlatness[$f]
+        $fr.LogEnergyFluxDb = $batch.LogEnergyFluxDb[$f]
+        $fr.HighBandFluxDb = $batch.HighBandFluxDb[$f]
         $frames[$f] = $fr
     }
 
