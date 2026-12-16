@@ -1,0 +1,4 @@
+"Split","Policy","Tokens","DurationRmse"
+"SplitB_PolicySelection","Baseline_LR2_T5n3","99","2.0226"
+"SplitB_PolicySelection","Stronger_LR8_T15n8","99","1.972"
+"SplitB_PolicySelection","NoTrigram_LR8","99","1.9566"

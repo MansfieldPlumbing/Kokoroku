@@ -2,6 +2,7 @@ using module ./StudentAcousticObserver.psm1
 #requires -Version 7.7
 param(
     [string] $PilotBaselineWav = '',
+    [string] $PilotEspeakWav = '',
     [string] $ContrastDir = ''
 )
 $ErrorActionPreference = 'Stop'
@@ -72,6 +73,39 @@ Assert-True ([Math]::Abs($obs48k.Frames[10].SpectralCentroidHz - 440.0) -lt 2.0)
 $obs440b = Measure-StudentAcousticWave -Samples $s440 -SampleRate $sr
 Assert-True ($obs440.Frames[10].SpectralCentroidHz -eq $obs440b.Frames[10].SpectralCentroidHz) 'Expected deterministic centroid.'
 Assert-True ($obs440.Frames[10].Periodicity -eq $obs440b.Frames[10].Periodicity) 'Expected deterministic periodicity.'
+
+# A8. Full-feature compiled-vs-reference parity across sample rates (24k, 48k, optional 22.05k/24k WAVs)
+function Assert-FullFeatureParity([float[]]$Samples, [int]$Rate, [string]$Label) {
+    $fast = Measure-StudentAcousticWave -Samples $Samples -SampleRate $Rate
+    $ref  = Measure-StudentAcousticWaveReference -Samples $Samples -SampleRate $Rate
+    Assert-True ($fast.Frames.Length -eq $ref.Frames.Length) "$Label frame count mismatch."
+    $props = @('Rms','Dbfs','Peak','CrestFactor','ZcrHz','DiffRatio','EstimatedF0Hz','Periodicity',
+               'BandLowRatio','BandMidRatio','BandHighRatio','BandSibilantRatio','BandMidHighRatio',
+               'SpectralCentroidHz','SpectralSpreadHz','SpectralFlatness','LogEnergyFluxDb','HighBandFluxDb')
+    for ($i = 0; $i -lt $fast.Frames.Length; $i++) {
+        $a = $fast.Frames[$i]; $b = $ref.Frames[$i]
+        Assert-True ($a.ZeroCrossings -eq $b.ZeroCrossings) "$Label frame $i ZeroCrossings mismatch."
+        Assert-True ($a.PredictedClass -eq $b.PredictedClass) "$Label frame $i PredictedClass mismatch ($($a.PredictedClass) vs $($b.PredictedClass))."
+        foreach ($p in $props) {
+            $tol = [Math]::Max(1e-4, 1e-4 * [Math]::Abs([double]$b.$p))
+            $diff = [Math]::Abs([double]$a.$p - [double]$b.$p)
+            Assert-True ($diff -le $tol) "$Label frame $i $p diff=$diff > tol=$tol"
+        }
+    }
+}
+$mix48 = [float[]]::new(48000)
+for ($i = 0; $i -lt 48000; $i++) {
+    $mix48[$i] = [float](0.15 * [Math]::Sin(2.0 * [Math]::PI * 220.0 * $i / 48000.0) + 0.03 * (2.0 * $rng.NextDouble() - 1.0))
+}
+Assert-FullFeatureParity -Samples $mix48 -Rate 48000 -Label 'Synthetic48k'
+if ($PilotBaselineWav -and (Test-Path -LiteralPath $PilotBaselineWav)) {
+    $wBase = Read-StudentPcmWave -Path $PilotBaselineWav
+    Assert-FullFeatureParity -Samples $wBase.Samples -Rate $wBase.SampleRate -Label 'PilotBaseline24k'
+}
+if ($PilotEspeakWav -and (Test-Path -LiteralPath $PilotEspeakWav)) {
+    $wEsp = Read-StudentPcmWave -Path $PilotEspeakWav
+    Assert-FullFeatureParity -Samples $wEsp.Samples -Rate $wEsp.SampleRate -Label 'PilotEspeak22k'
+}
 
 # ==============================================================================
 # PART B: Phonetic Classification Tests (real speech / synthesis waveforms)

@@ -1010,6 +1010,149 @@ function Measure-StudentAcousticWave {
     return $obs
 }
 
+function Measure-StudentAcousticWaveReference {
+    [CmdletBinding()]
+    param(
+        [Parameter(Mandatory)][float[]] $Samples,
+        [Parameter(Mandatory)][int] $SampleRate,
+        [string] $SourcePath = '',
+        [StudentAcousticObserverConfig] $Config = [StudentAcousticObserverConfig]::new()
+    )
+    if ($SampleRate -lt 16000) {
+        throw "Native rate >= 16000 Hz required to preserve high-frequency frication evidence (got $SampleRate Hz)."
+    }
+    $winSamples = [int][Math]::Round($Config.WindowSeconds * $SampleRate)
+    $hopSamples = [int][Math]::Round($Config.HopSeconds * $SampleRate)
+    $nFft = $Config.FftSize
+    while ($nFft -lt $winSamples) { $nFft *= 2 }
+    if ($winSamples -lt 64 -or $hopSamples -lt 16) {
+        throw "Invalid window/hop geometry: win=$winSamples, hop=$hopSamples"
+    }
+    $bins = ($nFft / 2) + 1
+    $binHz = [double]$SampleRate / $nFft
+
+    $hann = [double[]]::new($winSamples)
+    for ($i = 0; $i -lt $winSamples; $i++) { $hann[$i] = 0.5 * (1.0 - [Math]::Cos(2.0 * [Math]::PI * $i / ($winSamples - 1))) }
+    $cosT = [double[]]::new($nFft / 2); $sinT = [double[]]::new($nFft / 2)
+    for ($i = 0; $i -lt $nFft / 2; $i++) { $a = -2.0 * [Math]::PI * $i / $nFft; $cosT[$i] = [Math]::Cos($a); $sinT[$i] = [Math]::Sin($a) }
+
+    $nacStep = [Math]::Max(1, [int][Math]::Floor($SampleRate / 8000.0))
+    $nacRate = $SampleRate / [double]$nacStep
+    $nacLen = [int][Math]::Floor($winSamples / $nacStep)
+    $minLag = [Math]::Max(2, [int][Math]::Floor($nacRate / $Config.MaxF0Hz))
+    $maxLag = [Math]::Min($nacLen - 3, [int][Math]::Ceiling($nacRate / $Config.MinF0Hz))
+
+    $frameCount = if ($Samples.Length -ge $winSamples) { 1 + [int][Math]::Floor(($Samples.Length - $winSamples) / $hopSamples) } else { 0 }
+    $frames = [StudentAcousticFrame[]]::new($frameCount)
+    $re = [double[]]::new($nFft); $im = [double[]]::new($nFft)
+    $nacBuf = [double[]]::new($nacLen); $corr = [double[]]::new($maxLag + 2)
+    $prevLogRms = -120.0; $prevHighDb = -120.0; $speechPeakDb = -120.0; $noiseFloorDb = 0.0
+
+    for ($f = 0; $f -lt $frameCount; $f++) {
+        $start = $f * $hopSamples
+        $sumSq = 0.0; $peak = 0.0; $zc = 0; $diffSq = 0.0; $mean = 0.0
+        for ($i = 0; $i -lt $winSamples; $i++) { $mean += [double]$Samples[$start + $i] }
+        $mean /= $winSamples
+        [Array]::Clear($re, 0, $nFft); [Array]::Clear($im, 0, $nFft)
+        $prev = 0.0
+        for ($i = 0; $i -lt $winSamples; $i++) {
+            $raw = [double]$Samples[$start + $i]
+            $sumSq += $raw * $raw
+            $av = [Math]::Abs($raw)
+            if ($av -gt $peak) { $peak = $av }
+            if ($i -gt 0) {
+                if (($raw -ge 0.0 -and $prev -lt 0.0) -or ($raw -lt 0.0 -and $prev -ge 0.0)) { $zc++ }
+                $d = $raw - $prev; $diffSq += $d * $d
+            }
+            $prev = $raw
+            $re[$i] = ($raw - $mean) * $hann[$i]
+        }
+        $rms = [Math]::Sqrt($sumSq / $winSamples)
+        $dbfs = if ($rms -gt 1e-12) { 20.0 * [Math]::Log10($rms) } else { -120.0 }
+        if ($dbfs -gt $speechPeakDb) { $speechPeakDb = $dbfs }
+        if ($dbfs -lt $noiseFloorDb) { $noiseFloorDb = $dbfs }
+        $crest = if ($rms -gt 1e-12) { $peak / $rms } else { 0.0 }
+        $diffRatio = if ($sumSq -gt 1e-18) { $diffSq / $sumSq } else { 0.0 }
+        $zcrHz = ($zc / 2.0) / $Config.WindowSeconds
+
+        $script:FftKernel.Invoke($re, $im, $cosT, $sinT, $nFft)
+        $totalPow = 0.0; $lowPow = 0.0; $midPow = 0.0; $highPow = 0.0; $sibPow = 0.0; $midHighPow = 0.0
+        $centNum = 0.0; $logSum = 0.0; $specBins = 0
+        for ($b = 1; $b -lt $bins; $b++) {
+            $p = $re[$b] * $re[$b] + $im[$b] * $im[$b]
+            $freq = $b * $binHz; $totalPow += $p; $centNum += $freq * $p
+            $logSum += [Math]::Log([Math]::Max($p, 1e-24)); $specBins++
+            if ($freq -lt 1000.0) { $lowPow += $p } elseif ($freq -lt 4000.0) { $midPow += $p } else { $highPow += $p }
+            if ($freq -ge 5000.0 -and $freq -le 10500.0) { $sibPow += $p }
+            if ($freq -ge 2000.0 -and $freq -le 4500.0) { $midHighPow += $p }
+        }
+        $centroid = if ($totalPow -gt 1e-24) { $centNum / $totalPow } else { 0.0 }
+        $spreadVar = 0.0
+        if ($totalPow -gt 1e-24) {
+            for ($b = 1; $b -lt $bins; $b++) { $p = $re[$b] * $re[$b] + $im[$b] * $im[$b]; $df = ($b * $binHz) - $centroid; $spreadVar += $df * $df * $p }
+            $spreadVar /= $totalPow
+        }
+        $spread = [Math]::Sqrt($spreadVar)
+        $arithMean = if ($specBins -gt 0) { $totalPow / $specBins } else { 1e-24 }
+        $geomMean = if ($specBins -gt 0) { [Math]::Exp($logSum / $specBins) } else { 1e-24 }
+        $flatness = if ($arithMean -gt 1e-24) { [Math]::Min(1.0, $geomMean / $arithMean) } else { 0.0 }
+        $high2kDb = 10.0 * [Math]::Log10([Math]::Max($highPow + $midHighPow, 1e-24))
+        $fluxDb = if ($f -eq 0) { 0.0 } else { $dbfs - $prevLogRms }
+        $highFluxDb = if ($f -eq 0) { 0.0 } else { $high2kDb - $prevHighDb }
+        $prevLogRms = $dbfs; $prevHighDb = $high2kDb
+
+        $estF0 = 0.0; $periodicity = 0.0
+        if ($rms -ge 0.002 -and $maxLag -gt $minLag) {
+            $nMean = 0.0
+            for ($k = 0; $k -lt $nacLen; $k++) {
+                $v = 0.0; $base = $start + $k * $nacStep
+                for ($j = 0; $j -lt $nacStep; $j++) { $v += [double]$Samples[$base + $j] }
+                $nacBuf[$k] = $v / $nacStep; $nMean += $nacBuf[$k]
+            }
+            $nMean /= $nacLen
+            for ($k = 0; $k -lt $nacLen; $k++) { $nacBuf[$k] -= $nMean }
+            $peakCorr = -1.0
+            for ($lag = $minLag - 1; $lag -le $maxLag + 1; $lag++) {
+                $corr[$lag] = $script:NacKernel.Invoke($nacBuf, $nacLen, $lag)
+                if ($lag -ge $minLag -and $lag -le $maxLag -and $corr[$lag] -gt $peakCorr) { $peakCorr = $corr[$lag] }
+            }
+            if ($peakCorr -gt 0.0) {
+                $periodicity = $peakCorr; $chosen = 0
+                for ($lag = $minLag; $lag -le $maxLag; $lag++) {
+                    if ($corr[$lag] -ge 0.9 * $peakCorr -and $corr[$lag] -ge $corr[$lag - 1] -and $corr[$lag] -ge $corr[$lag + 1]) { $chosen = $lag; break }
+                }
+                if ($chosen -gt 0) {
+                    $a = $corr[$chosen - 1]; $b = $corr[$chosen]; $c = $corr[$chosen + 1]; $den = $a - 2.0 * $b + $c
+                    $off = if ([Math]::Abs($den) -gt 1e-12) { [Math]::Max(-0.5, [Math]::Min(0.5, 0.5 * ($a - $c) / $den)) } else { 0.0 }
+                    $hz = $nacRate / ($chosen + $off)
+                    if ($hz -ge $Config.MinF0Hz -and $hz -le $Config.MaxF0Hz) { $estF0 = $hz }
+                }
+            }
+        }
+        $fr = [StudentAcousticFrame]::new()
+        $fr.FrameIndex = $f; $fr.StartSeconds = $start / [double]$SampleRate; $fr.EndSeconds = ($start + $winSamples) / [double]$SampleRate
+        $fr.CenterSeconds = ($fr.StartSeconds + $fr.EndSeconds) * 0.5
+        $fr.Rms = [float]$rms; $fr.Dbfs = [float]$dbfs; $fr.Peak = [float]$peak; $fr.CrestFactor = [float]$crest
+        $fr.ZeroCrossings = $zc; $fr.ZcrHz = [float]$zcrHz; $fr.DiffRatio = [float]$diffRatio
+        $fr.EstimatedF0Hz = [float]$estF0; $fr.Periodicity = [float]$periodicity
+        if ($totalPow -gt 1e-24) {
+            $fr.BandLowRatio = [float]($lowPow / $totalPow); $fr.BandMidRatio = [float]($midPow / $totalPow)
+            $fr.BandHighRatio = [float]($highPow / $totalPow); $fr.BandSibilantRatio = [float]($sibPow / $totalPow)
+            $fr.BandMidHighRatio = [float]($midHighPow / $totalPow)
+        }
+        $fr.SpectralCentroidHz = [float]$centroid; $fr.SpectralSpreadHz = [float]$spread
+        $fr.SpectralFlatness = [float]$flatness; $fr.LogEnergyFluxDb = [float]$fluxDb; $fr.HighBandFluxDb = [float]$highFluxDb
+        $frames[$f] = $fr
+    }
+    $events = Invoke-StudentAcousticClassification -Frames $frames -Config $Config -SpeechPeakDbfs ([float]$speechPeakDb)
+    $obs = [StudentAcousticObservation]::new()
+    $obs.SourcePath = $SourcePath; $obs.SampleRate = $SampleRate; $obs.SampleCount = $Samples.Length
+    $obs.DurationSeconds = $Samples.Length / [double]$SampleRate; $obs.Config = $Config
+    $obs.SpeechPeakDbfs = [float]$speechPeakDb; $obs.NoiseFloorDbfs = [float]$noiseFloorDb
+    $obs.Frames = $frames; $obs.Events = $events
+    return $obs
+}
+
 function Open-StudentAcousticWaveObservation {
     [CmdletBinding()]
     param(
@@ -1020,4 +1163,4 @@ function Open-StudentAcousticWaveObservation {
     return Measure-StudentAcousticWave -Samples $wav.Samples -SampleRate $wav.SampleRate -SourcePath $wav.Path -Config $Config
 }
 
-Export-ModuleMember -Function Measure-StudentAcousticWave, Open-StudentAcousticWaveObservation, Read-StudentPcmWave, Invoke-StudentAcousticClassification
+Export-ModuleMember -Function Measure-StudentAcousticWave, Measure-StudentAcousticWaveReference, Open-StudentAcousticWaveObservation, Read-StudentPcmWave, Invoke-StudentAcousticClassification

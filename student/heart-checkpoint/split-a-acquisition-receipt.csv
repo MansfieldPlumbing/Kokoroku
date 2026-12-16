@@ -1,0 +1,7 @@
+"Split","Text","Phones","TokenIndex","TeacherDurUnits","VoicedHoldFrac","Knots"
+"SplitA_Acquisition","Some calm song.","sʌm kˈɑm sˈɔŋ .","13","13","0.269","4.875,1.897,-4.012,-5.246,-5.733,-6.331,-7.556,-8.259"
+"SplitA_Acquisition","Bring him in.","bɹˈɪŋ hɪm ɪn .","12","14","0.321","4.89,2.95,-3.04,-4.751,-5.352,-6.324,-7.405,-7.952"
+"SplitA_Acquisition","Ten men ran home.","tˈɛn mˈɛn ɹˈæn hˈOm .","19","13","0.192","4.419,2.224,-1.45,-3.699,-5.044,-7.443,-8.816,-8.943"
+"SplitA_Acquisition","We can spin yarn.","wi kæn spˈɪn jˈɑɹn .","18","12","0.208","4.627,1.004,-3.234,-4.608,-5.563,-7.271,-8.562,-8.78"
+"SplitA_Acquisition","A fine moon shone.","ə fˈIn mˈun ʃˈOn .","16","13","0.154","4.289,-0.486,-4.263,-4.981,-5.895,-7.483,-8.601,-8.726"
+"SplitA_Acquisition","In time, we learn.","ɪn tˈIm , wi lˈɜɹn .","18","13","0.231","4.374,2.001,-2.212,-4.31,-5.394,-7.311,-8.711,-8.84"
