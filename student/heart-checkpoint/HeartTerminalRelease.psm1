@@ -19,14 +19,14 @@ function Get-HeartQuantizedNBin {
 
 function Test-HeartNBinSupport {
     param(
-        [Parameter(Mandatory)][double[]] $NKnots,
+        [Parameter(Mandatory)][double[]] $Values,
         [Parameter(Mandatory)] $FieldBank
     )
     $bins = [Collections.Generic.List[string]]::new()
-    foreach ($v in $NKnots) {
+    foreach ($v in $Values) {
         $b = Get-HeartQuantizedNBin -Value $v
         if (-not $FieldBank.ContainsKey("N0$b") -or -not $FieldBank.ContainsKey("N1$b")) {
-            throw "Acquired N knot value $v maps to unsupported Operations bin '$b'."
+            throw "Value $v maps to unsupported Operations bin '$b'."
         }
         if (-not $bins.Contains($b)) { $bins.Add($b) }
     }
@@ -90,6 +90,11 @@ function Find-HeartUtteranceFinalNasals {
 }
 
 function New-HeartTerminalReleaseScore {
+    <#
+    .SYNOPSIS
+        Builds a SpeechPerformanceScore whose Silence events drive terminal nasal release
+        realization. Magnitude is 0.0 (no overloading Silence with N values).
+    #>
     param(
         [Parameter(Mandatory)][string] $Phones,
         [Parameter(Mandatory)][int[]] $Durations,
@@ -103,6 +108,7 @@ function New-HeartTerminalReleaseScore {
     $targets = Find-HeartUtteranceFinalNasals -Phones $Phones
     $targetSet = [Collections.Generic.HashSet[int]]::new()
     foreach ($idx in $targets) { $null = $targetSet.Add($idx) }
+
     for ($i = 0; $i -lt $chars.Length; $i++) {
         $m = 2 * $Durations[$i]
         if ($targetSet.Contains($i)) {
@@ -111,11 +117,11 @@ function New-HeartTerminalReleaseScore {
             $ev.DurationTicks = $m
             $ev.Gesture = [SpeechGestureKind]::Silence
             $ev.Role = [SpeechDeliveryRole]::Neutral
-            $ev.Magnitude = [double]$Policy.NKnots[-1]
+            $ev.Magnitude = 0.0
             $ev.RiseRatio = $Policy.VoicedHoldFraction
             $ev.ReleaseRatio = 1.0 - $Policy.VoicedHoldFraction
             $ev.ReferentOccurrence = "Token:${i}:$($chars[$i])"
-            $ev.EvidenceNote = "Teacher-acquired UtteranceFinal nasal release gesture"
+            $ev.EvidenceNote = "UtteranceFinal nasal release gesture driven by SpeechPerformanceScore"
             $score.AddEvent($ev)
         }
         $tick += $m
@@ -125,19 +131,40 @@ function New-HeartTerminalReleaseScore {
 }
 
 function Invoke-HeartTerminalReleaseProjection {
+    <#
+    .SYNOPSIS
+        Realizes a SpeechPerformanceScore's Silence release events onto Durations, F0, and N.
+        When Score.Events is empty, returns exact clones of the baseline arrays.
+    #>
     param(
         [Parameter(Mandatory)][string] $Phones,
         [Parameter(Mandatory)][int[]] $BaseDurations,
         [Parameter(Mandatory)][float[]] $BaseF0,
         [Parameter(Mandatory)][float[]] $BaseN,
         [Parameter(Mandatory)][HeartTerminalReleasePolicy] $Policy,
-        [switch] $ExtendDuration
+        [switch] $ExtendDuration,
+        [switch] $ApplyF0Release,
+        [switch] $ApplyNTrajectory,
+        [switch] $DisableAll
     )
+    if ($DisableAll) {
+        $emptyScore = [SpeechPerformanceScore]::new()
+        $emptyScore.Identity = 'HeartTerminalRelease/Disabled'
+        $emptyScore.Ticks = $BaseF0.Length
+        return [pscustomobject]@{
+            Durations = [int[]]$BaseDurations.Clone()
+            F0 = [float[]]$BaseF0.Clone()
+            N = [float[]]$BaseN.Clone()
+            PerformanceScore = $emptyScore
+        }
+    }
+
     $tokens = $BaseDurations.Length
     $newD = [int[]]$BaseDurations.Clone()
     $targets = Find-HeartUtteranceFinalNasals -Phones $Phones
     $targetSet = [Collections.Generic.HashSet[int]]::new()
     foreach ($idx in $targets) { $null = $targetSet.Add($idx) }
+
     if ($ExtendDuration) {
         foreach ($idx in $targets) {
             if ($newD[$idx] -lt $Policy.TargetDurationUnits) {
@@ -145,6 +172,9 @@ function Invoke-HeartTerminalReleaseProjection {
             }
         }
     }
+
+    # Build the SpeechPerformanceScore FIRST so its events drive realization
+    $score = New-HeartTerminalReleaseScore -Phones $Phones -Durations $newD -Policy $Policy
 
     $oldStart = [int[]]::new($tokens + 1)
     $newStart = [int[]]::new($tokens + 1)
@@ -156,46 +186,49 @@ function Invoke-HeartTerminalReleaseProjection {
     $newF0 = [float[]]::new($totalTicks)
     $newN  = [float[]]::new($totalTicks)
 
+    # First, resample baseline F0 and N onto the new duration clock
     for ($i = 0; $i -lt $tokens; $i++) {
         $oldLen = 2 * $BaseDurations[$i]
         $newLen = 2 * $newD[$i]
         $s0 = $oldStart[$i]
         $d0 = $newStart[$i]
-        if (-not $targetSet.Contains($i)) {
-            for ($j = 0; $j -lt $newLen; $j++) {
-                if ($newLen -eq $oldLen) {
-                    $newF0[$d0 + $j] = $BaseF0[$s0 + $j]
-                    $newN[$d0 + $j]  = $BaseN[$s0 + $j]
-                } else {
-                    $x = ($j + 0.5) * $oldLen / $newLen - 0.5
-                    $x = [Math]::Max(0.0, [Math]::Min($oldLen - 1.0, $x))
-                    $k0 = [int][Math]::Floor($x); $k1 = [Math]::Min($oldLen - 1, $k0 + 1); $w = $x - $k0
-                    $newF0[$d0 + $j] = [float]((1.0 - $w) * $BaseF0[$s0 + $k0] + $w * $BaseF0[$s0 + $k1])
-                    $newN[$d0 + $j]  = [float]((1.0 - $w) * $BaseN[$s0 + $k0]  + $w * $BaseN[$s0 + $k1])
-                }
-            }
-        } else {
-            # Coupled temporal + F0 + N release gesture
-            $holdTicks = [Math]::Max(2, [int][Math]::Round($newLen * $Policy.VoicedHoldFraction))
-            for ($j = 0; $j -lt $newLen; $j++) {
-                # F0: preserve initial voiced nasal hold, then transition to unvoiced release
-                if ($j -lt $holdTicks) {
-                    $hx = ($j + 0.5) * $oldLen / [Math]::Max(1, $holdTicks) - 0.5
-                    $hx = [Math]::Max(0.0, [Math]::Min($oldLen - 1.0, $hx))
-                    $k0 = [int][Math]::Floor($hx); $k1 = [Math]::Min($oldLen - 1, $k0 + 1); $w = $hx - $k0
-                    $newF0[$d0 + $j] = [float]((1.0 - $w) * $BaseF0[$s0 + $k0] + $w * $BaseF0[$s0 + $k1])
-                } else {
-                    $newF0[$d0 + $j] = $Policy.UnvoicedF0Value
-                }
-                # N: interpolate acquired 8-knot terminal release trajectory across Operations-q8 bins
-                $p = [Math]::Max(0.0, [Math]::Min(7.0, 8.0 * ($j + 0.5) / $newLen - 0.5))
-                $k0 = [int][Math]::Floor($p); $k1 = [Math]::Min(7, $k0 + 1); $w = $p - $k0
-                $newN[$d0 + $j] = [float]((1.0 - $w) * $Policy.NKnots[$k0] + $w * $Policy.NKnots[$k1])
+        for ($j = 0; $j -lt $newLen; $j++) {
+            if ($newLen -eq $oldLen) {
+                $newF0[$d0 + $j] = $BaseF0[$s0 + $j]
+                $newN[$d0 + $j]  = $BaseN[$s0 + $j]
+            } else {
+                $x = ($j + 0.5) * $oldLen / $newLen - 0.5
+                $x = [Math]::Max(0.0, [Math]::Min($oldLen - 1.0, $x))
+                $k0 = [int][Math]::Floor($x); $k1 = [Math]::Min($oldLen - 1, $k0 + 1); $w = $x - $k0
+                $newF0[$d0 + $j] = [float]((1.0 - $w) * $BaseF0[$s0 + $k0] + $w * $BaseF0[$s0 + $k1])
+                $newN[$d0 + $j]  = [float]((1.0 - $w) * $BaseN[$s0 + $k0]  + $w * $BaseN[$s0 + $k1])
             }
         }
     }
 
-    $score = New-HeartTerminalReleaseScore -Phones $Phones -Durations $newD -Policy $Policy
+    # Drive release realization directly from SpeechPerformanceScore.Events
+    foreach ($ev in $score.Events) {
+        if ($ev.Gesture -ne [SpeechGestureKind]::Silence) { continue }
+        $t0 = $ev.Tick
+        $len = $ev.DurationTicks
+        $holdTicks = [Math]::Max(2, [int][Math]::Round($len * $ev.RiseRatio))
+
+        if ($ApplyF0Release) {
+            # Preserve voiced hold inside [t0 .. t0 + holdTicks), transition to unvoiced afterward
+            for ($j = $holdTicks; $j -lt $len; $j++) {
+                $newF0[$t0 + $j] = $Policy.UnvoicedF0Value
+            }
+        }
+        if ($ApplyNTrajectory) {
+            for ($j = 0; $j -lt $len; $j++) {
+                $p = [Math]::Max(0.0, [Math]::Min(7.0, 8.0 * ($j + 0.5) / $len - 0.5))
+                $k0 = [int][Math]::Floor($p); $k1 = [Math]::Min(7, $k0 + 1); $w = $p - $k0
+                $newN[$t0 + $j] = [float]((1.0 - $w) * $Policy.NKnots[$k0] + $w * $Policy.NKnots[$k1])
+            }
+        }
+        $ev.Committed = $true
+    }
+
     return [pscustomobject]@{
         Durations = $newD
         F0 = $newF0
