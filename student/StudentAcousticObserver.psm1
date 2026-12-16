@@ -20,6 +20,8 @@ class StudentAcousticObserverConfig {
     [double] $MinSpeechRelativeDb = -36.0
     [double] $VoicingPeriodicityThreshold = 0.62
     [double] $SibilantHighBandThreshold = 0.50
+    [double] $SibilantBandRatioThreshold = 0.52
+    [double] $SibilantMinRelativeDb = -18.0
     [double] $SibilantCentroidMinHz = 4500.0
     [double] $FricativeMaxPeriodicity = 0.55
     [double] $StopFluxDbThreshold = 10.0
@@ -379,11 +381,12 @@ function Invoke-StudentAcousticClassification {
             $isStopBurst = ($fr.LogEnergyFluxDb -ge $Config.StopFluxDbThreshold) -and
                            ($fr.Periodicity -lt $Config.VoicingPeriodicityThreshold) -and
                            ($fr.CrestFactor -ge $Config.StopCrestThreshold -or $fr.HighBandFluxDb -ge ($Config.StopFluxDbThreshold + 2.0))
-            # Sibilant fricative (S, Z, SH): high-frequency energy concentrated > 4 kHz, high centroid, aperiodic (or voiced Z with strong high band and not low-dominated)
+            # Sibilant fricative (S, Z, SH): concentrated 5-10.5 kHz energy, high centroid, strong relative level, aperiodic (or voiced Z)
             $isSibilant = ($fr.BandHighRatio -ge $Config.SibilantHighBandThreshold) -and
+                          ($fr.BandSibilantRatio -ge $Config.SibilantBandRatioThreshold) -and
                           ($fr.SpectralCentroidHz -ge $Config.SibilantCentroidMinHz) -and
-                          ($fr.BandSibilantRatio -ge 0.35 -or $fr.SpectralFlatness -lt 0.25) -and
-                          ($fr.Periodicity -lt $Config.FricativeMaxPeriodicity -or ($fr.BandSibilantRatio -ge 0.50 -and $fr.BandLowRatio -lt 0.30))
+                          ($fr.Dbfs -ge ($SpeechPeakDbfs + $Config.SibilantMinRelativeDb)) -and
+                          ($fr.Periodicity -lt $Config.FricativeMaxPeriodicity -or ($fr.BandSibilantRatio -ge 0.55 -and $fr.BandLowRatio -lt 0.30))
             # Non-sibilant fricative (F, TH, H): aperiodic, broad/flat spectrum, lower centroid or weaker sibilant concentration
             $isNonSibilantFric = (-not $isSibilant) -and
                                  ($fr.Periodicity -lt $Config.FricativeMaxPeriodicity) -and
