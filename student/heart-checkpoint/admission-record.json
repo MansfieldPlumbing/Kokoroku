@@ -585,7 +585,10 @@
   "RegressionResults": {
     "DisabledBaselineFieldParity": true,
     "AllNBinsSupported": true,
-    "AnyMissingPrimary": false,
+    "GestureInducedMissingPrimary": false,
+    "PrimaryCoverageFallbackUtterances": [
+      "Turn off the alarm! (MissingPrimary=2: P0!/P1!, identical to Get-FastHeartGeneratorInput baseline)"
+    ],
     "BaselineMs": 2.325,
     "CombinedLearnedMs": 10.646
   },
