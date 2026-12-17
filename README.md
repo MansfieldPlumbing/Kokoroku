@@ -29,6 +29,14 @@ The qualified candidate is preserved as a **reproducible experimental patch**, n
 
 Read the [November 19 throughput report](docs/results/generator-depth-first-throughput-sm8550-20261119.md) for candidate/control comparisons, SHA-256 checks, per-run timing, negative results, and reproduction steps.
 
+## December 16 frontend milestone
+
+The experimental **Heart indexed procedural frontend** is now banked on main. On warm Linux x64 / PowerShell 7.7, its text-to-FP32 acoustic-field path processed 222.45 speech seconds in 229.5082 ms (**969.25× real time**); a subsequent preloaded verification run measured **771.82×**. Direct text-to-packed DSP activation measured **409.53×** (543.1782 ms for the same speech duration), without allocating a full FP32 field. The 40-case suite matched the compact reference tensors exactly, with 6,814,592 byte-identical packed activation bytes.
+
+These are frontend-only aggregate throughput figures, not speedups relative to the compact reference or end-to-end Snapdragon performance. Heart coverage, private generated resources, current resident-generator calibration, native coefficient admission, and device integration remain separate gates. See the [indexed checkpoint and verification receipts](student/heart-checkpoint/indexed/README.md).
+
+The next research objective is independent procedural acoustic generation without repeatedly executing AdaIN and Snake. Nine-voice reference-derived harmonic/noise resynthesis has produced encouraging informal listening results, but the acoustic controls still depend on teacher PCM; replay is not independent generation. See the [December 15–16 consolidated generator handoff](student/heart-checkpoint/PROCEDURAL-GENERATOR-HANDOFF-20261216.md). The existing qualified generator and default execution paths are unchanged.
+
 ## What makes it different
 
 - **PowerShell is the development environment.** It reads the original `.pth` checkpoint, constructs typed instruction records, packs weights, and emits native Hexagon ELF code. No C/C++ compiler, LLVM, QNN, or ONNX Runtime is needed for the device generator path.
