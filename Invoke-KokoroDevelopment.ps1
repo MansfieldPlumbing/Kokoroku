@@ -1695,45 +1695,8 @@ function Test-KokoroGeneratorWeightPrecision {
     $report
 }
 
-# Each moment site's K, M and S (Turns layout: K[C], M[C], S[C] int32) from its supplied ratios and its Ka/Mb record, with
-# the integer arithmetic of src/kernels/Kokoro.AdaInTurnsCoefficients.ps1 New-KokoroAdaInConstantCoefficientsLoopSteps:
-#   K = sign(Ka) q(|Ka| a + b/2, b)      a/b: the site's N/root ratio (u32), |Ka| 64-bit, products modulo 2^64
-#   M = Mb - sign(K c) q(|K c| + e/2, e)  c: S1/N numerator (signed), e = (d << 15) modulo 2^32
-#   S = the record's S;  q(v, b) = the largest q < 2^31 with q b <= v (the kernel's bit loop).
-# -Tables are the job's parameters (records and, at ConstantPacking.ConstantsTableOffset, the ratios); returns the sites'
-# K/M/S at their KmOffset, ConstantPacking.KmBytes in all.
-function ConvertTo-KokoroGeneratorStageCoefficients {
-    param([Parameter(Mandatory)][byte[]] $Tables, [Parameter(Mandatory)] $Layout)
-    $packing = $Layout.ConstantPacking; $out = [byte[]]::new([long]$packing.KmBytes)
-    foreach ($site in @($packing.MomentSites)) {
-        $c = [int]$site.Width; $ratios = [long]$packing.ConstantsTableOffset + [long]$site.Offset; $record = [long]$site.RecordOffset; $at = [long]$site.KmOffset
-        for ($ch = 0; $ch -lt $c; $ch++) {
-            $km = Get-KokoroConstantCoefficient -Tables $Tables -Ratio ($ratios + 16 * $ch) -Record ($record + 32 * $ch); $sv = [BitConverter]::ToInt32($Tables, $record + 32 * $ch + 12)
-            [BitConverter]::GetBytes($km[0]).CopyTo($out, $at + 4 * $ch); [BitConverter]::GetBytes($km[1]).CopyTo($out, $at + 4 * ($c + $ch)); [BitConverter]::GetBytes([int]$sv).CopyTo($out, $at + 4 * (2 * $c + $ch))
-        }
-    }
-    , $out
-}
-
-# One channel's K and M as New-KokoroAdaInConstantCoefficientsLoopSteps computes them, from its ratio (16 bytes at
-# -Ratio: N/root numerator and denominator, S1/N numerator and denominator) and its record (Ka int64, Mb int32 at
-# -Record). Shared by the generator's and the decoder's host coefficients.
-function Get-KokoroConstantCoefficient {
-    param([Parameter(Mandatory)][byte[]] $Tables, [long] $Ratio, [long] $Record)
-    $two64 = [bigint]::Pow(2, 64); $top = [bigint]2147483647
-    $quotient = { param([bigint] $v, [bigint] $b) if ($b.IsZero) { return $top }; [bigint]::Min([bigint]::Divide($v, $b), $top) }
-    $a = [bigint][BitConverter]::ToUInt32($Tables, $Ratio); $b = [bigint][BitConverter]::ToUInt32($Tables, $Ratio + 4)
-    $cn = [bigint][BitConverter]::ToInt32($Tables, $Ratio + 8); $d = [bigint][BitConverter]::ToUInt32($Tables, $Ratio + 12)
-    $ka = [bigint][BitConverter]::ToInt64($Tables, $Record); $mb = [BitConverter]::ToInt32($Tables, $Record + 8)
-    $q = & $quotient ((([bigint]::Abs($ka) * $a) % $two64 + [bigint]::Divide($b, 2)) % $two64) $b
-    $k = [int]$(if ($ka.Sign -lt 0) { -$q } else { $q })
-    $e = ($d * 32768) % [bigint]4294967296
-    $product = [bigint]$k * $cn
-    $r = & $quotient (([bigint]::Abs($product) + [bigint]::Divide($e, 2)) % $two64) $e
-    # M wraps modulo 2^32 like the kernel's 32-bit subtraction.
-    $wide = ([long]$mb - [long]$(if ($product.Sign -lt 0) { -$r } else { $r })) -band 0xFFFFFFFFL; if ($wide -gt 2147483647L) { $wide -= 4294967296L }
-    , [int[]]@($k, [int]$wide)
-}
+# The generator and decoder share this coefficient arithmetic.
+. "$PSScriptRoot/Kokoroku.ps1"
 
 # The decoder's K/M for every site from a constants table, in the Direct mode's input layout (each site at its KmOffset,
 # blocked per 32 channels: K at 0 and M at 128 of each 256-byte block).

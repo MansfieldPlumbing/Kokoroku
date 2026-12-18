@@ -1043,6 +1043,76 @@ function Write-OfflineWave([string] $DestinationPath, [float[]] $PcmValues) {
     } finally { $writer.Dispose(); $stream.Dispose() }
 }
 
+# Android generator style. Set-OfflineGeneratorStyle reads tensors through the caller.
+function Set-OfflineGeneratorStyle([byte[]] $Tables, $Sites, [float[]] $AcousticStyle) {
+    foreach ($site in $Sites) {
+        $half = 1 + $site.Stage % 2
+        $pair = [int][Math]::Floor($site.Stage / 2)
+        $block = "decoder.module.generator.$($site.Module).$($site.Block)"
+        $prefix = "$block.adain$half.$pair"
+        $alpha = Read-OfflineWeight "$block.alpha$half.$pair"
+        $fc = Read-OfflineWeight "$prefix.fc.weight"
+        $bias = Read-OfflineWeight "$prefix.fc.bias"
+        $normWeight = if ($checkpoint.Tensors.Contains("$prefix.norm.weight")) { Read-OfflineWeight "$prefix.norm.weight" }
+        $normBias = if ($checkpoint.Tensors.Contains("$prefix.norm.bias")) { Read-OfflineWeight "$prefix.norm.bias" }
+        for ($channel = 0; $channel -lt $site.Width; $channel++) {
+            $gain = 1 + [double]$bias[$channel]
+            $offset = [double]$bias[$channel + $site.Width]
+            for ($j = 0; $j -lt $AcousticStyle.Length; $j++) {
+                $gain += [double]$fc[$channel * $AcousticStyle.Length + $j] * $AcousticStyle[$j]
+                $offset += [double]$fc[($channel + $site.Width) * $AcousticStyle.Length + $j] * $AcousticStyle[$j]
+            }
+            if ($normBias) { $offset += $gain * $normBias[$channel] }
+            if ($normWeight) { $gain *= $normWeight[$channel] }
+            $record = $site.RecordOffset + 32 * $channel
+            $ka = [long][Math]::Round($gain * $alpha[$channel] * [Math]::Pow(2, 37) / [Math]::PI)
+            $mb = [int][Math]::Round($offset * $alpha[$channel] * [Math]::Pow(2, 22) / [Math]::PI)
+            [BitConverter]::GetBytes($ka).CopyTo($Tables, $record)
+            [BitConverter]::GetBytes($mb).CopyTo($Tables, $record + 8)
+        }
+    }
+}
+
+# Each moment site's K, M and S (Turns layout: K[C], M[C], S[C] int32) from its supplied ratios and its Ka/Mb record, with
+# the integer arithmetic of src/kernels/Kokoro.AdaInTurnsCoefficients.ps1 New-KokoroAdaInConstantCoefficientsLoopSteps:
+#   K = sign(Ka) q(|Ka| a + b/2, b)      a/b: the site's N/root ratio (u32), |Ka| 64-bit, products modulo 2^64
+#   M = Mb - sign(K c) q(|K c| + e/2, e)  c: S1/N numerator (signed), e = (d << 15) modulo 2^32
+#   S = the record's S;  q(v, b) = the largest q < 2^31 with q b <= v (the kernel's bit loop).
+# -Tables are the job's parameters (records and, at ConstantPacking.ConstantsTableOffset, the ratios); returns the sites'
+# K/M/S at their KmOffset, ConstantPacking.KmBytes in all.
+function ConvertTo-KokoroGeneratorStageCoefficients {
+    param([Parameter(Mandatory)][byte[]] $Tables, [Parameter(Mandatory)] $Layout)
+    $packing = $Layout.ConstantPacking; $out = [byte[]]::new([long]$packing.KmBytes)
+    foreach ($site in @($packing.MomentSites)) {
+        $c = [int]$site.Width; $ratios = [long]$packing.ConstantsTableOffset + [long]$site.Offset; $record = [long]$site.RecordOffset; $at = [long]$site.KmOffset
+        for ($ch = 0; $ch -lt $c; $ch++) {
+            $km = Get-KokoroConstantCoefficient -Tables $Tables -Ratio ($ratios + 16 * $ch) -Record ($record + 32 * $ch); $sv = [BitConverter]::ToInt32($Tables, $record + 32 * $ch + 12)
+            [BitConverter]::GetBytes($km[0]).CopyTo($out, $at + 4 * $ch); [BitConverter]::GetBytes($km[1]).CopyTo($out, $at + 4 * ($c + $ch)); [BitConverter]::GetBytes([int]$sv).CopyTo($out, $at + 4 * (2 * $c + $ch))
+        }
+    }
+    , $out
+}
+
+# One channel's K and M as New-KokoroAdaInConstantCoefficientsLoopSteps computes them, from its ratio (16 bytes at
+# -Ratio: N/root numerator and denominator, S1/N numerator and denominator) and its record (Ka int64, Mb int32 at
+# -Record). Shared by the generator's and the decoder's host coefficients.
+function Get-KokoroConstantCoefficient {
+    param([Parameter(Mandatory)][byte[]] $Tables, [long] $Ratio, [long] $Record)
+    $two64 = [bigint]::Pow(2, 64); $top = [bigint]2147483647
+    $quotient = { param([bigint] $v, [bigint] $b) if ($b.IsZero) { return $top }; [bigint]::Min([bigint]::Divide($v, $b), $top) }
+    $a = [bigint][BitConverter]::ToUInt32($Tables, $Ratio); $b = [bigint][BitConverter]::ToUInt32($Tables, $Ratio + 4)
+    $cn = [bigint][BitConverter]::ToInt32($Tables, $Ratio + 8); $d = [bigint][BitConverter]::ToUInt32($Tables, $Ratio + 12)
+    $ka = [bigint][BitConverter]::ToInt64($Tables, $Record); $mb = [BitConverter]::ToInt32($Tables, $Record + 8)
+    $q = & $quotient ((([bigint]::Abs($ka) * $a) % $two64 + [bigint]::Divide($b, 2)) % $two64) $b
+    $k = [int]$(if ($ka.Sign -lt 0) { -$q } else { $q })
+    $e = ($d * 32768) % [bigint]4294967296
+    $product = [bigint]$k * $cn
+    $r = & $quotient (([bigint]::Abs($product) + [bigint]::Divide($e, 2)) % $two64) $e
+    # M wraps modulo 2^32 like the kernel's 32-bit subtraction.
+    $wide = ([long]$mb - [long]$(if ($product.Sign -lt 0) { -$r } else { $r })) -band 0xFFFFFFFFL; if ($wide -gt 2147483647L) { $wide -= 4294967296L }
+    , [int[]]@($k, [int]$wide)
+}
+
 # Dot-source these two bindings into the caller that owns the renderer state.
 
 function Initialize-HeartConvolutionBindings([Reflection.Assembly] $assembly) {

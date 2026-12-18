@@ -27,17 +27,6 @@ if (!$PackingPath) {
 $packing = Get-Content -LiteralPath $PackingPath -Raw | ConvertFrom-Json
 if ($packing.MomentSites.Count -ne 48 -or $packing.HostCoefficientsOffset -ne 1593344 -or
     $packing.KmBytes -ne 110592 -or $packing.ConstantsTableOffset -ne 1445888) { throw 'Unexpected generator layout' }
-# Use the original style and integer coefficient routines without starting either host.
-foreach ($file in 'tools/Invoke-KokoroPrecomputedDecoder.ps1','Invoke-KokoroDevelopment.ps1') {
-    $path = (Resolve-Path "$PSScriptRoot/../$file").Path
-    $ast = [Management.Automation.Language.Parser]::ParseFile($path,[ref]$null,[ref]$null)
-    foreach ($fn in $ast.EndBlock.Statements) {
-        if ($fn -is [Management.Automation.Language.FunctionDefinitionAst] -and
-            $fn.Name -in 'Set-OfflineGeneratorStyle','Get-KokoroConstantCoefficient','ConvertTo-KokoroGeneratorStageCoefficients') {
-            . ([scriptblock]::Create($fn.Extent.Text))
-        }
-    }
-}
 $generator = [Reflection.Assembly]::LoadFrom((Resolve-Path $GeneratorAssembly).Path).GetType('Kokoroku.Generator',$true)
 $stream = $generator.GetMethod('OpenTables').Invoke($null,$null)
 try {
