@@ -27,6 +27,12 @@ try {
         $unit = $api.SelectUnit('StudentAcousticField')
         $contracts = $runtime.Contracts($project, @($unit))
         $contracts.Members | Select-Object Name, ParameterNames
+        # PSC emits every class in a source file, so compile the declaration that was inspected.
+        $declaration = $unit.Ast.Extent.Text
     } finally { $runtime.Close() }
 } finally { $api.CloseSession() }
-& $compilerPath -SourcePath $source -ClassName StudentAcousticField -DeclarationsOnly -OutputPath $destination -Deterministic
+$tokens = $null
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseInput($declaration, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw $errors[0] }
+& $compilerPath -SourceAst $ast -ClassName StudentAcousticField -DeclarationsOnly -OutputPath $destination -Deterministic
