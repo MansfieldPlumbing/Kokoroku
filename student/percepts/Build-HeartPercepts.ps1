@@ -1,0 +1,115 @@
+#requires -Version 7.7
+using namespace System.Reflection
+using namespace System.Reflection.Metadata
+using namespace System.Reflection.Metadata.Ecma335
+using namespace System.Reflection.PortableExecutable
+using namespace System.Security.Cryptography
+
+param(
+    [Parameter(Mandatory)][string] $Baseline,
+    [Parameter(Mandatory)][string] $CheckpointPath,
+    [Parameter(Mandatory)][string] $StudentAssembly,
+    [Parameter(Mandatory)][string] $OutputDirectory
+)
+$ErrorActionPreference = 'Stop'
+$manifestPath = Join-Path $PSScriptRoot 'Heart.psd1'
+$manifest = Import-PowerShellDataFile -LiteralPath $manifestPath
+$text = [IO.File]::ReadAllText($manifestPath).ReplaceLineEndings("`n")
+$studentBytes = [IO.File]::ReadAllBytes((Resolve-Path $StudentAssembly).Path)
+$studentHash = [Convert]::ToHexString([SHA256]::HashData($studentBytes))
+$manifestBytes = [Text.Encoding]::UTF8.GetBytes($text + $studentHash)
+$identity = [BlobContentId]::FromHash([SHA256]::HashData($manifestBytes))
+$name = 'Kokoroku'
+$metadata = [MetadataBuilder]::new()
+$resources = [BlobBuilder]::new()
+$nilString = [StringHandle]::new()
+$nilGuid = [GuidHandle]::new()
+$nilEntity = [EntityHandle]::new()
+$null = $metadata.AddModule(0, $metadata.GetOrAddString("$name.dll"), $metadata.GetOrAddGuid($identity.Guid), $nilGuid, $nilGuid)
+$null = $metadata.AddAssembly($metadata.GetOrAddString($name), [Version]'1.0.0.0', $nilString,
+    [BlobHandle]::new(), [AssemblyFlags]0, [AssemblyHashAlgorithm]::Sha256)
+$null = $metadata.AddTypeDefinition([TypeAttributes]::NotPublic, $nilString, $metadata.GetOrAddString('<Module>'),
+    $nilEntity, [MetadataTokens]::FieldDefinitionHandle(1), [MetadataTokens]::MethodDefinitionHandle(1))
+
+function Add-PerceptResource([string] $ResourceName, [byte[]] $Bytes) {
+    $resources.Align(8)
+    $null = $metadata.AddManifestResource([ManifestResourceAttributes]::Public,
+        $metadata.GetOrAddString($ResourceName), $nilEntity, [uint32]$resources.Count)
+    $resources.WriteInt32($Bytes.Length)
+    $resources.WriteBytes($Bytes)
+}
+
+Add-PerceptResource 'StudentProsody.dll' $studentBytes
+$prior = Join-Path $Baseline 'Native-Prosody/prior'
+$indexed = Join-Path $prior 'indexed/Kokoroku-Heart-Indexed'
+$files = [ordered]@{
+    'Phonemizer.dll' = "$indexed/Phonemizer.dll"
+    'HeartStyle.bin' = "$indexed/faculty/HeartStyle.bin"
+    'PhonicsStatistics.txt' = "$indexed/faculty/PhonicsStatistics.txt"
+    'config.json' = "$prior/config.json"
+    'Kokoro.OfflineRender.dll' = "$prior/renderer/Kokoro.OfflineRender.dll"
+}
+foreach ($key in $files.Keys) {
+    $bytes = [IO.File]::ReadAllBytes((Resolve-Path $files[$key]).Path)
+    if ([Convert]::ToHexString([SHA256]::HashData($bytes)) -cne $manifest.Assets[$key]) { throw "Unexpected $key" }
+    Add-PerceptResource $key $bytes
+}
+
+# Store only generator tensors. Each resource begins with rank and dimensions as little-endian Int32.
+$checkpointFile = (Resolve-Path $CheckpointPath).Path
+if ((Get-FileHash $checkpointFile).Hash -cne $manifest.Generator.SHA256) { throw 'Checkpoint mismatch' }
+$module = Import-Module "$PSScriptRoot/../../src/runspace/Torch.Checkpoint.psm1" -PassThru
+$reader = $module.Invoke({ [pscustomobject]@{ Read = $read; Bytes = $bytes } })[0]
+$checkpoint = & $reader.Read $checkpointFile
+$elements = 0
+$tensors = 0
+foreach ($tensor in $checkpoint.Tensors.Values) {
+    if (!$tensor.Name.StartsWith($manifest.Generator.Prefix, [StringComparison]::Ordinal)) { continue }
+    if ($tensor.DType -cne 'float32') { throw "Unexpected type for $($tensor.Name)" }
+    $stride = 1L
+    for ($axis = $tensor.Shape.Length - 1; $axis -ge 0; $axis--) {
+        if ($tensor.Stride[$axis] -ne $stride) { throw "Noncontiguous tensor $($tensor.Name)" }
+        $stride *= $tensor.Shape[$axis]
+    }
+    $data = & $reader.Bytes $checkpoint $tensor.Name
+    if ($data.Length -ne 4 * $stride) { throw "Tensor extent mismatch for $($tensor.Name)" }
+    $header = [int[]](@($tensor.Shape.Length) + $tensor.Shape)
+    $offset = $header.Length * 4
+    $payload = [byte[]]::new($offset + $data.Length)
+    [Buffer]::BlockCopy($header, 0, $payload, 0, $offset)
+    [Buffer]::BlockCopy($data, 0, $payload, $offset, $data.Length)
+    Add-PerceptResource $tensor.Name $payload
+    $elements += $stride
+    $tensors++
+}
+if ($tensors -ne $manifest.Generator.Tensors -or $elements -ne $manifest.Generator.Elements) {
+    throw 'Incomplete generator'
+}
+foreach ($table in $manifest.Tables) {
+    $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath (Join-Path $Baseline $table.Path)).Path)
+    if ([Convert]::ToHexString([SHA256]::HashData($bytes)) -cne $table.SHA256) {
+        throw "SHA-256 mismatch for $($table.Name)"
+    }
+    if ([Text.Encoding]::ASCII.GetString($bytes, 0, 4) -cne $table.Format) { throw "Invalid format for $($table.Name)" }
+    for ($i = 0; $i -lt $table.Shape.Count; $i++) {
+        if ([BitConverter]::ToInt32($bytes, 4 + 4 * $i) -ne $table.Shape[$i]) { throw "Invalid shape for $($table.Name)" }
+    }
+    Add-PerceptResource $table.Name $bytes
+}
+
+# The manifest pins every payload. Its content ID also fixes the PE timestamp.
+$builder = [ManagedPEBuilder]::new([PEHeaderBuilder]::CreateLibraryHeader(), [MetadataRootBuilder]::new($metadata),
+    [BlobBuilder]::new(), $null, $resources, $null, $null, 0, [MethodDefinitionHandle]::new(), [CorFlags]::ILOnly,
+    [Func[Collections.Generic.IEnumerable[Blob],BlobContentId]]{ $identity })
+$image = [BlobBuilder]::new()
+$null = $builder.Serialize($image)
+$directory = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputDirectory))
+$destination = Join-Path $directory.FullName "$name.dll"
+$temporary = Join-Path $directory.FullName ([IO.Path]::GetRandomFileName())
+try {
+    [IO.File]::WriteAllBytes($temporary, $image.ToArray())
+    [IO.File]::Move($temporary, $destination)
+    Get-FileHash -LiteralPath $destination -Algorithm SHA256
+} finally {
+    [IO.File]::Delete($temporary)
+}

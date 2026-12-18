@@ -1,0 +1,32 @@
+#requires -Version 7.7
+<#
+.SYNOPSIS
+Inspect Student through PSC's retained STS runtime and compile its FP32 operations.
+.EXAMPLE
+./student/Build-StudentAcousticField.ps1 -Compiler C:/Dev/PSC/PSC.ps1 -RuntimeDirectory build/sts -OutputPath build/Student.dll
+#>
+param(
+    [Parameter(Mandatory)][string] $Compiler,
+    [Parameter(Mandatory)][string] $RuntimeDirectory,
+    [Parameter(Mandatory)][string] $OutputPath
+)
+$ErrorActionPreference = 'Stop'
+$compilerPath = (Resolve-Path -LiteralPath $Compiler).Path
+$source = Join-Path $PSScriptRoot 'Kokoroku.Student.ps1'
+$runtimePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RuntimeDirectory)
+$destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
+if (Test-Path -LiteralPath $destination) { throw "Output already exists at $destination" }
+if (!(Test-Path -LiteralPath $runtimePath)) {
+    & $compilerPath -Mode BuildRuntime -RuntimeDirectory $runtimePath | Out-Null
+}
+$api = & $compilerPath
+try {
+    $project = $api.EnterProject($source)
+    $runtime = $api.OpenRuntime($runtimePath)
+    try {
+        $unit = $api.SelectUnit('StudentAcousticField')
+        $contracts = $runtime.Contracts($project, @($unit))
+        $contracts.Members | Select-Object Name, ParameterNames
+    } finally { $runtime.Close() }
+} finally { $api.CloseSession() }
+& $compilerPath -SourcePath $source -ClassName StudentAcousticField -DeclarationsOnly -OutputPath $destination -Deterministic

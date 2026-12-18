@@ -1,5 +1,11 @@
 # Kokoroku
 
+## Heart preview for Windows x64
+
+Place the matching Kokoroku.ps1 and Kokoroku.dll release files in a writable folder. In PowerShell 7.7, run `./Kokoroku.ps1` and type a sentence at `Kokoro>`. Use `/exit` to quit. To save a WAV without playback, run `./Kokoroku.ps1 -Text "The little bird flew home." -NoPlayback`.
+
+The preview predicts duration, pitch, signed N and a 512-channel field from phonetic context. It uses the existing CPU generator. A provisional message reports weakly supported contexts. Missing central phoneme evidence stops synthesis. See the [Student handoff](student/PSC-HANDOFF.md) for the exact numerical checks, acquisition history and remaining work.
+
 **It's Kokoro. It's Hexagon. It's Pwsh.**
 
 **Offline neural speech synthesis on Qualcomm Hexagon — with machine code emitted directly from PowerShell.**
