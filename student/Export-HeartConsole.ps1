@@ -1,7 +1,7 @@
 #requires -Version 7.7
 param([Parameter(Mandatory)][string] $Directory)
 $ErrorActionPreference = 'Stop'
-$path = (Resolve-Path "$PSScriptRoot/../tools/Invoke-KokoroPrecomputedDecoder.ps1").Path
+$path = (Resolve-Path "$PSScriptRoot/../Kokoroku.ps1").Path
 $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseFile($path, [ref]$tokens, [ref]$errors)
@@ -26,10 +26,17 @@ foreach ($statement in $ast.EndBlock.Statements) {
     if ($statement -is [Management.Automation.Language.TypeDefinitionAst] -or
         $statement -is [Management.Automation.Language.FunctionDefinitionAst]) {
         if ($statement.Name -cin $names) { $declarations.Add($statement.Extent.Text) }
-    } elseif ($statement -is [Management.Automation.Language.AssignmentStatementAst] -and
-        $statement.Left -is [Management.Automation.Language.VariableExpressionAst] -and
-        $statement.Left.VariablePath.UserPath -cin $bindings) {
-        $assignments.Add($statement.Extent.Text)
+    }
+    if ($statement -is [Management.Automation.Language.FunctionDefinitionAst] -and
+        $statement.Name -cin 'Initialize-HeartConvolutionBindings','Initialize-HeartRenderBindings') {
+        foreach ($binding in $statement.Body.EndBlock.Statements) {
+            if ($binding -isnot [Management.Automation.Language.AssignmentStatementAst] -or
+                $binding.Left -isnot [Management.Automation.Language.VariableExpressionAst] -or
+                $binding.Left.VariablePath.UserPath -cnotin $bindings) {
+                throw "Unexpected renderer binding in $($statement.Name)."
+            }
+            $assignments.Add($binding.Extent.Text)
+        }
     }
 }
 if ($declarations.Count -ne $names.Count -or $assignments.Count -ne $bindings.Count) {
@@ -43,6 +50,9 @@ $hash = (Get-FileHash "$Directory/Kokoroku.dll").Hash
 $console = Get-Content "$PSScriptRoot/HeartConsole.ps1" -Raw
 $console = $console.Replace('# PREVIEW_DECLARATIONS', ($declarations -join [Environment]::NewLine))
 $console = $console.Replace('# PREVIEW_BINDINGS', ($assignments -join [Environment]::NewLine))
+$preview = $ast.EndBlock.Statements | Where-Object Name -CEQ Invoke-HeartPreview
+if (!$preview) { throw 'Heart preview operation is missing.' }
+$console = $console.Replace('# PREVIEW_OPERATION', $preview.Extent.Text)
 $console = $console.Replace('PREVIEW_SHA256', $hash)
 $null = [Management.Automation.Language.Parser]::ParseInput($console, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }

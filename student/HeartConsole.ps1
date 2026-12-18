@@ -65,56 +65,7 @@ function Read-OfflineWeight([string] $Name) {
 # PREVIEW_BINDINGS
 $output = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'audio')).FullName
 
-function Invoke-HeartPreview([string] $Sentence) {
-    $profile.Clear()
-    $timer = [Diagnostics.Stopwatch]::StartNew()
-    $prediction = ConvertTo-StudentHeartInput $previewKernel $previewModel $previewFrontend $Sentence
-    $frontMs = $timer.Elapsed.TotalMilliseconds
-    $samples = $prediction.F0.Length * 300
-    $random = New-OfflineDraws $samples
-    $audio = Invoke-OfflineGenerator $prediction.Field $prediction.Style $prediction.F0 $random.Uniform $random.Harmonic $random.Extra
-    $timer.Stop()
-    if ($audio.Length -ne $samples) { throw 'Unexpected sample count' }
-    $peak = 0.0
-    foreach ($sample in $audio) {
-        if (![float]::IsFinite($sample)) { throw 'Nonfinite sample' }
-        $peak = [Math]::Max($peak, [double][Math]::Abs($sample))
-    }
-    if ($peak -lt 0.00001 -or $peak -gt 1) { throw "Invalid peak $peak" }
-    $wave = Join-Path $output "$([guid]::NewGuid()).wav"
-    Write-OfflineWave $wave $audio
-    $seconds = $samples / 24000.0
-    $elapsed = $timer.Elapsed.TotalMilliseconds
-    Write-Host ('{0:N2} s audio   {1:N0} ms synthesis   {2:N2}x real time   RTF {3:N3}' -f
-        $seconds, $elapsed, (1000 * $seconds / $elapsed), ($elapsed / (1000 * $seconds))) -ForegroundColor Cyan
-    Write-Host ('Frontend {0:N0} ms   Generator + draws {1:N0} ms   Peak {2:N1} dBFS   {3} ticks' -f
-        $frontMs, ($elapsed - $frontMs), (20 * [Math]::Log10($peak)), $prediction.F0.Length)
-    Write-Host ('{0}   {1}/{2} contexts below threshold' -f $prediction.Status, $prediction.Unsupported.Count, $prediction.Durations.Length)
-    Write-Host $wave -ForegroundColor DarkGray
-    if ($previewSilent) { return }
-    # SoundPlayer expects PCM. Preserve the float WAV for exact comparisons.
-    $stream = [IO.MemoryStream]::new()
-    $writer = [IO.BinaryWriter]::new($stream)
-    try {
-        $writer.Write([Text.Encoding]::ASCII.GetBytes('RIFF'))
-        $writer.Write([int](36 + 2 * $samples))
-        $writer.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt '))
-        $writer.Write([int]16)
-        $writer.Write([short]1)
-        $writer.Write([short]1)
-        $writer.Write([int]24000)
-        $writer.Write([int]48000)
-        $writer.Write([short]2)
-        $writer.Write([short]16)
-        $writer.Write([Text.Encoding]::ASCII.GetBytes('data'))
-        $writer.Write([int](2 * $samples))
-        foreach ($sample in $audio) { $writer.Write([short]($sample * 32767)) }
-        $writer.Flush()
-        $stream.Position = 0
-        $player = [System.Media.SoundPlayer]::new($stream)
-        try { $player.PlaySync() } finally { $player.Dispose() }
-    } finally { $writer.Dispose() }
-}
+# PREVIEW_OPERATION
 
 if ($previewText) {
     Invoke-HeartPreview $previewText

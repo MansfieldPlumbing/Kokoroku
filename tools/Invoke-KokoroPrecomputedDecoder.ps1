@@ -149,18 +149,6 @@ class OfflineTextPreparation {
     [float[]] $TextEncoding
 }
 
-class OfflineLevelRecord {
-    [string] $Name
-    [int] $Channels
-    [int] $Frames
-    [int[]] $TokenFrames
-    # Means, variances, token-major sums, token-major squared sums.
-    [double[]] $Statistics
-    # Supplied mode: the same measurements of the site's actual input, which the supplied levels normalized.
-    [double[]] $Observed
-    # Measured mode: the moments the policy gave at each of its probe points (probe-major; means, then variances).
-    [double[]] $Probed
-}
 # Measured mode: how each generator tick's (point's) AdaIN moments are formed from the cumulative sums of the site's own
 # input. Whole: the whole utterance (the stock scope). Block: BlockTicks-tick blocks from the start, each point by its
 # own block; a last remainder shorter than half a block joins the block before it. Groups: GroupEnds, each group's last
@@ -244,30 +232,6 @@ class OfflineMomentPolicy {
 # Where per-token AdaIN levels are measured (Live) or replayed (Supplied): one part of the network (Decoder, its ten
 # sites, or Generator, its 48), the tokens' durations in decoder frames, the supplied records by site name, and the
 # records each site exports.
-class OfflineLevelContext {
-    [string] $Part
-    [string] $Mode
-    [int[]] $Durations
-    [System.Collections.Generic.Dictionary[string,object]] $Supplied
-    [System.Collections.Generic.List[OfflineLevelRecord]] $Exported
-    # Measured mode: the compiled OfflineMomentPolicy (New-OfflineMomentPolicy).
-    [object] $Policy
-}
-class OfflineDecoderResult {
-    [float[]] $Features
-    [OfflineLevelRecord[]] $Levels
-}
-class OfflineDonor {
-    [int] $Sentence
-    [string] $Text
-    [int[]] $Durations
-    [int[]] $Offsets
-    [float[]] $TextEncoder
-    [float[]] $F0
-    [float[]] $N
-    [OfflineDecoderResult] $Decoded
-    [double] $DecoderMs
-}
 
 class OfflineExperimentMath {
     static [int[]] Durations([short[]] $source, [int] $start, [int] $count) {
@@ -1500,6 +1464,7 @@ if ($ReferenceSpeechDirectory -and $Mode -ne 'Speech') { throw 'ReferenceSpeechD
 if ($CompareConvolution -and $ReferenceSpeechDirectory) { throw 'Choose a fresh convolution comparison or a recorded speech reference.' }
 if ($CaseName) { $CaseName = $CaseName.ToLowerInvariant() }
 if ($Mode -eq 'Nodes' -and $CaseName -eq 'peach') { throw 'The supplied intermediate-node reference covers dog only.' }
+. "$PSScriptRoot/../Kokoroku.ps1"
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))
 if (-not $OutputDirectory) {
     $OutputDirectory = Join-Path $root 'build/precomputed-decoder-20261014'
@@ -1553,18 +1518,11 @@ else {
     if (-not $admission.ClrOnlyAdmitted) { throw 'Offline numeric kernels reference SMA.' }
     $assembly = [Reflection.Assembly]::LoadFrom($dll)
 }
-$workerType = $assembly.GetType('OfflineConvolutionWorker', $true)
-$mathType = $assembly.GetType('OfflineRenderMath', $true)
+. Initialize-HeartConvolutionBindings $assembly
 $upstreamMath = $assembly.GetType('OfflineUpstreamMath', $true)
-$directConvolution = $assembly.GetType('OfflineDirectConvolutionWorker', $true)
 $attentionWorker = $assembly.GetType('OfflineAttentionWorker', $false)
 $denseWorker = $assembly.GetType('OfflineDenseWorker', $true)
 $lstmWorker = $assembly.GetType('OfflineLstmWorker', $true)
-$adaInWorkerType = $assembly.GetType('OfflineAdaInWorker', $false)
-$snakeWorkerType = $assembly.GetType('OfflineSnakeWorker', $false)
-$frameIndices = $mathType.GetMethod('FrameIndices').CreateDelegate([Func[int,int,int,int,int,int,bool,int[]]])
-$packInputs = $mathType.GetMethod('PackInputs').CreateDelegate([Func[float[],int[],int,int,int,int,System.Runtime.Intrinsics.Vector128[float][]]])
-$activeIndices = $mathType.GetMethod('ActiveIndices').CreateDelegate([Func[int[],int,bool[]]])
 $workers = [Collections.Generic.List[object]]::new()
 $tasks = [Collections.Generic.List[Threading.Tasks.Task]]::new()
 $testOutput = [float[]]::new(16)
@@ -1585,27 +1543,9 @@ $expected = [float[]]@(3,5,7,9,11,13,15,17,5,8,11,14,17,20,23,26)
 if (-not [Linq.Enumerable]::SequenceEqual[float]($testOutput, $expected)) { throw 'Threaded SIMD convolution admission failed.' }
 if ($Mode -eq 'Admit') { $admission; return }
 
-$foldWeights = $mathType.GetMethod('FoldWeights').CreateDelegate([Func[float[],float[],float[]]])
+. Initialize-HeartRenderBindings $assembly
 $align = $mathType.GetMethod('Align').CreateDelegate([Func[float[],int[],float[]]])
-$adaIn = $mathType.GetMethod('AdaIn').CreateDelegate([Func[float[],int,int,float[],float[],float[],float[],float[],float[]]])
-$leaky = $mathType.GetMethod('Leaky').CreateDelegate([Func[float[],float,float[]]])
-$residual = $mathType.GetMethod('Residual').CreateDelegate([Func[float[],float[],float,float[]]])
 $nearest2 = $mathType.GetMethod('Nearest2').CreateDelegate([Func[float[],int,int,float[]]])
-$snake = $mathType.GetMethod('Snake').CreateDelegate([Func[float[],float[],int,float[]]])
-$average3 = $mathType.GetMethod('Average3').CreateDelegate([Func[float[],float[],float[],float[]]])
-$reflectLeft = $mathType.GetMethod('ReflectLeft').CreateDelegate([Func[float[],int,int,float[]]])
-$draws = $mathType.GetMethod('Draws').CreateDelegate([Func[int,int,float[]]])
-$harmonic = $mathType.GetMethod('Harmonic').CreateDelegate([Func[float[],float[],float[],float[],float[],float[],float[],float[]]])
-$stft = $mathType.GetMethod('Stft').CreateDelegate([Func[float[],float[]]])
-$inverseStft = $mathType.GetMethod('InverseStft').CreateDelegate([Func[float[],int,float[]]])
-$compare = $mathType.GetMethod('Compare').CreateDelegate([Func[float[],float[],double[]]])
-$sourceExtra = $mathType.GetMethod('SourceExtra').CreateDelegate([Func[float[],float[],float[]]])
-$measureLevels = $mathType.GetMethod('MeasureLevels').CreateDelegate([Func[float[],int,int,int[],double[]]])
-$scaleFrames = $mathType.GetMethod('ScaleFrames').CreateDelegate([Func[int[],int,int[]]])
-$applyLevels = $mathType.GetMethod('ApplyLevels').CreateDelegate([Func[float[],int,int,float[],float[],float[],float[],float[],double[],float[]]])
-$measureCumulative = $mathType.GetMethod('MeasureCumulative').CreateDelegate([Func[float[],int,int,int[],int,bool[],double[]]])
-$applyPointLevels = $mathType.GetMethod('ApplyPointLevels').CreateDelegate([Func[float[],int,int,int,float[],float[],float[],float[],float[],double[],float[]]])
-$momentPolicyType = $assembly.GetType('OfflineMomentPolicy', $true)
 $torch = Import-Module (Join-Path $root 'src/runspace/Torch.Checkpoint.psm1') -PassThru
 $reader = $torch.Invoke({ [pscustomobject]@{ Read = $read; Bytes = $bytes; ReadTensor = $readTensor; TensorRow = $tensorRow } })[0]
 $modelPath = Join-Path $InputRepository 'build/inputs/kokoro/f3ff3571791e39611d31c381e3a41a3af07b4987/kokoro-v1_0.pth'
@@ -1675,22 +1615,6 @@ if ($Mode -eq 'Nodes') {
         $nodeReferences.Add($node.Name, [pscustomobject]@{ Descriptor = $node; Values = $values })
     }
 }
-function Test-OfflineNode([string] $NodeName, [float[]] $InputValues) {
-    if ($Mode -cne 'Nodes') { return }
-    if (-not $nodeReferences.ContainsKey($NodeName) -or $nodeResults.ContainsKey($NodeName)) { throw "Missing/duplicate node: $NodeName" }
-    $referenceNode = $nodeReferences[$NodeName]
-    $metrics = $compare.Invoke($InputValues, $referenceNode.Values)
-    $peak = [Math]::Max([Math]::Abs([double][Linq.Enumerable]::Min($referenceNode.Values)), [Math]::Abs([double][Linq.Enumerable]::Max($referenceNode.Values)))
-    $result = [pscustomobject]@{ Name = $NodeName; MaxAbsError = $metrics[1]; SnrDb = $metrics[0]; ReferencePeak = $peak;
-        BeyondFloatNoise = ($metrics[0] -lt 80 -or $metrics[1] -gt 0.0001 * [Math]::Max(1, $peak));
-        AssemblySHA256 = $admission.SHA256; SourceSHA256 = $sourceHash; ReferenceSHA256 = $referenceNode.Descriptor.SHA256 }
-    $nodeResults.Add($NodeName, $result)
-    $raw = [byte[]]::new(4 * $InputValues.Length); [Buffer]::BlockCopy($InputValues, 0, $raw, 0, $raw.Length)
-    [IO.File]::WriteAllBytes((Join-Path $output ($NodeName + '.candidate.f32')), $raw)
-    $orderedResults = @($nodeManifest.Nodes | Where-Object { $nodeResults.ContainsKey($_.Name) } | ForEach-Object { $nodeResults[$_.Name] })
-    $orderedResults | Export-Clixml -LiteralPath (Join-Path $output 'nodes.clixml')
-    Write-Host ('node {0}: max={1:G9}; SNR={2:F6} dB; beyond_float_noise={3}' -f $NodeName, $metrics[1], $metrics[0], $result.BeyondFloatNoise)
-}
 
 function Read-OfflineWeight([string] $Name) {
     if ($weightCache.ContainsKey($Name)) { return , $weightCache[$Name] }
@@ -1702,215 +1626,9 @@ function Read-OfflineWeight([string] $Name) {
     [Buffer]::BlockCopy($raw, 0, $values, 0, $raw.Length); $weightCache.Add($Name, $values)
     return , $values
 }
-function Get-OfflineConvolution([string] $Name, [int] $Groups, [bool] $Transpose, [string] $Module = 'decoder.module.') {
-    $prefix = $Module + $Name
-    if ($convolutionCache.ContainsKey($prefix)) { return $convolutionCache[$prefix] }
-    $weightName = $prefix + '.weight'; $weight = $null
-    if ($checkpoint.Tensors.Contains($weightName)) { $weight = Read-OfflineWeight $weightName }
-    else {
-        $weightName = $prefix + '.weight_v'
-        $weight = $foldWeights.Invoke((Read-OfflineWeight $weightName), (Read-OfflineWeight ($prefix + '.weight_g')))
-    }
-    $shape = $checkpoint.Tensors[$weightName].Shape
-    $cin = $shape[1] * $Groups; $cout = $shape[0]
-    if ($Transpose) { $cin = $shape[0]; $cout = $shape[1] * $Groups }
-    $bias = [float[]]::new($cout)
-    if ($checkpoint.Tensors.Contains($prefix + '.bias')) { $bias = Read-OfflineWeight ($prefix + '.bias') }
-    $result = [pscustomobject]@{ Weights = $weight; Bias = $bias; InputChannels = $cin; OutputChannels = $cout; Kernel = $shape[2]; Packed = [Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal) }
-    $convolutionCache.Add($prefix, $result); $result
-}
-function Invoke-OfflineConv {
-    param([float[]] $InputValues, [int] $Frames, [string] $Name, [int] $Stride = 1, [int] $Padding = 0, [int] $Dilation = 1, [int] $Groups = 1, [switch] $Transpose, [int] $OutputPadding = 0,
-        [string] $Module = 'decoder.module.')
-    $conv = Get-OfflineConvolution $Name $Groups $Transpose.IsPresent $Module
-    if ($InputValues.Length -ne $conv.InputChannels * $Frames) { throw "Convolution input shape: $Name" }
-    if ($null -ne $script:OfflineTensorSink) {
-        $script:OfflineTensorSink.Invoke("$Module$Name.geometry", 'inputFrames,inputChannels,outputChannels,kernel,stride,padding,dilation,groups,transpose,outputPadding', 1,
-            [int[]]@($Frames,$conv.InputChannels,$conv.OutputChannels,$conv.Kernel,$Stride,$Padding,$Dilation,$Groups,[int]$Transpose.IsPresent,$OutputPadding))
-    }
-    $outFrames = [int][Math]::Floor(($Frames + 2 * $Padding - $Dilation * ($conv.Kernel - 1) - 1) / [double]$Stride) + 1
-    if ($Transpose) { $outFrames = ($Frames - 1) * $Stride - 2 * $Padding + $Dilation * ($conv.Kernel - 1) + $OutputPadding + 1 }
-    $result = [float[]]::new($conv.OutputChannels * $outFrames)
-    if ($Convolution -eq 'Direct' -and $Groups -eq 1 -and (($Stride -eq 1 -and -not $Transpose) -or ($Transpose -and $Dilation -eq 1))) {
-        # One packed kernel handles ordinary convolution and each transposed phase.
-        # A phase visits ascending original taps and consecutive input frames; there are no inserted zeros.
-        $phaseCount = 1; $inputPadding = $Padding
-        if ($Transpose) { $phaseCount = $Stride; $inputPadding = [int][Math]::Ceiling(($conv.Kernel + $Padding) / [double]$Stride) }
-        $packingKey = '{0}:{1}:{2}:{3}' -f $Transpose.IsPresent, $Stride, $Padding, $Dilation
-        if (-not $conv.Packed.ContainsKey($packingKey)) {
-            $conv.Packed[$packingKey] = @(for ($phase = 0; $phase -lt $phaseCount; $phase++) {
-                $firstTap = 0; $tapStep = 1; $inputOffset = 0; $tapDirection = $Dilation
-                if ($Transpose) {
-                    $firstTap = ($phase + $Padding) % $Stride; $tapStep = $Stride
-                    $inputOffset = $inputPadding + [int](($phase + $Padding - $firstTap) / $Stride); $tapDirection = -1
-                }
-                $packed = $directConvolution::PackWeights($conv.Weights, $conv.OutputChannels, $conv.InputChannels, $conv.Kernel, $Transpose.IsPresent, $tapStep, $firstTap)
-                [pscustomobject]@{ Weights = $packed; Taps = [int]($packed.Length / ([Math]::Ceiling($conv.OutputChannels / 16.0) * $conv.InputChannels)); InputOffset = $inputOffset; Dilation = $tapDirection }
-            })
-        }
-        $paddedFrames = $Frames + 2 * $inputPadding + 7
-        $padded = $directConvolution::PadInput($InputValues, $conv.InputChannels, $Frames, $inputPadding, $paddedFrames)
-        $blocks = [int][Math]::Ceiling($conv.OutputChannels / 16.0); $workerCount = [Math]::Min($Threads, [int][Math]::Max(1, [Math]::Floor($blocks / 2.0)))
-        $running = [Collections.Generic.List[Threading.Tasks.Task]]::new(); $keepWorkers = [Collections.Generic.List[object]]::new()
-        $directRun = $directConvolution.GetMethod('Run')
-        $watch = [Diagnostics.Stopwatch]::StartNew()
-        for ($phase = 0; $phase -lt $phaseCount; $phase++) {
-          $phaseFrames = [int][Math]::Floor(($outFrames - 1 - $phase) / [double]$phaseCount) + 1
-          if ($phaseFrames -le 0) { continue }
-          $phaseWeights = $conv.Packed[$packingKey][$phase]
-          # Bound the active input tile, output block and weights to 1 MiB,
-          # leaving room within the target CPU's 1.25 MiB per-core L2.
-          $activeWeightBytes = 32 * $conv.InputChannels * $phaseWeights.Taps
-          $haloBytes = 4 * $conv.InputChannels * [Math]::Abs($phaseWeights.Dilation) * [Math]::Max(0, $phaseWeights.Taps - 1)
-          $cacheFrames = [int][Math]::Floor((1048576 - $activeWeightBytes - $haloBytes) / [double](4 * $conv.InputChannels + 32))
-          $timeTile = [Math]::Max(8, [Math]::Min($ConvolutionTileFrames, $cacheFrames))
-          $timeTile -= $timeTile % 8
-          for ($workerIndex = 0; $workerIndex -lt $workerCount; $workerIndex++) {
-            $worker = [Activator]::CreateInstance($directConvolution)
-            $worker.Padded = $padded; $worker.Packed = $phaseWeights.Weights; $worker.Bias = $conv.Bias; $worker.Output = $result
-            $worker.InputChannels = $conv.InputChannels; $worker.OutputChannels = $conv.OutputChannels
-            $worker.PaddedFrames = $paddedFrames; $worker.OutputFrames = $outFrames; $worker.Kernel = $phaseWeights.Taps; $worker.Dilation = $phaseWeights.Dilation
-            $worker.WorkFrames = $phaseFrames; $worker.OutputStep = $phaseCount; $worker.OutputOffset = $phase; $worker.InputOffset = $phaseWeights.InputOffset
-            $worker.TimeTile = $timeTile
-            $worker.FirstBlock = [int][Math]::Floor($workerIndex * $blocks / [double]$workerCount)
-            $worker.LastBlock = [int][Math]::Floor(($workerIndex + 1) * $blocks / [double]$workerCount)
-            $keepWorkers.Add($worker); $running.Add([Threading.Tasks.Task]::Run($directRun.CreateDelegate([Action], $worker)))
-          }
-        }
-        [Threading.Tasks.Task]::WaitAll($running.ToArray()); $watch.Stop()
-        $profile.Add([pscustomobject]@{ Stage = $Name; Kind = 'DirectConvolution'; Milliseconds = $watch.Elapsed.TotalMilliseconds; Frames = $outFrames })
-    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke("$Module$Name", 'channel,frame', $outFrames, $result) }
-        if($null -ne $script:OfflineDecoderObservationSink){$script:OfflineDecoderObservationSink.Invoke($MyInvocation.MyCommand,$result,$outFrames,[object[]]@(,$InputValues))}
-        return , $result
-    }
-    $indices = $frameIndices.Invoke($Frames, $outFrames, $conv.Kernel, $Stride, $Dilation, $Padding, $Transpose.IsPresent)
-    $vectors = $packInputs.Invoke($InputValues, $indices, $conv.InputChannels, $Frames, $outFrames, $conv.Kernel)
-    $active = $activeIndices.Invoke($indices, $conv.Kernel)
-    $running = [Collections.Generic.List[Threading.Tasks.Task]]::new(); $keepWorkers = [Collections.Generic.List[object]]::new()
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    for ($workerIndex = 0; $workerIndex -lt [Math]::Min($Threads, $conv.OutputChannels); $workerIndex++) {
-        $worker = [Activator]::CreateInstance($workerType)
-        $worker.Input = $InputValues; $worker.Output = $result; $worker.Weights = $conv.Weights; $worker.Bias = $conv.Bias
-        $worker.Indices = $indices
-        $worker.VectorInput = $vectors; $worker.ActiveTaps = $active
-        $worker.InputChannels = $conv.InputChannels; $worker.OutputChannels = $conv.OutputChannels
-        $worker.InputFrames = $Frames; $worker.OutputFrames = $outFrames
-        $worker.Kernel = $conv.Kernel; $worker.Stride = $Stride; $worker.Dilation = $Dilation; $worker.Padding = $Padding; $worker.Groups = $Groups; $worker.Transpose = $Transpose.IsPresent
-        $worker.FirstChannel = [int][Math]::Floor($workerIndex * $conv.OutputChannels / [double][Math]::Min($Threads, $conv.OutputChannels))
-        $worker.LastChannel = [int][Math]::Floor(($workerIndex + 1) * $conv.OutputChannels / [double][Math]::Min($Threads, $conv.OutputChannels))
-        $action = $workerType.GetMethod('Run').CreateDelegate([Action], $worker)
-        $keepWorkers.Add($worker); $running.Add([Threading.Tasks.Task]::Run($action))
-    }
-    [Threading.Tasks.Task]::WaitAll($running.ToArray()); $watch.Stop()
-    $profile.Add([pscustomobject]@{ Stage = $Name; Kind = 'Convolution'; Milliseconds = $watch.Elapsed.TotalMilliseconds; Frames = $outFrames })
-    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke("$Module$Name", 'channel,frame', $outFrames, $result) }
-    if($null -ne $script:OfflineDecoderObservationSink){$script:OfflineDecoderObservationSink.Invoke($MyInvocation.MyCommand,$result,$outFrames,[object[]]@(,$InputValues))}
-    return , $result
-}
 # Rows of each token at an AdaIN site: the site's rows per decoder frame (1 or 2 in the decoder, 20 or 120 in the
 # generator) times each token's duration. A site with one row more (the generator's 128-channel sites, after stock
 # Generator.reflection_pad = ReflectionPad1d((1, 0))) gives that row to the first token, which it precedes.
-function Get-OfflineSiteTokenFrames([int[]] $TokenDurations, [int] $Frames) {
-    $total = 0; foreach ($duration in $TokenDurations) { $total += $duration }
-    if ($total -lt 1) { throw 'Token durations are empty.' }
-    $scale = [int][Math]::Floor($Frames / [double]$total); $extra = $Frames - $scale * $total
-    if ($scale -lt 1 -or $extra -gt 1) { throw "A site of $Frames rows does not divide $total decoder frames into whole tokens." }
-    $tokenFrames = $scaleFrames.Invoke($TokenDurations, $scale); $tokenFrames[0] += $extra
-    return , $tokenFrames
-}
-function Invoke-OfflineAdaIn([float[]] $InputValues, [int] $Channels, [int] $Frames, [float[]] $AcousticStyle, [string] $Name, [string] $Module = 'decoder.module.', [int] $FrameRate = 0) {
-    $prefix = $Module + $Name
-    if ($adaInCache.ContainsKey($prefix)) {
-        $site = $adaInCache[$prefix]
-        $fc = $site.Fc; $bias = $site.Bias; $normWeight = $site.NormWeight; $normBias = $site.NormBias
-    } else {
-        $fc = Read-OfflineWeight ($prefix + '.fc.weight'); $bias = Read-OfflineWeight ($prefix + '.fc.bias')
-        $normWeight = [float[]]::new($Channels); [Array]::Fill($normWeight, [float]1)
-        $normBias = [float[]]::new($Channels)
-        if ($checkpoint.Tensors.Contains($prefix + '.norm.weight')) { $normWeight = Read-OfflineWeight ($prefix + '.norm.weight') }
-        if ($checkpoint.Tensors.Contains($prefix + '.norm.bias')) { $normBias = Read-OfflineWeight ($prefix + '.norm.bias') }
-        $adaInCache.Add($prefix, [pscustomobject]@{ Fc = $fc; Bias = $bias; NormWeight = $normWeight; NormBias = $normBias })
-    }
-    $watch = [Diagnostics.Stopwatch]::StartNew()
-    $record = $null
-    $kind = 'LiveAdaIN'
-    $part = if ($Name.StartsWith('generator.', [StringComparison]::Ordinal)) { 'Generator' } else { 'Decoder' }
-    if ($null -ne $levelContext -and $levelContext.Part -ceq $part) {
-        $record = [OfflineLevelRecord]::new(); $record.Name = $Name; $record.Channels = $Channels; $record.Frames = $Frames
-        $record.TokenFrames = Get-OfflineSiteTokenFrames $levelContext.Durations $Frames
-        $measures = $levelContext.Mode -ceq 'Measured' -and ($null -eq $levelContext.Policy.SuppliedSites -or [Array]::IndexOf($levelContext.Policy.SuppliedSites, $Name) -lt 0)
-        if ($levelContext.Mode -ceq 'Live') { $record.Statistics = $measureLevels.Invoke($InputValues, $Channels, $Frames, $record.TokenFrames) }
-        elseif ($measures) {
-            # One point per generator tick; each site measures its own actual input.
-            $policy = $levelContext.Policy; $ticks = 0; foreach ($duration in $levelContext.Durations) { $ticks += 2 * $duration }
-            $rowsPerTick = [int][Math]::Floor($Frames / [double]$ticks)
-            $prior = $null
-            if ($policy.PriorTicks -gt 0) {
-                if ($null -eq $levelContext.Supplied -or -not $levelContext.Supplied.ContainsKey($Name) -or $levelContext.Supplied[$Name].Channels -ne $Channels) { throw "Missing/mismatched prior for site: $Name" }
-                $prior = [double[]]$levelContext.Supplied[$Name].Statistics
-            }
-            $cumulative = $measureCumulative.Invoke($InputValues, $Channels, $Frames, $record.TokenFrames, $rowsPerTick, $policy.TokenContributes)
-            $moments = $policy.Moments($cumulative, $Channels, $ticks, $rowsPerTick, $prior)
-            if ($policy.NudgeSite -ceq $Name) { $at = $policy.NudgePoint * $Channels + $policy.NudgeChannel; $moments[$at] = [double][MathF]::BitIncrement([float]$moments[$at]) }
-            if ($null -ne $policy.Probes) {
-                $record.Probed = [double[]]::new(2 * $Channels * $policy.Probes.Length)
-                for ($probe = 0; $probe -lt $policy.Probes.Length; $probe++) {
-                    $point = $policy.Probes[$probe]
-                    if ($point -lt 0 -or $point -ge $ticks) { [Array]::Fill($record.Probed, [double]::NaN, 2 * $Channels * $probe, 2 * $Channels); continue }
-                    [Array]::Copy($moments, $point * $Channels, $record.Probed, 2 * $Channels * $probe, $Channels)
-                    [Array]::Copy($moments, ($ticks + $point) * $Channels, $record.Probed, 2 * $Channels * $probe + $Channels, $Channels)
-                }
-            }
-            $record.Statistics = $measureLevels.Invoke($InputValues, $Channels, $Frames, $record.TokenFrames)
-            $kind = 'MeasuredAdaIN'
-            $result = $applyPointLevels.Invoke($InputValues, $Channels, $Frames, $rowsPerTick, $AcousticStyle, $fc, $bias, $normWeight, $normBias, $moments)
-        }
-        else {
-            if (-not $levelContext.Supplied.ContainsKey($Name) -or $levelContext.Supplied[$Name].Channels -ne $Channels) { throw "Missing/mismatched supplied site: $Name" }
-            $record.Statistics = $levelContext.Supplied[$Name].Statistics; $kind = 'SuppliedAdaIN'
-            $record.Observed = $measureLevels.Invoke($InputValues, $Channels, $Frames, $record.TokenFrames)
-        }
-        if (-not $measures) { $result = $applyLevels.Invoke($InputValues, $Channels, $Frames, $AcousticStyle, $fc, $bias, $normWeight, $normBias, $record.Statistics) }
-        $levelContext.Exported.Add($record)
-    } else {
-        if ($null -ne $adaInWorkerType -and $Threads -gt 1) {
-            $result = [float[]]::new($InputValues.Length)
-            $running = [Collections.Generic.List[Threading.Tasks.Task]]::new(); $keepWorkers = [Collections.Generic.List[object]]::new()
-        $adaInRun = $adaInWorkerType.GetMethod('Run')
-            $workerCount = [Math]::Min($Threads, $Channels)
-            for ($workerIndex = 0; $workerIndex -lt $workerCount; $workerIndex++) {
-                $worker = [Activator]::CreateInstance($adaInWorkerType)
-                $worker.Values = $InputValues; $worker.Channels = $Channels; $worker.Frames = $Frames
-                $worker.Style = $AcousticStyle; $worker.Fc = $fc; $worker.Bias = $bias
-                $worker.NormWeight = $normWeight; $worker.NormBias = $normBias; $worker.Output = $result
-                $worker.FirstChannel = [int][Math]::Floor($workerIndex * $Channels / [double]$workerCount)
-                $worker.LastChannel = [int][Math]::Floor(($workerIndex + 1) * $Channels / [double]$workerCount)
-                $action = $adaInRun.CreateDelegate([Action], $worker)
-                $keepWorkers.Add($worker); $running.Add([Threading.Tasks.Task]::Run($action))
-            }
-            [Threading.Tasks.Task]::WaitAll($running.ToArray())
-        } else { $result = $adaIn.Invoke($InputValues, $Channels, $Frames, $AcousticStyle, $fc, $bias, $normWeight, $normBias) }
-    }
-    $watch.Stop()
-    $profile.Add([pscustomobject]@{ Stage = $Name; Kind = $kind; Milliseconds = $watch.Elapsed.TotalMilliseconds; Frames = $Frames })
-    if ($null -ne $script:OfflineTensorSink) {
-        $scope = 'channel,whole-invocation'
-        $stats = $null
-        if ($null -ne $record) {
-            $stats = $record.Statistics
-            $script:OfflineTensorSink.Invoke("$prefix.accumulators", 'mean,variance,token-sums,token-squares', $Channels, $stats)
-            $script:OfflineTensorSink.Invoke("$prefix.token_frames", 'token', $record.TokenFrames.Length, $record.TokenFrames)
-        }
-        $geometry = [int[]]@($Channels,$Frames,$FrameRate)
-        $script:OfflineTensorSink.Invoke("$prefix.geometry", 'channels,frames,declaredFramesPerSecond', 1, $geometry)
-        $script:OfflineTensorSink.Invoke("$prefix.input", 'channel,frame', $Frames, $InputValues)
-        $script:OfflineTensorSink.Invoke("$prefix.output", 'channel,frame', $Frames, $result)
-        $script:OfflineTensorSink.Invoke("$prefix.parameters", $scope, $Channels,
-            $mathType::ObserveAdaIn($InputValues,$Channels,$Frames,$AcousticStyle,$fc,$bias,$normWeight,$normBias,$stats))
-    }
-    if($null -ne $script:OfflineObservationSink){$script:OfflineObservationSink.Invoke($MyInvocation,[psvariable[]]@(Get-Variable -Scope Local))}
-    return , $result
-}
 function Join-OfflineChannels([float[]] $A, [float[]] $B, [float[]] $C, [float[]] $D) {
     $result = [float[]]::new($A.Length + $B.Length + $C.Length + $D.Length)
     [Array]::Copy($A, 0, $result, 0, $A.Length); [Array]::Copy($B, 0, $result, $A.Length, $B.Length)
@@ -1993,25 +1711,6 @@ function Read-OfflineReference([hashtable] $CaptureCase, [string] $Name) {
 function Get-OfflineRms([float[]] $Samples) {
     $sum = 0.0; foreach ($v in $Samples) { $sum += [double]$v * $v }; [Math]::Sqrt($sum / [Math]::Max(1, $Samples.Length))
 }
-function Invoke-OfflineSnake([float[]] $InputValues, [float[]] $alpha, [int] $Frames) {
-    if ($null -ne $snakeWorkerType -and $Threads -gt 1) {
-        $channels = $alpha.Length
-        $result = [float[]]::new($InputValues.Length)
-        $running = [Collections.Generic.List[Threading.Tasks.Task]]::new(); $keepWorkers = [Collections.Generic.List[object]]::new()
-        $workerCount = [Math]::Min($Threads, $channels)
-        for ($workerIndex = 0; $workerIndex -lt $workerCount; $workerIndex++) {
-            $worker = [Activator]::CreateInstance($snakeWorkerType)
-            $worker.Values = $InputValues; $worker.alpha = $alpha; $worker.Frames = $Frames; $worker.Output = $result
-            $worker.FirstChannel = [int][Math]::Floor($workerIndex * $channels / [double]$workerCount)
-            $worker.LastChannel = [int][Math]::Floor(($workerIndex + 1) * $channels / [double]$workerCount)
-            $action = $snakeWorkerType.GetMethod('Run').CreateDelegate([Action], $worker)
-            $keepWorkers.Add($worker); $running.Add([Threading.Tasks.Task]::Run($action))
-        }
-        [Threading.Tasks.Task]::WaitAll($running.ToArray())
-        return , $result
-    }
-    return , $snake.Invoke($InputValues, $alpha, $Frames)
-}
 # Update the style-dependent fields of the Q22 generator records before packing K/M/S.
 function Set-OfflineGeneratorStyle([byte[]] $Tables, $Sites, [float[]] $AcousticStyle) {
     foreach ($site in $Sites) {
@@ -2041,52 +1740,6 @@ function Set-OfflineGeneratorStyle([byte[]] $Tables, $Sites, [float[]] $Acoustic
         }
     }
 }
-function Invoke-OfflineGeneratorBlock([float[]] $InputValues, [int] $Frames, [float[]] $AcousticStyle, [string] $Name) {
-    $channels = [int]($InputValues.Length / $Frames); $x = $InputValues
-    $stages = $null
-    if ($generatorBlockCache.ContainsKey($Name)) {
-        $stages = $generatorBlockCache[$Name]
-    } else {
-        $stages = [object[]]::new(3)
-        for ($s = 0; $s -lt 3; $s++) {
-            $conv1 = Get-OfflineConvolution ($Name + '.convs1.' + $s) 1 $false
-            $dilation = 1 + 2 * $s; $p1 = [int](($conv1.Kernel - 1) * $dilation / 2)
-            $conv2 = Get-OfflineConvolution ($Name + '.convs2.' + $s) 1 $false
-            $p2 = [int](($conv2.Kernel - 1) / 2)
-            $stages[$s] = [pscustomobject]@{
-                AdaIn1 = ($Name + '.adain1.' + $s)
-                Alpha1 = Read-OfflineWeight ('decoder.module.' + $Name + '.alpha1.' + $s)
-                Conv1 = ($Name + '.convs1.' + $s)
-                Dilation = $dilation
-                Padding1 = $p1
-                AdaIn2 = ($Name + '.adain2.' + $s)
-                Alpha2 = Read-OfflineWeight ('decoder.module.' + $Name + '.alpha2.' + $s)
-                Conv2 = ($Name + '.convs2.' + $s)
-                Padding2 = $p2
-                Pair = ($Name + '.' + $s)
-            }
-        }
-        $generatorBlockCache.Add($Name, $stages)
-    }
-    for ($stage = 0; $stage -lt 3; $stage++) {
-        $st = $stages[$stage]
-        $next = Invoke-OfflineAdaIn $x $channels $Frames $AcousticStyle $st.AdaIn1
-        $next = Invoke-OfflineSnake $next $st.Alpha1 $Frames
-        if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke("$($st.Pair).snake1", 'channel,frame', $Frames, $next) }
-        $next = Invoke-OfflineConv $next $Frames $st.Conv1 -Dilation $st.Dilation -Padding $st.Padding1
-        $next = Invoke-OfflineAdaIn $next $channels $Frames $AcousticStyle $st.AdaIn2
-        $next = Invoke-OfflineSnake $next $st.Alpha2 $Frames
-        if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke("$($st.Pair).snake2", 'channel,frame', $Frames, $next) }
-        $next = Invoke-OfflineConv $next $Frames $st.Conv2 -Padding $st.Padding2
-        $pair = $st.Pair
-        if ($null -ne $script:OfflineResidualTrace) { $script:OfflineResidualTrace.Add([pscustomobject]@{ Pair = $pair; StreamRms = (Get-OfflineRms $x); CorrectionRms = (Get-OfflineRms $next) }) }
-        if ($null -ne $script:OfflineResidualHook) { $replacement = & $script:OfflineResidualHook $pair $x $next $channels $Frames; if ($null -ne $replacement) { $next = [float[]]$replacement } }
-        if ($null -ne $script:OfflineDroppedResiduals -and $script:OfflineDroppedResiduals.Contains($pair)) { continue }
-        $x = $residual.Invoke($next, $x, [float]1)
-    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke("$pair.residual_sum", 'channel,frame', $Frames, $x) }
-    }
-    return , $x
-}
 # A compiled OfflineMomentPolicy (its fields are described at the class). Probes are ticks (points) whose moments each
 # Measured site keeps in its record.
 function New-OfflineMomentPolicy {
@@ -2105,81 +1758,6 @@ function New-OfflineMomentPolicy {
 # normalizes every tick by moments its -MomentPolicy forms from the cumulative sums of its own actual input, with
 # -SuppliedLevels as the prior when the policy has one; the policy's SuppliedSites take their supplied moments
 # instead of measuring. Without -TokenDurations, unchanged.
-function Invoke-OfflineGenerator([float[]] $Features, [float[]] $AcousticStyle, [float[]] $PitchCurve, [float[]] $UniformDraw, [float[]] $HarmonicDraw, [float[]] $ExtraDraw,
-    [int[]] $TokenDurations = $null, [ValidateSet('Live','Supplied','Measured')][string] $LevelMode = 'Live',
-    [Collections.Generic.Dictionary[string,object]] $SuppliedLevels = $null, [Collections.Generic.List[OfflineLevelRecord]] $LevelRecords = $null,
-    [object] $MomentPolicy = $null) {
-    if ($null -ne $TokenDurations) {
-        $tokenTotal = 0; foreach ($duration in $TokenDurations) { $tokenTotal += $duration }
-        if (2 * $tokenTotal -ne $PitchCurve.Length) { throw 'Token durations do not cover the pitch curve.' }
-        if ($LevelMode -ceq 'Supplied' -and $null -eq $SuppliedLevels) { throw 'Supplied generator levels need -SuppliedLevels.' }
-        if ($LevelMode -ceq 'Measured' -and ($null -eq $MomentPolicy -or -not [object]::ReferenceEquals($MomentPolicy.GetType(), $momentPolicyType))) { throw 'Measured generator levels need a compiled -MomentPolicy.' }
-        if ($LevelMode -ceq 'Measured' -and ($MomentPolicy.PriorTicks -gt 0 -or $null -ne $MomentPolicy.SuppliedSites) -and $null -eq $SuppliedLevels) { throw 'A policy prior or supplied sites need -SuppliedLevels.' }
-        $exported = $LevelRecords
-        if ($null -eq $exported) { $exported = [Collections.Generic.List[OfflineLevelRecord]]::new() }
-        $levelContext = [OfflineLevelContext]@{ Part = 'Generator'; Mode = $LevelMode; Durations = $TokenDurations; Supplied = $SuppliedLevels; Exported = $exported; Policy = $MomentPolicy }
-    }
-    Test-OfflineNode 'gen.input_x' $Features
-    $components = $null
-    if ($null -ne $script:OfflineTensorSink) {
-        $components = [float[]]::new(18 * 300 * $PitchCurve.Length)
-        $script:OfflineTensorSink.Invoke('generator.source.f0', 'frame@80', $PitchCurve.Length, $PitchCurve)
-        $script:OfflineTensorSink.Invoke('generator.source.uniform_draw', 'harmonic', 9, $UniformDraw)
-        $script:OfflineTensorSink.Invoke('generator.source.harmonic_draw', 'sample@24000,harmonic', $ExtraDraw.Length, $HarmonicDraw)
-        $script:OfflineTensorSink.Invoke('generator.source.extra_draw', 'sample@24000', $ExtraDraw.Length, $ExtraDraw)
-    }
-    $source = $harmonic.Invoke($PitchCurve, $UniformDraw, $HarmonicDraw, $ExtraDraw, (Read-OfflineWeight 'decoder.module.generator.m_source.l_linear.weight'), (Read-OfflineWeight 'decoder.module.generator.m_source.l_linear.bias'), $components)
-    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke('generator.source.components', 'harmonic-or-noise,sample@24000,harmonic', $source.Length, $components) }
-    Test-OfflineNode 'gen.m_source.out0' $source
-    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke('generator.source.excitation', 'sample@24000', $source.Length, $source) }
-    if ($Mode -eq 'Nodes') {
-        $extra = $sourceExtra.Invoke($PitchCurve, $ExtraDraw); $noiseOutput = [float[]]::new($source.Length); $voicingOutput = [float[]]::new($source.Length)
-        [Array]::Copy($extra, 0, $noiseOutput, 0, $source.Length); [Array]::Copy($extra, $source.Length, $voicingOutput, 0, $source.Length)
-        Test-OfflineNode 'gen.m_source.out1' $noiseOutput; Test-OfflineNode 'gen.m_source.out2' $voicingOutput
-    }
-    $har = $stft.Invoke($source); $harFrames = [int]($har.Length / 22)
-    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke('generator.source.stft', 'channel,frame', $harFrames, $har) }
-    if ($Mode -eq 'Nodes') {
-        $spec = [float[]]::new(11 * $harFrames); $phase = [float[]]::new(11 * $harFrames)
-        [Array]::Copy($har, 0, $spec, 0, $spec.Length); [Array]::Copy($har, $spec.Length, $phase, 0, $phase.Length)
-        Test-OfflineNode 'gen.har_spec' $spec; Test-OfflineNode 'gen.har_phase' $phase
-    }
-    $x = $Features; $frames = $PitchCurve.Length
-    if ($x.Length -ne 512 * $frames) { throw 'Generator feature shape mismatch.' }
-    for ($stage = 0; $stage -lt 2; $stage++) {
-        $x = $leaky.Invoke($x, [float]0.1)
-        $sourceFeatures = $null
-        if ($stage -eq 0) { $sourceFeatures = Invoke-OfflineConv $har $harFrames 'generator.noise_convs.0' -Stride 6 -Padding 3 }
-        else { $sourceFeatures = Invoke-OfflineConv $har $harFrames 'generator.noise_convs.1' }
-        Test-OfflineNode ("gen.noise_convs$stage") $sourceFeatures
-        $channels = 256; $nextFrames = [int]($sourceFeatures.Length / 256)
-        if ($stage -eq 1) { $channels = 128; $nextFrames = [int]($sourceFeatures.Length / 128) }
-        $sourceFeatures = Invoke-OfflineGeneratorBlock $sourceFeatures $nextFrames $AcousticStyle "generator.noise_res.$stage"
-        Test-OfflineNode ("gen.noise_res$stage") $sourceFeatures
-        $stride = 10; $padding = 5
-        if ($stage -eq 1) { $stride = 6; $padding = 3 }
-        $x = Invoke-OfflineConv $x $frames "generator.ups.$stage" -Stride $stride -Padding $padding -Transpose
-        Test-OfflineNode ("gen.ups$stage") $x
-        $frames *= $stride
-        if ($stage -eq 1) { $x = $reflectLeft.Invoke($x, $channels, $frames); $frames++ }
-        if ($frames -ne $nextFrames) { throw 'Generator excitation alignment mismatch.' }
-        $x = $residual.Invoke($x, $sourceFeatures, [float]1)
-    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke("generator.stage.$stage.excitation_add", 'channel,frame', $frames, $x) }
-        $branches = [object[]]::new(3)
-        for ($branch = 0; $branch -lt 3; $branch++) {
-            $branches[$branch] = Invoke-OfflineGeneratorBlock $x $frames $AcousticStyle ('generator.resblocks.' + (3 * $stage + $branch))
-            Test-OfflineNode ('gen.resblocks' + (3 * $stage + $branch)) $branches[$branch]
-        }
-        $x = $average3.Invoke($branches[0], $branches[1], $branches[2])
-    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke("generator.stage.$stage.branch_average", 'channel,frame', $frames, $x) }
-    }
-    $x = $leaky.Invoke($x, [float]0.01)
-    $x = Invoke-OfflineConv $x $frames 'generator.conv_post' -Padding 3
-    Test-OfflineNode 'gen.conv_post' $x
-    $waveform = $inverseStft.Invoke($x, $frames)
-    if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke('generator.waveform', 'sample@24000', $waveform.Length, $waveform) }
-    return , $waveform
-}
 # Exact FP64 projection: four independent output gates per SIMD vector.
 # The accumulated terms remain in input-channel order; no FMA or horizontal reduction.
 class OfflineLstmProjectionJob {
@@ -3267,17 +2845,6 @@ function Invoke-OfflineSpeech {
     } finally { $script:OfflineObservationSink=$previousObservationSink; $script:OfflineTensorSink=$previousTensorSink }
 }
 $script:OfflineTextEncoder = $null
-function New-OfflineDraws([int] $SampleCount, [switch] $VerifyRepeat) {
-    $flat = $draws.Invoke($Seed, $SampleCount)
-    if ($VerifyRepeat) {
-        $repeated = $draws.Invoke($Seed, $SampleCount)
-        if (-not [Linq.Enumerable]::SequenceEqual[float]($flat, $repeated)) { throw 'Seeded draws are not reproducible.' }
-    }
-    $uniform = [float[]]::new(9); $gaussian = [float[]]::new(9 * $SampleCount); $extraNoise = [float[]]::new($SampleCount)
-    [Array]::Copy($flat, 0, $uniform, 0, 9); [Array]::Copy($flat, 9, $gaussian, 0, $gaussian.Length)
-    [Array]::Copy($flat, 9 + $gaussian.Length, $extraNoise, 0, $SampleCount)
-    return [pscustomobject]@{ Uniform = $uniform; Harmonic = $gaussian; Extra = $extraNoise }
-}
 function Write-OfflineArray([string] $DestinationPath, [Array] $ArrayValues) {
     $raw = [byte[]]::new([Buffer]::ByteLength($ArrayValues)); [Buffer]::BlockCopy($ArrayValues, 0, $raw, 0, $raw.Length)
     [IO.File]::WriteAllBytes($DestinationPath, $raw)
@@ -3286,24 +2853,6 @@ function Read-OfflineArray([string] $SourcePath, [type] $ElementType, [int] $Ele
     $raw = [IO.File]::ReadAllBytes($SourcePath); $values = [Array]::CreateInstance($ElementType, $ElementCount)
     if ($raw.Length -ne [Buffer]::ByteLength($values)) { throw "Native array length mismatch: $SourcePath" }
     [Buffer]::BlockCopy($raw, 0, $values, 0, $raw.Length); return , $values
-}
-function Write-OfflineWave([string] $DestinationPath, [float[]] $PcmValues) {
-    if ([IO.File]::Exists($DestinationPath)) {
-        $existing = [IO.File]::ReadAllBytes($DestinationPath); $newBytes = [byte[]]::new(4 * $PcmValues.Length)
-        [Buffer]::BlockCopy($PcmValues, 0, $newBytes, 0, $newBytes.Length)
-        if ($existing.Length -ne 44 + $newBytes.Length -or [BitConverter]::ToUInt16($existing,20) -ne 3 -or [BitConverter]::ToUInt16($existing,22) -ne 1 -or [BitConverter]::ToInt32($existing,24) -ne 24000) { throw 'Existing WAV does not match this experiment format.' }
-        $oldBytes = [byte[]]::new($newBytes.Length); [Array]::Copy($existing,44,$oldBytes,0,$oldBytes.Length)
-        if (-not [Linq.Enumerable]::SequenceEqual[byte]($oldBytes,$newBytes)) { throw "Existing WAV differs; refusing overwrite: $DestinationPath" }
-        Write-Host "Preserved identical existing WAV: $DestinationPath"; return
-    }
-    $stream = [IO.File]::Create($DestinationPath); $writer = [IO.BinaryWriter]::new($stream)
-    try {
-        $writer.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $writer.Write([int](36 + 4 * $PcmValues.Length))
-        $writer.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $writer.Write([int]16)
-        $writer.Write([short]3); $writer.Write([short]1); $writer.Write([int]24000); $writer.Write([int]96000)
-        $writer.Write([short]4); $writer.Write([short]32); $writer.Write([Text.Encoding]::ASCII.GetBytes('data')); $writer.Write([int](4 * $PcmValues.Length))
-        $raw = [byte[]]::new(4 * $PcmValues.Length); [Buffer]::BlockCopy($PcmValues, 0, $raw, 0, $raw.Length); $writer.Write($raw)
-    } finally { $writer.Dispose(); $stream.Dispose() }
 }
 function Invoke-OfflineBankSelection {
     # mine.ps1 was authored for PowerShell's default non-strict indexing:

@@ -6,6 +6,8 @@ Under official PowerShell 7.7.1 and PSC `8b172f98`, the retained STS build repor
 
 Review base `c8a4b5dd27b9c865f4d9293983009815916c3080`. The release handoff and Android handoff remain the reference procedures for the pinned artifacts. This document proposes source ownership and migration gates for review.
 
+The desktop stage also moves the exercised renderer operations, their delegate bindings and the text-to-WAV preview operation to the canonical source. The exporter still supplies the package hash and console startup. The legacy decoder imports the shared declarations and uses the same renderer bindings. Its pinned CLR worker admission passed. The exported Windows pair kept both file identities and reproduced the two reference WAVs from an isolated directory.
+
 ## Toolchain and qualification
 
 | Component | Verified identity and result |
