@@ -1,3 +1,7 @@
+# Windows Kokoro v1.0 voice packs
+
+The generated Windows launcher supports external acoustic style through `-Voice` and the interactive `/voice` command. The [voice-pack receipt](student/HeartVoicePacks.md) records stock dependencies, measured speaker invariants, listening evidence and acquisition boundaries. The default uses the established Heart path.
+
 # Current handoff — 2026-11-19, tools down
 
 Resume at local main ed913f1. GitHub main was last verified at ac510b0. The three local commits are 4328e37 (direct calls), 776623d (HVX shift-accumulate), and ed913f1 (exact spectral CORDIC absolute value). The user requested local commits only after the push was denied. This handoff is intentionally untracked.
