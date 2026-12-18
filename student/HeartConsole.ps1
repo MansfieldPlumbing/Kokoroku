@@ -2,7 +2,8 @@
 param(
     [string] $Text,
     [switch] $NoPlayback,
-    [switch] $PreviewProcess
+    [switch] $PreviewProcess,
+    [string] $Voice
 )
 $ErrorActionPreference = 'Stop'
 if (!$PreviewProcess) {
@@ -10,11 +11,18 @@ if (!$PreviewProcess) {
     $arguments = @('-NoProfile', '-File', $PSCommandPath, '-PreviewProcess')
     if ($NoPlayback) { $arguments += '-NoPlayback' }
     if ($Text) { $arguments += @('-Text', $Text) }
+    if ($Voice) { $arguments += @('-Voice', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Voice)) }
     & (Join-Path $PSHOME 'pwsh.exe') @arguments
     if ($LASTEXITCODE) { throw "Heart preview exited with code $LASTEXITCODE" }
     return
 }
 # PREVIEW_DECLARATIONS
+$externalVoiceNotice = 'External acoustic style active. Pronunciation, timing, pitch, signed N, and the acoustic field use the Heart Student.'
+$voiceStyle = $null
+if ($Voice) {
+    $voiceStyle = Read-KokoroVoicePack $Voice
+    Write-Warning $externalVoiceNotice
+}
 $packagePath = Join-Path $PSScriptRoot 'Kokoroku.dll'
 $packageBytes = [IO.File]::ReadAllBytes($packagePath)
 if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($packageBytes)) -cne 'PREVIEW_SHA256') {
@@ -68,11 +76,12 @@ $output = [IO.Directory]::CreateDirectory((Join-Path $PSScriptRoot 'audio')).Ful
 # PREVIEW_OPERATION
 
 if ($previewText) {
-    Invoke-HeartPreview $previewText
+    Invoke-HeartPreview $previewText $voiceStyle
     return
 }
 Write-Host 'Heart  |  Procedural FP32  |  CPU  |  24 kHz' -ForegroundColor Cyan
 Write-Host 'Type a sentence and press Enter. Use /exit to close.'
+Write-Host 'Use /voice <path> for external acoustic style and /voice to restore Heart.'
 while ($true) {
     if ([Console]::IsInputRedirected) {
         $line = [Console]::ReadLine()
@@ -82,5 +91,18 @@ while ($true) {
     }
     if ($null -eq $line -or $line.Trim() -eq '/exit') { break }
     if ([string]::IsNullOrWhiteSpace($line)) { continue }
-    try { Invoke-HeartPreview $line } catch { Write-Warning $_.Exception.Message }
+    try {
+        $command = $line.Trim()
+        if ($command -eq '/voice') {
+            $voiceStyle = $null
+            Write-Host 'Heart voice active.'
+            continue
+        }
+        if ($command.StartsWith('/voice ', [StringComparison]::OrdinalIgnoreCase)) {
+            $voiceStyle = Read-KokoroVoicePack ($command.Substring(7).Trim())
+            Write-Warning $externalVoiceNotice
+            continue
+        }
+        Invoke-HeartPreview $line $voiceStyle
+    } catch { Write-Warning $_.Exception.Message }
 }

@@ -16,6 +16,74 @@ function Read-StudentVector([byte[]] $Bytes, [type] $Element = [float]) {
     return ,$values
 }
 
+function Read-KokoroVoicePack([string] $Path) {
+    $ErrorActionPreference = 'Stop'
+    [int] $rows = 510
+    [int] $width = 256
+    [int] $half = 128
+    [int] $storageBytes = $rows * $width * 4
+    # Match the original v1.0 tensor descriptor as data. These are the only
+    # accepted pickle bytes. No pickle instructions or globals are evaluated.
+    [byte[]] $descriptor = [Convert]::FromHexString((
+        '800263746F7263682E5F7574696C730A5F72656275696C645F74656E736F725F76320A71002828' + # Protocol 2, tensor rebuild
+        '580700000073746F72616765710163746F7263680A466C6F617453746F726167650A7102' + # FloatStorage
+        '5801000000307103580300000063707571044A00FE010074710551' + # CPU storage 0, 130560 elements
+        '4B004DFE014B014D00018771064D00014D00014B01877107' + # Offset 0, shape (510,1,256), strides (256,256,1)
+        '8963636F6C6C656374696F6E730A4F726465726564446963740A71082952710974710A52710B2E')) # No gradients or hooks
+    $file = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    try {
+        if (![BitConverter]::IsLittleEndian -or $file.Length -gt 1MB) { throw 'Unsupported Kokoro v1.0 voice archive size or host byte order.' }
+        $zip = [IO.Compression.ZipArchive]::new($file, [IO.Compression.ZipArchiveMode]::Read, $true)
+        try {
+            $metadata = $null
+            foreach ($entry in $zip.Entries) {
+                if ($entry.Name -cne 'data.pkl') { continue }
+                if ($null -ne $metadata -or !$entry.FullName.EndsWith('/data.pkl', [StringComparison]::Ordinal)) {
+                    throw 'Expected one Kokoro voice tensor descriptor.'
+                }
+                $metadata = $entry
+            }
+            if ($null -eq $metadata) { throw 'Missing Kokoro voice tensor descriptor.' }
+            $prefix = $metadata.FullName.Substring(0, $metadata.FullName.Length - 'data.pkl'.Length)
+            $entries = [Collections.Generic.Dictionary[string,IO.Compression.ZipArchiveEntry]]::new([StringComparer]::Ordinal)
+            foreach ($entry in $zip.Entries) {
+                if (!$entries.TryAdd($entry.FullName, $entry)) { throw 'Duplicate entry in Kokoro voice archive.' }
+            }
+            foreach ($name in 'data.pkl', 'byteorder', 'data/0') {
+                [int] $length = switch ($name) {
+                    'data.pkl' { $descriptor.Length }
+                    'byteorder' { 6 }
+                    'data/0' { $storageBytes }
+                }
+                $entry = $entries[$prefix + $name]
+                if ($null -eq $entry -or $entry.Length -ne $length) { throw "Invalid Kokoro voice entry $name (expected $length bytes)." }
+                [byte[]] $bytes = [byte[]]::new($length)
+                $stream = $entry.Open()
+                try {
+                    $stream.ReadExactly($bytes, 0, $length)
+                    if ($stream.ReadByte() -ne -1) { throw "Trailing bytes in Kokoro voice entry $name." }
+                } finally { $stream.Dispose() }
+                if ($name -ceq 'data.pkl' -and ![Linq.Enumerable]::SequenceEqual[byte]($bytes, $descriptor)) {
+                    throw 'Expected the original Kokoro v1.0 contiguous CPU FP32 tensor with shape [510,1,256].'
+                }
+                if ($name -ceq 'byteorder' -and [Text.Encoding]::ASCII.GetString($bytes) -cne 'little') {
+                    throw 'Expected little-endian Kokoro voice storage.'
+                }
+            }
+        } finally { $zip.Dispose() }
+    } finally { $file.Dispose() }
+    [float[]] $values = Read-StudentVector $bytes
+    $finite = [float].GetMethod('IsFinite').CreateDelegate([Func[float,bool]])
+    if (![Linq.Enumerable]::All[float]($values, $finite)) {
+        throw 'Nonfinite coefficient in Kokoro voice storage.'
+    }
+    [float[]] $acoustic = [float[]]::new($rows * $half)
+    for ($row = 0; $row -lt $rows; $row++) {
+        [Array]::Copy($values, $row * $width, $acoustic, $row * $half, $half)
+    }
+    return ,$acoustic
+}
+
 function Read-StudentProsodyTable([IO.Stream] $Stream, [int] $Width) {
     $reader = [IO.BinaryReader]::new($Stream)
     try {
@@ -196,7 +264,7 @@ function Open-StudentPronunciation([Reflection.Assembly] $Package) {
     }
 }
 
-function ConvertTo-StudentHeartInput([type] $Kernel, $Model, $Frontend, [string] $Sentence, [long[]] $Timing) {
+function ConvertTo-StudentHeartInput([type] $Kernel, $Model, $Frontend, [string] $Sentence, [long[]] $Timing, [float[]] $VoiceStyle) {
     if ($null -ne $Timing) { $stamp = [Diagnostics.Stopwatch]::GetTimestamp() }
     $pronunciation = $Frontend.Pronounce.Invoke($Sentence)
     if ($null -ne $Timing) { $Timing[0] += [Diagnostics.Stopwatch]::GetTimestamp() - $stamp }
@@ -210,7 +278,8 @@ function ConvertTo-StudentHeartInput([type] $Kernel, $Model, $Frontend, [string]
     }
     $result = Invoke-StudentHeart $Kernel $Model $tokens $Timing
     $style = [float[]]::new(128)
-    [Array]::Copy($Frontend.Styles, 128 * ($phones.Length - 1), $style, 0, 128)
+    if ($null -eq $VoiceStyle) { $VoiceStyle = $Frontend.Styles }
+    [Array]::Copy($VoiceStyle, 128 * ($phones.Length - 1), $style, 0, 128)
     $result | Add-Member -NotePropertyName Style -NotePropertyValue $style
     return $result
 }
@@ -1148,10 +1217,10 @@ function Initialize-HeartRenderBindings([Reflection.Assembly] $assembly) {
     $momentPolicyType = $assembly.GetType('OfflineMomentPolicy', $true)
 }
 
-function Invoke-HeartPreview([string] $Sentence) {
+function Invoke-HeartPreview([string] $Sentence, [float[]] $VoiceStyle) {
     $profile.Clear()
     $timer = [Diagnostics.Stopwatch]::StartNew()
-    $prediction = ConvertTo-StudentHeartInput $previewKernel $previewModel $previewFrontend $Sentence
+    $prediction = ConvertTo-StudentHeartInput $previewKernel $previewModel $previewFrontend $Sentence -VoiceStyle $VoiceStyle
     $frontMs = $timer.Elapsed.TotalMilliseconds
     $samples = $prediction.F0.Length * 300
     $random = New-OfflineDraws $samples
