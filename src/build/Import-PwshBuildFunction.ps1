@@ -36,8 +36,12 @@ if ($packageManifestPin.Count -ne 1 -or
 }
 $packageManifest = Get-Content -LiteralPath $packageManifestPath -Raw | ConvertFrom-Json
 $enginePin = @($packageManifest.packages | Where-Object { $_.id -ceq 'System.Management.Automation' })
-if ($enginePin.Count -ne 1 -or $enginePin[0].version -cne $PSVersionTable.PSVersion.ToString()) {
-    throw 'The build engine must match the pinned PowerShell package version; otherwise emitted assembly references cannot load on Android.'
+if ($enginePin.Count -ne 1) {
+    throw 'The pinned Pwsh package manifest must identify exactly one System.Management.Automation package.'
+}
+$buildEngineVersion = $PSVersionTable.PSVersion.ToString()
+if ($enginePin[0].version -cne $buildEngineVersion) {
+    throw "Pwsh $($manifest.pwshUpstream.commit) requires PowerShell $($enginePin[0].version) to build its Android host. The current engine is $buildEngineVersion. Start the build with the matching pwsh executable."
 }
 
 $tokens = $null
