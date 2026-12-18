@@ -1,3 +1,7 @@
+# Matched speaker acquisition
+
+The [speaker observation contract and pilot receipt](student/SpeakerObservations.md) describe the separate stock acquisition for six matched inputs across Heart, Michael and Bella. The corpus contains natural clocks, fixed Heart clocks and isolated style-half interventions. The runner resumes from sealed references and reads the same lossless tensor format as the stock execution evidence.
+
 # Windows Kokoro v1.0 voice packs
 
 The generated Windows launcher supports external acoustic style through `-Voice` and the interactive `/voice` command. The [voice-pack receipt](student/HeartVoicePacks.md) records stock dependencies, measured speaker invariants, listening evidence and acquisition boundaries. The default uses the established Heart path.
