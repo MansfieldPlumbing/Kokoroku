@@ -40,16 +40,50 @@ The preview uses the CPU Direct generator with AVX-512 support, four workers and
 
 The initial laptop trial and a clean-directory replay of the same five user-entered prompts produced five identical WAV hashes. Four warm utterances produced 5.2 seconds of audio in 4.114 seconds during the first trial and 8.224 seconds in the replay. Timings cover text through PCM and exclude playback. All five used provisional context backoff.
 
-## Rebuild and qualify
+## Rebuild the qualified release
 
-The two-file preview is portable. Rebuilding it requires the verified private continuation baseline, PSC 8e0b03b, and the original local checkpoint. Preserve the original acquisition archive and fitting evidence separately. Choose fresh output directories.
+Run the checked-in operation from a clean checkout of the release branch. `percepts/Heart.psd1` is the release manifest. Its payload pins describe the acquired tables, frontend resources and generator checkpoint. Its release metadata pins the external archive, toolchain and expected outputs.
 
-~~~powershell
-$d = 'build/astra-continuation'
-$model = 'build/inputs/kokoro/f3ff3571791e39611d31c381e3a41a3af07b4987/kokoro-v1_0.pth'
-./student/Build-StudentAcousticField.ps1 -Compiler C:/Dev/PSC/PSC.ps1 -RuntimeDirectory "$d/sts-8e0b03b" -OutputPath "$d/StudentProsody.dll"
-./student/percepts/Build-HeartPercepts.ps1 -Baseline "$d/baseline" -CheckpointPath $model -StudentAssembly "$d/StudentProsody.dll" -OutputDirectory build/preview
-./student/Export-HeartConsole.ps1 -Directory build/preview
-./student/Test-StudentAcousticField.ps1 -PackagePath build/preview/Kokoroku.dll -Baseline "$d/baseline"
-./build/preview/Kokoroku.ps1
-~~~
+Keep these external inputs in a private location outside the checkout and its build directory.
+
+- `Kokoroku-Device-Continuation.zip` is the original continuation handoff. Its nested archives contain the learned tables, pinned runtime binaries, frontend assets, audition witnesses and reference audio. The builder verifies the outer archive and runs the archive's existing hash-checking restore. Keep the original archive, including its license and provenance material.
+- `kokoro-v1_0.pth` is the stock checkpoint at revision `f3ff3571791e39611d31c381e3a41a3af07b4987`. The packager extracts the pinned 303 generator tensors without transforming their FP32 coefficients.
+- Retain the pinned Windows x64 PowerShell distribution and PSC script. The release build uses the retained STS API, then deterministically compiles Student under its qualified assembly basename. The historical binary tools below are for dependency reconstruction only.
+- Keep the Android device receipts, resident generator, scale fixture and diagnostic APK for separate device work. Preserve the eight older corpus parts identified by the archive's `old-archive-sha256.csv` for refitting. They are outside this release build.
+
+On the qualification machine the external inputs and toolchain are under `C:/Dev/Kokoroku-Heart-release-assets`. From this checkout, choose a fresh output directory.
+
+```powershell
+$assets = 'C:/Dev/Kokoroku-Heart-release-assets'
+$out = Join-Path $assets ([guid]::NewGuid().ToString())
+& "$assets/PowerShell-7.7/pwsh.exe" -NoProfile -File ./student/Build-HeartRelease.ps1 `
+    -AssetDirectory $assets -Compiler "$assets/PSC.ps1" -OutputDirectory $out
+```
+
+The operation restores the archive in the output directory, compiles Student, builds the uncalibrated Windows pair and compressed Android frontend, verifies all four output identities, and runs the six-case, 30-tensor regression separately against both packages. The output root contains the SHA-256 receipt and both parity logs. Use a fresh AVX-512-capable Windows x64 PowerShell 7.7 process for the Windows preview.
+
+```powershell
+& "$assets/PowerShell-7.7/pwsh.exe" -NoProfile -File "$out/windows/Kokoroku.ps1" `
+    -Text 'The blue kettle whistled twice before breakfast.' -NoPlayback
+```
+
+This release retains the qualified candidate's Student methods and frontend loader, console support for compressed resources, parity index selection and packager options. The strict output check covers the uncalibrated baseline. The unpublished device harness and transport edits, calibration experiment scripts and notes, and standalone table-recovery script remain on the original candidate worktree. This release builds the Android frontend resource assembly. Android host integration and PCM qualification remain separate.
+
+## Provenance of the embedded binaries
+
+**Phonemizer.** The indexed Heart handoff renamed the library output `Dev.MansfieldPlumbing.English.Driver.5DF96F16D24C38A0.dll` to `Phonemizer.dll`. Its original `driver-receipt.psd1` and exact generated `driver.ps1` were recovered from the matching cache. The generated source SHA-256 is `5DF96F16D24C38A03AFFE6E0DA9AD69062D51D6E930A3FFA044C97BBCF1261AE`. The receipt names PSLowering `1afabe056235a570da29e268824784557d4f6cdd`, 192 admitted corrections, an empty entry point and no morphology evidence. The builder is `phonemizer/Invoke-EnglishPhonemizer.ps1 -BuildDriver -LibraryOnly`. The saved driver includes the generated tables. Its upstream Moby reference DLL has SHA-256 `BD4A61B93E7729FB58186DF52B5DA84A96819701A3DFA29A3CAF93508E9E1640`. Keep the generated source, matching compiler module and its blob verification inventory, the reference DLL and its source, and the corpus and correction inputs together. The checked-in `tools/Get-PhonemizerInput.ps1` documents how the compiler blobs were acquired and verified. The Heart phonics statistics can be exported offline using `student/heart-checkpoint/indexed/verification/Export-PhonicsStatistics.ps1` with the exact driver.
+
+
+To rebuild the pinned driver from the saved generated source, import the preserved PSLowering module and use the original assembly basename. The qualification run below reproduced the exact pinned SHA-256.
+
+```powershell
+$historical = Join-Path $assets 'phonemizer-provenance'
+Import-Module "$historical/lowering/src/Dev.MansfieldPlumbing.PowerShell.Lowering.psd1"
+$destination = New-Item -ItemType Directory (Join-Path $assets ([guid]::NewGuid().ToString()))
+Export-LoweredAssembly -SourcePath "$historical/driver.ps1" -ClassName CoreDriver `
+    -OutputPath "$destination/Dev.MansfieldPlumbing.English.Driver.5DF96F16D24C38A0.dll" -Deterministic
+```
+
+The provenance checks began with archived generated PowerShell. A new capture of the Zira observations, regeneration of the Moby/Zira source inputs from their upstream data, and a refit of the acoustic tables were outside this qualification. Preserve the original observations and revisions to reproduce those stages. Review redistribution terms for the full set of bundled dependencies before publishing.
+
+**Renderer.** The original source is `Native-Prosody/prior/renderer/tools/Invoke-KokoroPrecomputedDecoder.ps1` in the continuation baseline, SHA-256 `8692B55C19937F898A2F5F77527A573B2851BC89FD82A65A45D9F0C43128DC3A`. Its compile path names PSC's historical `Export-LoweredAssembly.ps1` at `bb0f67a2bf16e54086c35ff96c0d8a5e523f0519`, SHA-256 `6900FC735D5F463ECFDB0241B326D959CF7A8B8A252B56B1A7734F20D3BD9BD6`. An offline rebuild of `Kokoro.OfflineRender.dll` from that archived source with `-ClassName OfflineConvolutionWorker -Deterministic` produced the exact manifest hash. The current checkout's decoder script supplies launcher declarations and bindings. Release packaging takes the prequalified renderer DLL from the verified archive.
