@@ -35,7 +35,10 @@ foreach ($statement in $ast.EndBlock.Statements) {
 if ($declarations.Count -ne $names.Count -or $assignments.Count -ne $bindings.Count) {
     throw "Renderer declarations changed. Review $($declarations.Count) declarations and $($assignments.Count) bindings."
 }
-$declarations.Add((Get-Content "$PSScriptRoot/Open-StudentHeart.ps1" -Raw))
+$frontend = Get-Content "$PSScriptRoot/../Kokoroku.ps1" -Raw
+$kernelStart = $frontend.IndexOf('# FP32 Heart field, FSP1.', [StringComparison]::Ordinal)
+if ($kernelStart -lt 0) { throw 'Student kernel boundary is missing.' }
+$declarations.Add($frontend.Substring(0, $kernelStart))
 $hash = (Get-FileHash "$Directory/Kokoroku.dll").Hash
 $console = Get-Content "$PSScriptRoot/HeartConsole.ps1" -Raw
 $console = $console.Replace('# PREVIEW_DECLARATIONS', ($declarations -join [Environment]::NewLine))

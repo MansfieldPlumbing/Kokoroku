@@ -152,7 +152,7 @@ try {
         if ($StudentHeart) {
             $files += , @((Join-Path $fixture 'Kokoroku.dll'), "$target/StudentHeart.dll")
             if ($HeartStyle) { $files += , @((Join-Path $fixture 'heart-style.bin'), "$target/heart-style.bin") }
-            $files += , @("$PSScriptRoot/../student/Open-StudentHeart.ps1", "$target/Open-StudentHeart.ps1")
+            $files += , @("$PSScriptRoot/../Kokoroku.ps1", "$target/Open-StudentHeart.ps1")
             foreach ($n in 'heart.txt','scales.bin') { $files += , @((Join-Path $fixture $n), "$target/$n") }
         } else {
             $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin")

@@ -14,7 +14,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if (!$Text.Trim() -or $Text -match '[\r\n]') { throw 'Expected one utterance' }
 $dest = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
-. "$PSScriptRoot/Open-StudentHeart.ps1"
+. "$PSScriptRoot/../Kokoroku.ps1"
 if (!$PackingPath) {
     $PackingPath = "$dest/packing.json"
     & {

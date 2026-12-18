@@ -1,5 +1,9 @@
 # Heart toolchain and source ownership review
 
+The frontend consolidation on `codex/heart-production-consolidation` gives the shared loaders, input conversion and typed Student class one authored home in [Kokoroku.ps1](../Kokoroku.ps1). The Windows exporter projects the frontend from that file. The Android workstation and probe consume the same file. The closure below records the previous source boundaries at the review base.
+
+Under official PowerShell 7.7.1 and PSC `8b172f98`, the retained STS build reported all seven Student members. The Student DLL, both platform packages and emitted Windows launcher matched all four historical hashes. Each package passed six cases and 30 byte comparisons against the uncalibrated continuation baseline. Logs are under `C:/Dev/Kokoroku-Heart-release-assets/production-consolidation`.
+
 Review base `c8a4b5dd27b9c865f4d9293983009815916c3080`. The release handoff and Android handoff remain the reference procedures for the pinned artifacts. This document proposes source ownership and migration gates for review.
 
 ## Toolchain and qualification
