@@ -1,3 +1,7 @@
 # Windows first: text files are checked out with CRLF line endings (git stores them normalized); binary files are
 # detected and left untouched.
 * text=auto eol=crlf
+
+# Preserve the qualified launcher inputs and their line endings.
+/student/HeartConsole.ps1 -text
+/student/Open-StudentHeart.ps1 text eol=lf

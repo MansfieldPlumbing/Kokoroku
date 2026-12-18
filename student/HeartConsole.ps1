@@ -41,7 +41,8 @@ $weightCache = [Collections.Generic.Dictionary[string,float[]]]::new([StringComp
 $checkpoint = @{ Tensors = @{} }
 foreach ($key in $package.GetManifestResourceNames()) {
     if (!$key.StartsWith('decoder.module.generator.', [StringComparison]::Ordinal)) { continue }
-    $reader = [IO.BinaryReader]::new($package.GetManifestResourceStream($key))
+    if ($key.EndsWith('.br')) { $key = $key.Substring(0, $key.Length - 3) }
+    $reader = [IO.BinaryReader]::new((Open-HeartStream $package $key))
     try {
         $shape = [int[]]::new($reader.ReadInt32())
         $count = 1

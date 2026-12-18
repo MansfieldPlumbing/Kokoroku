@@ -51,4 +51,28 @@
             SHA256 = '30F41544D3900CBFD77FE3A18DD32BE6940AA82641E8113F452EF7659A68C022'
         }
     )
+    # BEGIN RELEASE METADATA (excluded from the existing package content ID)
+    Release = @{
+        Archive = 'Kokoroku-Device-Continuation.zip'
+        Checkpoint = 'kokoro-v1_0.pth'
+        CheckpointRevision = 'f3ff3571791e39611d31c381e3a41a3af07b4987'
+        PSCRevision = '8e0b03b639e72c255745a2f4422177ecb95f3f5e'
+        PSCSHA256 = 'B8BA551777EBA52E487CF258476C9DD4A04695AAC8B0D955C37FDFF2F83476A9'
+        PowerShellVersion = '7.7.0'
+        PowerShellRevision = '13593f6a5308ab207b70843e38b0891b124ff7bd'
+        PowerShellSHA256 = 'F2833E07A5A7D59153FFC63DB83BD6B62F6C63FFD8B5B5099A2FEADF6B605336'
+        Outputs = @{
+            'StudentProsody.dll' = 'FB2651A9A14AA453D6E3D52AE286D215BC286CAE46DCEE71C5EEBEB11592A741'
+            'windows/Kokoroku.dll' = '86469EE83815131A83C4C5BD0C98F3784538A4F7484086B6440344FFC28D2097'
+            'windows/Kokoroku.ps1' = '749EF3F06701B07A47C9AAEF9A7D1F96AC2077104339F9C4E25B73578317137D'
+            'android-frontend/Kokoroku.dll' = '05CAA4ABFC45401AE9A6DF5A7DF60A6D90C131DA8B6A7E727549BE0E4C35B3A8'
+        }
+        # These assets support separate device qualification.
+        AndroidDevice = @{
+            'Android-Resident-Generator.dll' = '2BA5870F58C2171ABBD84E74754A6AF52617AD62B1AB7EBB8383020762B9585C'
+            'Android-Diagnostic-Host.apk' = '8971F00E46701CDBEAA41F42BA1294F90359ECCEEF0877AEBD830F00F89C41EB'
+            'Android-ScaleFixture.json' = '3C90FC30FB29C7FCAFD392A9A5774C9DDDEFE6139311CF0B3D4DC31BCEDE250A'
+        }
+    }
+    # END RELEASE METADATA
 }

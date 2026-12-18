@@ -1,3 +1,14 @@
+function New-HeartGeneratorInput {
+    # SM8550 resident ABI. Neutral biased halfwords, zero Q16 pitch padding,
+    # then the noise seed and scale. PackHeart overwrites the valid ticks.
+    $buffer = [byte[]]::new(1552128)
+    $blank = [uint16[]]::new(491520)
+    [Array]::Fill[uint16]($blank,32768)
+    [Buffer]::BlockCopy($blank,0,$buffer,0,983040)
+    [Buffer]::BlockCopy([int[]]@(1,5417),0,$buffer,986880,8)
+    return ,$buffer
+}
+
 function Read-StudentVector([byte[]] $Bytes, [type] $Element = [float]) {
     if ($Bytes.Length % 4) { throw 'Partial element' }
     $values = [Array]::CreateInstance($Element, [int]($Bytes.Length / 4))
@@ -32,8 +43,91 @@ function Read-StudentProsodyTable([IO.Stream] $Stream, [int] $Width) {
     } finally { $reader.Dispose() }
 }
 
+# Decode resource labels once. Group zero is the all-missing fallback.
+function New-StudentIndex($Context, $Duration, $Motion) {
+    $labels = [Collections.Generic.HashSet[string]]::new($Context.Keys, [StringComparer]::Ordinal)
+    $labels.UnionWith($Duration.Lookup.Keys)
+    foreach ($name in $Motion.Lookup.Keys) {
+        $slash = $name.IndexOf('/')
+        if ($slash -ge 0) { $null = $labels.Add($name.Substring($slash + 1)) }
+    }
+    $slots = @{bias=1; position=2; end=3; start=4; logextent=5}
+    $offsets = @{-4=6; -3=8; -2=10; -1=12; 1=14; 2=16; 3=18; 4=20}
+    $byId = [Collections.Generic.Dictionary[int,string]]::new()
+    foreach ($name in $labels) {
+        $parts = $name.Split(':')
+        $a = $b = 0
+        switch -CaseSensitive ($parts[0]) {
+            'center' { $slot = 0; $b = 1 + [int]$parts[1] }
+            'offset' { $slot = $offsets[[int]$parts[1]]; $b = 1 + [int]$parts[2] }
+            'pair' {
+                $slot = $offsets[[int]$parts[1]]
+                if ($null -ne $slot) { $slot++ }
+                $a = 1 + [int]$parts[2]
+                $b = 1 + [int]$parts[3]
+            }
+            'triple' {
+                $slot = 23 + [int]$parts[1]
+                $a = 1 + [int]$parts[2]
+                $b = 1 + [int]$parts[3]
+            }
+            default { $slot = $slots[$name] }
+        }
+        if ($null -eq $slot -or $slot -lt 0 -or $slot -gt 278 -or
+            $a -lt 0 -or $a -gt 256 -or $b -lt 0 -or $b -gt 256) { throw "Invalid coordinate $name" }
+        $byId.Add($slot * 66049 + $a * 257 + $b, $name)
+    }
+    [int[]] $keys = $byId.Keys
+    [Array]::Sort($keys)
+    $bindings = [int[]]::new(5 * ($keys.Length + 1))
+    [Array]::Fill[int]($bindings, -1)
+    $motionRows = $Motion.Lookup
+    $durationRows = $Duration.Lookup
+    $i = 5
+    foreach ($id in $keys) {
+        $name = $byId[$id]
+        if ($Context.ContainsKey($name)) { $bindings[$i] = $Context[$name] }
+        if ($durationRows.ContainsKey($name)) { $bindings[$i+1] = $durationRows[$name] }
+        if ($motionRows.ContainsKey("token/$name")) { $bindings[$i+2] = $motionRows["token/$name"] }
+        if ($name -cmatch '^(center:|pair:-?1:|triple:)') {
+            if ($motionRows.ContainsKey("phase/$name")) { $bindings[$i+3] = $motionRows["phase/$name"] }
+            if ($motionRows.ContainsKey("phase2/$name")) { $bindings[$i+4] = $motionRows["phase2/$name"] }
+        }
+        $i += 5
+    }
+    $fixed = [int[]]::new(8 + 256 * 16)
+    [Array]::Fill[int]($fixed, -1)
+    $i = 0
+    foreach ($name in 'bias','phase','phase2','logdur','position','starttick','endtick','parity') {
+        if ($motionRows.ContainsKey($name)) { $fixed[$i] = $motionRows[$name] }
+        $i++
+    }
+    $prefixes = 'lag:-16','lag:-8','lag:-4','lag:-2','lag:-1','lag:0','lag:1','lag:2','lag:4','lag:8','lag:16',
+        'dur:-1','dur:0','dur:1','elapsed','remaining'
+    for ($center = 0; $center -lt 256; $center++) {
+        foreach ($prefix in $prefixes) {
+            $name = "${prefix}:$center"
+            if ($motionRows.ContainsKey($name)) { $fixed[$i] = $motionRows[$name] }
+            $i++
+        }
+    }
+    [pscustomobject]@{ Keys = $keys; Bindings = $bindings; Fixed = $fixed }
+}
+
+function Open-HeartStream([Reflection.Assembly] $Package, [string] $Name) {
+    $stream = $Package.GetManifestResourceStream($Name)
+    if ($stream) { return $stream }
+    $stream = $Package.GetManifestResourceStream("$Name.br")
+    if (!$stream) { throw "Missing resource $Name" }
+    $decoder = [IO.Compression.BrotliStream]::new($stream, [IO.Compression.CompressionMode]::Decompress)
+    $plain = [IO.MemoryStream]::new()
+    try { $decoder.CopyTo($plain) } finally { $decoder.Dispose() }
+    $plain.Position = 0
+    return $plain
+}
+
 function Open-StudentHeart([Reflection.Assembly] $Package) {
-    $reader = [IO.BinaryReader]::new($Package.GetManifestResourceStream('Context'))
+    $reader = [IO.BinaryReader]::new((Open-HeartStream $Package 'Context'))
     try {
         $reader.BaseStream.Position = 12
         $lookup = [Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
@@ -47,7 +141,7 @@ function Open-StudentHeart([Reflection.Assembly] $Package) {
         }
     } finally { $reader.Dispose() }
 
-    $reader = [IO.BinaryReader]::new($Package.GetManifestResourceStream('Field'))
+    $reader = [IO.BinaryReader]::new((Open-HeartStream $Package 'Field'))
     try {
         $reader.BaseStream.Position = 16
         $mean = Read-StudentVector $reader.ReadBytes(10304)
@@ -56,7 +150,14 @@ function Open-StudentHeart([Reflection.Assembly] $Package) {
         $indices = Read-StudentVector $reader.ReadBytes(262144) ([int])
         $weights = Read-StudentVector $reader.ReadBytes(262144)
     } finally { $reader.Dispose() }
+    $duration = Read-StudentProsodyTable (Open-HeartStream $Package 'Duration') 1
+    $motion = Read-StudentProsodyTable (Open-HeartStream $Package 'Motion') 2
+    $calibration = $null
+    if ($Package.GetManifestResourceNames() -ccontains 'HeartCalibration.f32') {
+        $calibration = Read-StudentVector (Read-HeartResource $Package 'HeartCalibration.f32')
+    }
     [pscustomobject]@{
+        Calibration = $calibration
         Context = $lookup
         Coefficients = $coefficients
         Mean = $mean
@@ -64,14 +165,14 @@ function Open-StudentHeart([Reflection.Assembly] $Package) {
         Bias = $bias
         Indices = $indices
         Weights = $weights
-        Duration = Read-StudentProsodyTable ($Package.GetManifestResourceStream('Duration')) 1
-        Motion = Read-StudentProsodyTable ($Package.GetManifestResourceStream('Motion')) 2
+        Duration = $duration
+        Motion = $motion
+        Index = New-StudentIndex $lookup $duration $motion
     }
 }
 
 function Read-HeartResource([Reflection.Assembly] $Package, [string] $Name) {
-    $stream = $Package.GetManifestResourceStream($Name)
-    if (!$stream) { throw "Missing resource $Name" }
+    $stream = Open-HeartStream $Package $Name
     try {
         $bytes = [byte[]]::new($stream.Length)
         $stream.ReadExactly($bytes, 0, $bytes.Length)
@@ -95,8 +196,10 @@ function Open-StudentPronunciation([Reflection.Assembly] $Package) {
     }
 }
 
-function ConvertTo-StudentHeartInput([type] $Kernel, $Model, $Frontend, [string] $Sentence) {
+function ConvertTo-StudentHeartInput([type] $Kernel, $Model, $Frontend, [string] $Sentence, [long[]] $Timing) {
+    if ($null -ne $Timing) { $stamp = [Diagnostics.Stopwatch]::GetTimestamp() }
     $pronunciation = $Frontend.Pronounce.Invoke($Sentence)
+    if ($null -ne $Timing) { $Timing[0] += [Diagnostics.Stopwatch]::GetTimestamp() - $stamp }
     $phones = [string]$pronunciation.KokoroPhones
     if (!$pronunciation.Complete -or !$phones -or $phones.Length -gt 510) { throw 'FAIL_PHONEMIZER' }
     $tokens = [int[]]::new($phones.Length + 2)
@@ -105,90 +208,60 @@ function ConvertTo-StudentHeartInput([type] $Kernel, $Model, $Frontend, [string]
         if (!$Frontend.Vocab.Contains($symbol)) { throw "FAIL_UNKNOWN_TOKEN $symbol" }
         $tokens[$i + 1] = $Frontend.Vocab[$symbol]
     }
-    $result = Invoke-StudentHeart $Kernel $Model $tokens
+    $result = Invoke-StudentHeart $Kernel $Model $tokens $Timing
     $style = [float[]]::new(128)
     [Array]::Copy($Frontend.Styles, 128 * ($phones.Length - 1), $style, 0, 128)
     $result | Add-Member -NotePropertyName Style -NotePropertyValue $style
     return $result
 }
 
-function Invoke-StudentHeart([type] $Kernel, $Model, [int[]] $Tokens) {
+function Invoke-StudentHeart([type] $Kernel, $Model, [int[]] $Tokens, [long[]] $Timing) {
     if ($Tokens.Length -lt 2 -or $Tokens.Length -gt 512 -or $Tokens[0] -ne 0 -or $Tokens[-1] -ne 0) {
         throw 'Invalid padded tokens'
     }
-    $rows = [Collections.Generic.List[int]]::new()
-    $durationRows = [Collections.Generic.List[int]]::new()
-    $motionRows = [Collections.Generic.List[int]]::new()
-    $factors = [Collections.Generic.List[double]]::new()
-    $motion = $Model.Motion.Lookup
-    $duration = $Model.Duration.Lookup
-    $unsupported = [Collections.Generic.List[int]]::new()
-    function Add-MotionRow([string] $Key) {
-        $motionRows.Add($motion.ContainsKey($Key) ? $motion[$Key] : -1)
+    $count = $Tokens.Length
+    $rows = [int[]]::new(23 * $count)
+    $durationRows = [int[]]::new(23 * $count)
+    $motionRows = [int[]]::new(8 + 85 * $count)
+    $values = [double[]]::new(23 * $count)
+    $factors = [float[]]::new(23 * $count)
+    $unsupported = [int[]]::new($count)
+    $index = $Model.Index
+    if ($null -ne $Timing) { $stamp = [Diagnostics.Stopwatch]::GetTimestamp() }
+    $weak = $Kernel::Resolve($Tokens, $index.Keys, $index.Bindings, $index.Fixed, $Model.Duration.Support,
+        $rows, $durationRows, $motionRows, $values, $factors, $unsupported)
+    if ($null -ne $Timing) { $Timing[1] += [Diagnostics.Stopwatch]::GetTimestamp() - $stamp }
+    if ($weak -lt 0) {
+        $i = -1 - $weak
+        throw "FAIL_INSUFFICIENT_DATA at token $i (center $($Tokens[$i]))"
     }
-    function Add-StudentCoordinate([string] $Key, [double] $Factor) {
-        $rows.Add($Model.Context.ContainsKey($Key) ? $Model.Context[$Key] : -1)
-        $durationRows.Add($duration.ContainsKey($Key) ? $duration[$Key] : -1)
-        $factors.Add($Factor)
-        Add-MotionRow "token/$Key"
-        if ($Key -cmatch '^(center:|pair:-?1:|triple:)') {
-            Add-MotionRow "phase/$Key"
-            Add-MotionRow "phase2/$Key"
-        } else {
-            $motionRows.Add(-1)
-            $motionRows.Add(-1)
-        }
-    }
-    foreach ($key in 'bias','phase','phase2','logdur','position','starttick','endtick','parity') {
-        Add-MotionRow $key
-    }
-    $count = $tokens.Length
-    for ($i = 0; $i -lt $count; $i++) {
-        $center = $tokens[$i]
-        Add-StudentCoordinate "center:$center" 2
-        Add-StudentCoordinate bias 1
-        Add-StudentCoordinate position ($i / ($count - 1))
-        Add-StudentCoordinate end (1.0 / ($count - $i))
-        Add-StudentCoordinate start (1.0 / ($i + 1))
-        Add-StudentCoordinate logextent ([Math]::Log(1.0 + $count) / 5)
-        foreach ($offset in -4,-3,-2,-1,1,2,3,4) {
-            $position = $i + $offset
-            $other = $position -ge 0 -and $position -lt $count ? $tokens[$position] : -1
-            $factor = 1.0 / [Math]::Sqrt([Math]::Abs($offset))
-            Add-StudentCoordinate "offset:${offset}:$other" $factor
-            Add-StudentCoordinate "pair:${offset}:${center}:$other" $factor
-        }
-        $left = $i -gt 0 ? $tokens[$i - 1] : -1
-        $right = $i + 1 -lt $count ? $tokens[$i + 1] : -1
-        Add-StudentCoordinate "triple:${left}:${center}:$right" 1
-        $centerRow = $durationRows[$i * 23]
-        if ($centerRow -lt 0 -or $Model.Duration.Support[$centerRow] -lt 3) {
-            throw "FAIL_INSUFFICIENT_DATA at token $i (center $center)"
-        }
-        $tripleRow = $durationRows[$i * 23 + 22]
-        if ($tripleRow -lt 0 -or $Model.Duration.Support[$tripleRow] -lt 3) { $unsupported.Add($i) }
-        foreach ($lag in -16,-8,-4,-2,-1,0,1,2,4,8,16) { Add-MotionRow "lag:${lag}:$center" }
-        foreach ($lag in -1,0,1) { Add-MotionRow "dur:${lag}:$center" }
-        Add-MotionRow "elapsed:$center"
-        Add-MotionRow "remaining:$center"
-    }
-    $values = $factors.ToArray()
-    $durations = $Kernel::Duration($durationRows.ToArray(), $values, $Model.Duration.Weights)
-    $curves = $Kernel::Motion($durations, $values, $motionRows.ToArray(), $Model.Motion.Weights)
+    [Array]::Resize[int]([ref]$unsupported, $weak)
+    if ($null -ne $Timing) { $stamp = [Diagnostics.Stopwatch]::GetTimestamp() }
+    $durations = $Kernel::Duration($durationRows, $values, $Model.Duration.Weights)
+    $curves = $Kernel::Motion($durations, $values, $motionRows, $Model.Motion.Weights)
+    if ($null -ne $Timing) { $Timing[2] += [Diagnostics.Stopwatch]::GetTimestamp() - $stamp }
+    if ($null -ne $Model.Calibration) { $Kernel::Calibrate($curves, $Model.Calibration) }
+
     $ticks = [int]($curves.Length / 2)
     $pitch = [float[]]::new($ticks)
     $noise = [float[]]::new($ticks)
     [Array]::Copy($curves, 0, $pitch, 0, $ticks)
     [Array]::Copy($curves, $ticks, $noise, 0, $ticks)
-    $context = $Kernel::Encode($rows.ToArray(), [float[]]$values, $Model.Coefficients)
+    if ($null -ne $Timing) { $stamp = [Diagnostics.Stopwatch]::GetTimestamp() }
+    $context = $Kernel::Encode($rows, $factors, $Model.Coefficients)
+    if ($null -ne $Timing) {
+        $Timing[3] += [Diagnostics.Stopwatch]::GetTimestamp() - $stamp
+        $stamp = [Diagnostics.Stopwatch]::GetTimestamp()
+    }
     $field = $Kernel::Predict($Tokens, $durations, $context, $pitch, $noise, $Model.Mean, $Model.Scale,
         $Model.Bias, $Model.Indices, $Model.Weights)
+    if ($null -ne $Timing) { $Timing[4] += [Diagnostics.Stopwatch]::GetTimestamp() - $stamp }
     [pscustomobject]@{
         Durations = $durations
         F0 = $pitch
         N = $noise
         Field = $field
         Status = $unsupported.Count ? 'PROVISIONAL_CONTEXT_BACKOFF' : 'PROVISIONAL_SUPPORTED'
-        Unsupported = $unsupported.ToArray()
+        Unsupported = $unsupported
     }
 }
