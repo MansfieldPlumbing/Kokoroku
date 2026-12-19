@@ -1,3 +1,7 @@
+# Heart decoder reductions
+
+The [decoder reduction receipt](student/HeartDecoderReduction.md) compares the recovered decoder, shipping Student, and an allocation-reduced exact replay. It records which substitutions survive on reserved short and long inputs and the cost of the smallest tested composition that clears the field fidelity gate.
+
 # Heart acoustic-field recovery
 
 The [field investigation](student/HeartFieldInvestigation.md) records fresh fixed-clock probes, a PSC-compiled compact correction, recovered stock decoder execution with Student controls, and matched listening. The shipping FP32 path remains the baseline.

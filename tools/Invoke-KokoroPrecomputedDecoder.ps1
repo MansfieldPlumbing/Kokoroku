@@ -1636,7 +1636,10 @@ function Join-OfflineChannels([float[]] $A, [float[]] $B, [float[]] $C, [float[]
     if($null -ne $script:OfflineDecoderObservationSink){$script:OfflineDecoderObservationSink.Invoke($MyInvocation.MyCommand,$result,0,[object[]]@($A,$B,$C,$D))}
     return , $result
 }
-function Invoke-OfflineDecoderBlock([float[]] $InputValues, [int] $Frames, [float[]] $AcousticStyle, [string] $Name, [switch] $Upsample, [string] $Module = 'decoder.module.', [int] $FrameRate = 40) {
+function Invoke-OfflineDecoderBlock([float[]] $InputValues, [int] $Frames, [float[]] $AcousticStyle, [string] $Name, [switch] $Upsample, [string] $Module = 'decoder.module.', [int] $FrameRate = 40, [hashtable] $Reduction) {
+    if ($null -ne $Reduction) {
+        return ,(Invoke-ReducedDecoderBlock $InputValues $Frames $AcousticStyle $Name $Upsample.IsPresent $Reduction)
+    }
     # Stock AdainResBlk1d (istftnet.py); the predictor's F0 and N blocks use the same form under predictor.module.
     $cin = [int]($InputValues.Length / $Frames)
     $next = Invoke-OfflineAdaIn $InputValues $cin $Frames $AcousticStyle ($Name + '.norm1') $Module -FrameRate $FrameRate
@@ -1665,7 +1668,8 @@ function Invoke-OfflineDecoder {
     param([float[]] $AsrValues, [float[]] $PitchCurve, [float[]] $EnergyCurve, [float[]] $AcousticStyle,
         [int[]] $TokenDurations, [ValidateSet('Live','Supplied')][string] $LevelMode = 'Live',
         [Collections.Generic.Dictionary[string,object]] $SuppliedLevels = $null,
-        [Action[object,float[],int,object[]]] $ObservationSink=$null)
+        [Action[object,float[],int,object[]]] $ObservationSink=$null,
+        [hashtable] $Reduction)
     $previousDecoderSink=$script:OfflineDecoderObservationSink
     $script:OfflineDecoderObservationSink=$ObservationSink
     try {
@@ -1675,12 +1679,13 @@ function Invoke-OfflineDecoder {
     $pitch = Invoke-OfflineConv $PitchCurve $PitchCurve.Length 'F0_conv' -Stride 2 -Padding 1
     $energy = Invoke-OfflineConv $EnergyCurve $EnergyCurve.Length 'N_conv' -Stride 2 -Padding 1
     $x = Join-OfflineChannels $AsrValues $pitch $energy ([float[]]::new(0))
-    $x = Invoke-OfflineDecoderBlock $x $frames $AcousticStyle 'encode'
+    $x = Invoke-OfflineDecoderBlock $x $frames $AcousticStyle 'encode' -Reduction $Reduction
     Test-OfflineNode 'dec.encode' $x
     $asrResidual = Invoke-OfflineConv $AsrValues $frames 'asr_res.0'
     for ($block = 0; $block -lt 4; $block++) {
+        if ($null -ne $Reduction -and "decode.$block" -cin $Reduction['Skip']) { continue }
         $x = Join-OfflineChannels $x $asrResidual $pitch $energy
-        $x = Invoke-OfflineDecoderBlock $x $frames $AcousticStyle "decode.$block" -Upsample:($block -eq 3)
+        $x = Invoke-OfflineDecoderBlock $x $frames $AcousticStyle "decode.$block" -Upsample:($block -eq 3) -Reduction $Reduction
         Test-OfflineNode ("dec.decode$block") $x
     }
     $result = [OfflineDecoderResult]::new(); $result.Features = $x; $result.Levels = $levelContext.Exported.ToArray()
