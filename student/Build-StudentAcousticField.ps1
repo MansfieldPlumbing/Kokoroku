@@ -9,8 +9,8 @@ param(
     [Parameter(Mandatory)][string] $Compiler,
     [Parameter(Mandatory)][string] $RuntimeDirectory,
     [Parameter(Mandatory)][string] $OutputPath,
-    # StudentTiming is the timing candidate's kernel, StudentFieldSplit the baseline voice's field.
-    [ValidateSet('StudentAcousticField', 'StudentTiming', 'StudentFieldSplit')][string] $ClassName = 'StudentAcousticField'
+    # StudentTiming is the timing candidate's kernel, StudentFieldSplit the baseline voice's field, StudentWordParts the words built from parts.
+    [ValidateSet('StudentAcousticField', 'StudentTiming', 'StudentFieldSplit', 'StudentWordParts')][string] $ClassName = 'StudentAcousticField'
 )
 $ErrorActionPreference = 'Stop'
 $compilerPath = (Resolve-Path -LiteralPath $Compiler).Path
@@ -31,6 +31,7 @@ try {
         $contracts.Members | Select-Object Name, ParameterNames
         # PSC emits every class in a source file, so compile the declaration that was inspected.
         $declaration = $unit.Ast.Extent.Text
+        if ($ClassName -ceq 'StudentWordParts') { $declaration = (@('StudentWordPiece', 'StudentWord' | ForEach-Object { $api.SelectUnit($_).Ast.Extent.Text }) + $declaration) -join "`n" }
     } finally { $runtime.Close() }
 } finally { $api.CloseSession() }
 $tokens = $null

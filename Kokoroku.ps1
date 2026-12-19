@@ -1327,6 +1327,19 @@ function Get-StudentContraction($Weak, [string] $Word, [string] $Was) {
     }
 }
 
+# Puts new readings into a pronounced sentence. An edit is where, how much goes, and what comes.
+function Edit-StudentPhones($Result, $Edits) {
+    $phones = [string]$Result.KokoroPhones
+    # Every later token, marks included, moves by what the changes before it added.
+    foreach ($token in $Result.Tokens) {
+        if ($null -eq $token.EmissionStart) { continue }
+        $start = [int]$token.EmissionStart; $end = [int]$token.EmissionEnd
+        foreach ($edit in $Edits) { $more = $edit[2].Length - $edit[1]; if ($edit[0] -lt $start) { $token.EmissionStart += $more }; if ($edit[0] -le $start -or $edit[0] -lt $end) { $token.EmissionEnd += $more } }
+    }
+    for ($i = $Edits.Count - 1; $i -ge 0; $i--) { $phones = $phones.Remove($Edits[$i][0], $Edits[$i][1]).Insert($Edits[$i][0], $Edits[$i][2]) }
+    $Result.KokoroPhones = $phones
+}
+
 # The frontend with the candidate's readings, for every operation that takes one. Nothing else in it changes.
 # Decisions names each word with a retained reading, what it was, what it became and why. An undecided word, or one whose
 # reading holds a symbol in Unvoiced, keeps the shipping pronunciation.
@@ -1358,23 +1371,253 @@ function Open-StudentReadings($Frontend, $Table, [string] $Unvoiced = 'ʒ', [dou
             $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken)
             $token.PronunciationSource = "Readings $($decision.Basis)"; $token.Alternatives = [string[]]@($decision.Alternatives.Phones); $decision.Spoken = $spoken
         }
-        # Every later token, marks included, moves by what the changes before it added.
-        foreach ($token in $result.Tokens) {
-            if ($null -eq $token.EmissionStart) { continue }
-            $start = [int]$token.EmissionStart; $end = [int]$token.EmissionEnd
-            foreach ($edit in $edits) { $more = $edit[2].Length - $edit[1]; if ($edit[0] -lt $start) { $token.EmissionStart += $more }; if ($edit[0] -le $start -or $edit[0] -lt $end) { $token.EmissionEnd += $more } }
-        }
-        for ($i = $edits.Count - 1; $i -ge 0; $i--) { $phones = $phones.Remove($edits[$i][0], $edits[$i][1]).Insert($edits[$i][0], $edits[$i][2]) }
-        $result.KokoroPhones = $phones
+        Edit-StudentPhones $result $edits
         $result
     }.GetNewClosure()
     # It carries its own functions, so it works from any scope, and an error stops instead of leaving the shipping reading.
-    $held = @{}; foreach ($name in 'Split-StudentWords', 'Get-StudentWordKind', 'Get-StudentNeighbour', 'Get-StudentRolePlaces', 'Get-StudentStem', 'Get-StudentCompany', 'Test-StudentName', 'Select-StudentReading', 'Test-StudentSameReading', 'ConvertTo-StudentSpoken', 'Get-StudentContraction') { $held[$name] = (Get-Command $name -CommandType Function).Definition }
+    $held = @{}; foreach ($name in 'Edit-StudentPhones', 'Split-StudentWords', 'Get-StudentWordKind', 'Get-StudentNeighbour', 'Get-StudentRolePlaces', 'Get-StudentStem', 'Get-StudentCompany', 'Test-StudentName', 'Select-StudentReading', 'Test-StudentSameReading', 'ConvertTo-StudentSpoken', 'Get-StudentContraction') { $held[$name] = (Get-Command $name -CommandType Function).Definition }
     & $pronounce.Module { param($Held) $script:ErrorActionPreference = 'Stop'; foreach ($name in $Held.Keys) { Set-Item "function:script:$name" $Held[$name] } } $held
     $pronounce = [Func[string, object]] $pronounce
     [pscustomobject]@{ Pronounce = $pronounce; Vocab = $Frontend.Vocab; Styles = $Frontend.Styles }
 }
 # END PRONUNCIATION CANDIDATE
+
+# Words from their parts: a known word, pieces put before or after it, and words joined to words.
+# A piece says how it is spelled, what spelling it replaced, what sound it removes, what it adds, and what it does to stress.
+# Every result keeps its parts as objects, so a longer word is built on the shorter one's result rather than on its letters.
+# The class holds no dictionary. It asks the phonemizer's: where a word is, what kinds it is, and its reading as one of them.
+class StudentWordPiece {
+    StudentWordPiece() {}
+    [string] $Name
+    [string] $Spelling
+    [bool] $Before
+    [string] $Was        # spelling this piece took the place of, put back to find the shorter word
+    [string] $Cut        # sound the shorter word must end with, which goes
+    [string] $Sound      # S and D stand for the plural and past endings, which follow the last sound
+    [string] $Stress     # Keep the shorter word's, or Take it
+    [string] $Of         # kinds of word it goes on: 0 noun, 1 verb, 2 adjective, 3 past, 4 adverb
+    [string] $Gives      # kinds of word it makes
+}
+class StudentWord {
+    StudentWord() {}
+    [string] $Text
+    [string] $Sound
+    [StudentWordPiece] $Piece   # the piece put on last; none for a known word or a joined one
+    [StudentWord] $Inner        # the shorter word, or the first of two joined
+    [StudentWord] $Second
+    [int] $Pieces
+    [int] $Known                # letters of the word that known words account for
+    [int] $Rivals               # other readings that were as good
+}
+class StudentWordParts {
+    [StudentWordPiece[]] $List
+    [System.Func[string, int]] $Place
+    [System.Func[int, int]] $Kinds
+    [System.Func[int, int, string]] $Reading
+    [System.Collections.Generic.Dictionary[string, StudentWord]] $Held
+
+    StudentWordParts([string] $rows, [System.Func[string, int]] $place, [System.Func[int, int]] $kinds, [System.Func[int, int, string]] $reading) {
+        $this.Place = $place
+        $this.Kinds = $kinds
+        $this.Reading = $reading
+        $this.Held = [System.Collections.Generic.Dictionary[string, StudentWord]]::new([System.StringComparer]::Ordinal)
+        [System.Collections.Generic.List[StudentWordPiece]] $made = [System.Collections.Generic.List[StudentWordPiece]]::new()
+        foreach ($row in $rows.Split(';')) {
+            [string[]] $f = $row.Split(',')
+            if ($f.Length -ne 9) { throw [System.ArgumentException]::new('A piece needs nine fields.') }
+            [StudentWordPiece] $p = [StudentWordPiece]::new()
+            $p.Name = $f[0]; $p.Spelling = $f[1]; $p.Before = $f[2] -ceq 'Before'; $p.Was = $f[3]; $p.Cut = $f[4]; $p.Sound = $f[5]; $p.Stress = $f[6]; $p.Of = $f[7]; $p.Gives = $f[8]
+            $made.Add($p)
+        }
+        $this.List = $made.ToArray()
+    }
+
+    static [bool] IsVowel([char] $c) { return 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($c) -ge 0 }
+
+    # A reading with one vowel and no stress is stressed on it; a stressed schwa is the full vowel.
+    static [string] Lone([string] $s) {
+        if ($s.IndexOf([char]712) -ge 0) { return $s }
+        [int] $at = -1
+        [int] $n = 0
+        for ([int] $i = 0; $i -lt $s.Length; $i++) { if ([StudentWordParts]::IsVowel($s[$i])) { if ($at -lt 0) { $at = $i }; $n++ } }
+        if ($n -ne 1) { return $s }
+        [string] $v = $s.Substring($at, 1)
+        if ($v -ceq 'ə') { $v = 'ʌ'; if ($at + 1 -lt $s.Length -and $s[$at + 1] -ceq [char]633) { $v = 'ɜ' } }
+        return $s.Substring(0, $at).Replace('ˌ', '') + 'ˈ' + $v + $s.Substring($at + 1)
+    }
+
+    static [string] Ending([string] $s, [string] $kind) {
+        [string] $last = ''
+        if ($s.Length -gt 0) { $last = $s.Substring($s.Length - 1) }
+        if ($kind -ceq 'S') {
+            if ('szʃʒʧʤ'.Contains($last)) { return $s + 'ɪz' }
+            if ('ptkfθ'.Contains($last)) { return $s + 's' }
+            return $s + 'z'
+        }
+        if ('td'.Contains($last)) { return $s + 'ɪd' }
+        if ('pkfθsʃʧ'.Contains($last)) { return $s + 't' }
+        return $s + 'd'
+    }
+
+    static [bool] Shares([string] $a, [string] $b) {
+        for ([int] $i = 0; $i -lt $a.Length; $i++) { if ($b.IndexOf($a[$i]) -ge 0) { return $true } }
+        return $false
+    }
+
+    # One vowel letter and one consonant at the end of a short word: it would have doubled before a vowel.
+    static [bool] WouldDouble([string] $stem) {
+        [int] $n = $stem.Length
+        if ($n -lt 3 -or 'bdfgklmnprstvz'.IndexOf($stem[$n - 1]) -lt 0 -or 'aeiou'.IndexOf($stem[$n - 2]) -lt 0) { return $false }
+        for ([int] $i = 0; $i -lt $n - 2; $i++) { if ('aeiouy'.IndexOf($stem[$i]) -ge 0) { return $false } }
+        return $true
+    }
+
+    static [StudentWord] Put([StudentWordPiece] $p, [string] $text, [StudentWord] $inner) {
+        [string] $s = $inner.Sound
+        # A little l between consonants loses its own beat before a vowel: wrestle, wrestling.
+        if (!$p.Before -and $p.Was.Length -eq 0 -and $p.Sound.Length -gt 0 -and $inner.Text.EndsWith('le', [System.StringComparison]::Ordinal) -and $s.Length -gt 3 -and $s.EndsWith('əl', [System.StringComparison]::Ordinal) -and [StudentWordParts]::IsVowel($p.Sound[0])) { $s = $s.Substring(0, $s.Length - 2) + 'l' }
+        if ($p.Cut.Length -gt 0) {
+            if (!$s.EndsWith($p.Cut, [System.StringComparison]::Ordinal)) { return $null }
+            $s = $s.Substring(0, $s.Length - $p.Cut.Length)
+        }
+        if ($p.Stress -ceq 'Take') { $s = $s.Replace('ˈ', 'ˌ') }
+        if ($p.Sound -ceq 'S' -or $p.Sound -ceq 'D') { $s = [StudentWordParts]::Ending($s, $p.Sound) }
+        elseif ($p.Before) { $s = $p.Sound + $s }
+        else { $s = $s + $p.Sound }
+        [StudentWord] $w = [StudentWord]::new()
+        $w.Text = $text; $w.Sound = $s; $w.Piece = $p; $w.Inner = $inner; $w.Pieces = $inner.Pieces + 1; $w.Known = [Math]::Min($inner.Known, $text.Length - $p.Spelling.Length)
+        return $w
+    }
+
+    # The best of two: fewer pieces, then more letters from known words. An equal one with another sound is a rival.
+    static [StudentWord] Better([StudentWord] $a, [StudentWord] $b) {
+        if ([object]::ReferenceEquals($null, $a)) { return $b }
+        if ([object]::ReferenceEquals($null, $b)) { return $a }
+        if ($a.Pieces -ne $b.Pieces) { if ($a.Pieces -lt $b.Pieces) { return $a }; return $b }
+        # Two endings on the same word: the longer one is meant. Create, creation is -ation, not -ion.
+        if (![object]::ReferenceEquals($null, $a.Piece) -and ![object]::ReferenceEquals($null, $b.Piece) -and !$a.Piece.Before -and !$b.Piece.Before -and $a.Inner.Text -ceq $b.Inner.Text -and $a.Piece.Spelling.Length -ne $b.Piece.Spelling.Length) {
+            if ($a.Piece.Spelling.Length -gt $b.Piece.Spelling.Length) { return $a }
+            return $b
+        }
+        if ($a.Known -ne $b.Known) { if ($a.Known -gt $b.Known) { return $a }; return $b }
+        if ($a.Sound -cne $b.Sound) { $a.Rivals++ }
+        return $a
+    }
+
+    # A known word's reading as the first of the kinds wanted that it has. A word of no known kind answers from five letters.
+    [string] Find([string] $text, [string] $wanted) {
+        if ($text.Length -lt 3) { return '' }
+        [int] $id = $this.Place.Invoke($text)
+        if ($id -lt 0) { return '' }
+        [int] $flags = $this.Kinds.Invoke($id) -band 31
+        for ([int] $i = 0; $i -lt $wanted.Length; $i++) {
+            [int] $kind = [int]$wanted[$i] - 48
+            if (($flags -band (1 -shl $kind)) -eq 0) { continue }
+            [string] $found = $this.Reading.Invoke($id, $kind)
+            if ($found.Length -gt 0) { return $found.Split('|')[0] }
+        }
+        if ($flags -eq 0 -and $text.Length -ge 5) { return $this.Reading.Invoke($id, 0).Split('|')[0] }
+        return ''
+    }
+
+    # A known word as it is, otherwise the best way to build it. Nothing when there is none.
+    [StudentWord] Build([string] $text, [string] $kinds, [int] $depth) {
+        [StudentWord] $best = $null
+        if ($this.Held.TryGetValue($text + $kinds, [ref] $best)) { return $best }
+        [string] $sound = $this.Find($text, $kinds)
+        if ($sound.Length -gt 0) {
+            $best = [StudentWord]::new()
+            $best.Text = $text; $best.Sound = [StudentWordParts]::Lone($sound); $best.Known = $text.Length
+            $this.Held.set_Item($text + $kinds, $best)
+            return $best
+        }
+        if ($depth -ge 5) { return $null }
+        return $this.Compose($text, $kinds, $depth)
+    }
+
+    # The best way to build a word without looking the whole word up.
+    [StudentWord] Compose([string] $text, [string] $kinds, [int] $depth) {
+        [StudentWord] $best = $null
+        for ([int] $i = 0; $i -lt $this.List.Length; $i++) {
+            [StudentWordPiece] $p = $this.List[$i]
+            [int] $n = $text.Length - $p.Spelling.Length
+            if ($n -lt 2 -or ![StudentWordParts]::Shares($kinds, $p.Gives)) { continue }
+            if ($p.Before) {
+                if ($n -ge 3 -and $text.StartsWith($p.Spelling, [System.StringComparison]::Ordinal)) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $text.Substring($p.Spelling.Length), $depth)) }
+                continue
+            }
+            if (!$text.EndsWith($p.Spelling, [System.StringComparison]::Ordinal)) { continue }
+            [string] $stem = $text.Substring(0, $n)
+            if ($p.Was.Length -gt 0) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem + $p.Was, $depth)); continue }
+            [char] $last = $stem[$n - 1]
+            [bool] $open = 'aeiouy'.IndexOf($p.Spelling[0]) -ge 0
+            [StudentWord] $silent = $null
+            if ($open -and $last -cne [char]101 -and ($n -lt 3 -or $last -cne $stem[$n - 2])) { $silent = $this.With($p, $text, $stem + 'e', $depth) }
+            # Hoping is hope; hop would have been hopping. Otherwise the word as it stands comes first.
+            if ([object]::ReferenceEquals($null, $silent) -or ![StudentWordParts]::WouldDouble($stem)) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem, $depth)) }
+            $best = [StudentWordParts]::Better($best, $silent)
+            if ($open) {
+                if ($n -ge 3 -and $last -ceq $stem[$n - 2] -and 'bdfgklmnprstvz'.IndexOf($last) -ge 0) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem.Substring(0, $n - 1), $depth)) }
+            }
+            if ($n -ge 3 -and $last -ceq [char]105 -and $p.Spelling -cne 'ing') { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem.Substring(0, $n - 1) + 'y', $depth)) }
+        }
+        # Two known words joined. The first keeps the main stress.
+        if ($depth -lt 3) {
+            for ([int] $at = 3; $at -le $text.Length - 3; $at++) {
+                if ($this.IsPiece($text.Substring(0, $at), $true) -or $this.IsPiece($text.Substring($at), $false)) { continue }
+                if ($this.Find($text.Substring(0, $at), '012').Length -eq 0 -or $this.Find($text.Substring($at), '01').Length -eq 0) { continue }
+                [StudentWord] $w = [StudentWord]::new()
+                $w.Text = $text
+                $w.Inner = $this.Build($text.Substring(0, $at), '012', $depth + 1)
+                $w.Second = $this.Build($text.Substring($at), '01', $depth + 1)
+                $w.Sound = $w.Inner.Sound + $w.Second.Sound.Replace('ˌ', '').Replace('ˈ', 'ˌ')
+                $w.Pieces = 2
+                $w.Known = $text.Length
+                $best = [StudentWordParts]::Better($best, $w)
+            }
+        }
+        return $best
+    }
+
+    # -ability and -less are also words, but not ones to join.
+    [bool] IsPiece([string] $text, [bool] $before) {
+        for ([int] $i = 0; $i -lt $this.List.Length; $i++) { if ($this.List[$i].Before -eq $before -and $this.List[$i].Spelling -ceq $text) { return $true } }
+        return $false
+    }
+
+    [StudentWord] With([StudentWordPiece] $p, [string] $text, [string] $stem, [int] $depth) {
+        if ($stem.Length -lt 2) { return $null }
+        [StudentWord] $inner = $this.Build($stem, $p.Of, $depth + 1)
+        if ([object]::ReferenceEquals($null, $inner)) { return $null }
+        if (![object]::ReferenceEquals($null, $inner.Piece) -and $inner.Piece.Spelling -ceq $p.Spelling) { return $null }
+        return [StudentWordParts]::Put($p, $text, $inner)
+    }
+}
+
+# The frontend with words it would have guessed from their spelling built from known parts instead. Nothing else in it changes.
+# A sentence's WordParts names each word built this way, with the parts kept as objects and the guess it replaced.
+function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [string[]] $Pieces) {
+    $inner = $Frontend.Pronounce
+    $made = $Kernel::new((@($Pieces | Where-Object { $_ -and $_[0] -cne '#' }) -join ';'), $Lexicon.GetMethod('Find').CreateDelegate([Func[string, int]]), $Lexicon.GetMethod('Capabilities').CreateDelegate([Func[int, int]]), $Lexicon.GetMethod('Phones').CreateDelegate([Func[int, int, string]]))
+    $pronounce = {
+        param([string] $Sentence)
+        $result = $inner.Invoke($Sentence); $built = [Collections.Generic.List[object]]::new(); $edits = [Collections.Generic.List[object]]::new()
+        $result | Add-Member -NotePropertyName WordParts -NotePropertyValue $built -Force
+        foreach ($token in $result.Tokens) {
+            if ($token.PronunciationSource -cne 'Phonics' -or $null -eq $token.EmissionStart) { continue }
+            $word = $made.Compose($token.Word.ToLowerInvariant(), '01234', 0); if (!$word) { continue }
+            $was = [string]$token.Pron; $spoken = ConvertTo-StudentSpoken $word.Sound $was
+            if (([string]$result.KokoroPhones).Substring($token.EmissionStart, $was.Length) -cne $was) { continue }
+            $built.Add([pscustomobject]@{ Word = $token.Word; Was = $was; Spoken = $spoken; Parts = $word })
+            $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = 'Parts'
+        }
+        if ($edits.Count) { Edit-StudentPhones $result $edits }
+        $result
+    }.GetNewClosure()
+    $held = @{}; foreach ($name in 'Edit-StudentPhones', 'ConvertTo-StudentSpoken') { $held[$name] = (Get-Item "function:$name").ScriptBlock }
+    & $pronounce.Module { param($Held) $script:ErrorActionPreference = 'Stop'; foreach ($name in $Held.Keys) { Set-Item "function:script:$name" $Held[$name] } } $held
+    $copy = $Frontend.PSObject.Copy(); $copy.Pronounce = [Func[string, object]]$pronounce; $copy | Add-Member -NotePropertyName Words -NotePropertyValue $made -Force; $copy
+}
 
 # Desktop renderer declarations
 
