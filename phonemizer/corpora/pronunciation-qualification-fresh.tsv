@@ -1,0 +1,65 @@
+Kind	Text	Word	Expected	Evidence
+ambiguous	He caught a huge bass off the dock.	bass	bˈæs	WordNet
+ambiguous	The bass line carries the whole song.	bass	bˈAs	WordNet
+ambiguous	The choir needs another bass.	bass	bˈAs	WordNet
+ambiguous	The cat left a dead mouse by my bow and quiver.	bow	bˈO	WordNet
+ambiguous	The ship's bow hit the rocks.	bow	bˈW	WordNet
+ambiguous	Wind the clock before bed.	wind	wˈInd	WordNet
+ambiguous	The wind knocked over our tent.	wind	wˈɪnd	WordNet
+ambiguous	Paint with lead in it is dangerous.	lead	lˈɛd	WordNet
+ambiguous	Can you lead the meeting tomorrow?	lead	lˈid	WordNet
+ambiguous	I have to live with my choices.	live	lˈɪv	WordNet
+ambiguous	The concert was broadcast live.	live	lˈIv	WordNet
+ambiguous	Don't sit so close to the screen.	close	klˈOs	Moby, WordNet
+ambiguous	What time do they close?	close	klˈOz	Moby, WordNet
+ambiguous	There's no use arguing.	use	jˈus	Moby
+ambiguous	I never use that pan.	use	jˈuz	Moby
+ambiguous	Our house is the blue one.	house	hˈWs	Moby, WordNet
+ambiguous	The shelter can house forty people.	house	hˈWz	Moby, WordNet
+ambiguous	The nurse cleaned his wound.	wound	wˈund	WordNet
+ambiguous	She wiped a tear from her eye.	tear	tˈɪɹ	WordNet
+ambiguous	These jeans tear easily.	tear	tˈɛɹ	WordNet
+ambiguous	He read the letter twice and then burned it.	read	ɹˈɛd	WordNet
+ambiguous	Do you read much?	read	ɹˈid	WordNet
+ambiguous	Plant the corn in a straight row.	row	ɹˈO	WordNet
+ambiguous	It takes a minute to load.	minute	mˈɪnɪt	WordNet
+stress	The store will refund your money.	refund	ɹɪfˈʌnd	verb stressed last, Moby
+stress	I got a full refund.	refund	ɹˈifʌnd	noun stressed first, Moby
+stress	They export coffee and sugar.	export	ɪkspˈɔɹt	verb stressed last, Moby
+stress	We need a permit to build here.	permit	pˈɜɹmɪt	noun stressed first, Moby
+stress	The rules do not permit dogs.	permit	pəɹmˈɪt	verb stressed last, Moby
+stress	He was a suspect in the case.	suspect	sˈʌspɛkt	noun stressed first, Moby
+stress	I suspect it will rain.	suspect	səspˈɛkt	verb stressed last, Moby
+stress	She gave me a birthday present.	present	pɹˈɛzənt	noun stressed first, Moby
+stress	Don't insult the cook.	insult	ɪnsˈʌlt	verb stressed last, Moby
+stress	That was an insult.	insult	ˈɪnsʌlt	noun stressed first, Moby
+stress	The plants produce oxygen.	produce	pɹədˈus	verb stressed last, Moby
+stress	Fresh produce is on the left.	produce	pɹˈOdus	noun stressed first, WordNet
+stress	Please moderate the discussion.	moderate	mˈɑdəɹˌAt	verb in -ate, Moby
+stress	It was a moderate success.	moderate	mˈɑdəɹət	adjective in -ate, Moby
+stress	We had a delicate conversation.	delicate	dˈɛlɪkət	adjective in -ate, Moby
+stress	This record is broken.	record	ɹˈɛkəɹd	noun stressed first, Moby
+contraction	It doesn't matter anymore.	doesn't	dˈʌzənt	does and n't
+contraction	They're waiting outside.	They're	ðˈɛɹ	phonemizer weak forms
+contraction	You shouldn't have come.	shouldn't	ʃˈʊdənt	should and n't
+contraction	We'll live with it.	live	lˈɪv	WordNet
+contraction	I'd read it before.	read	ɹˈɛd	WordNet
+punctuation	Wait: is it live, or recorded?	live	lˈIv	WordNet
+punctuation	Yes, close it.	close	klˈOz	Moby, WordNet
+punctuation	Well, I use it daily.	use	jˈuz	Moby
+quoted	"""Close your eyes,"" he said."	Close	klˈOz	Moby, WordNet
+quoted	"""I object!"" she shouted."	object	əbʤˈɛkt	verb stressed last, Moby
+quoted	"He said, ""We live upstairs."""	live	lˈɪv	WordNet
+quoted	"""Lead on,"" said the captain."	Lead	lˈid	WordNet
+conversation	Someone called for you.	Someone	sˈʌmwˌʌn	some and one
+conversation	Sorry I'm early.	early	ˈɜɹli	WordNet
+conversation	He comes here every day.	comes	kˈʌmz	WordNet
+conversation	The results are in.	results	ɹɪzˈʌlts	WordNet
+conversation	Nobody told me about it.	Nobody	nˈObˌɑdi	WordNet
+conversation	I was just about to call.	about	əbˈWt	WordNet
+conversation	We used to play the piano together.	piano	piˈænO	WordNet
+conversation	Everything is fine, really.	Everything	ˈɛvɹiθˌɪŋ	WordNet
+conversation	Are you using this chair?	using	jˈuzɪŋ	use and -ing
+conversation	Let me finish my breakfast.	breakfast	bɹˈɛkfəst	WordNet
+conversation	It rained all afternoon.	afternoon	ˌæftəɹnˈun	WordNet
+conversation	The organization sent a letter.	organization	ˌɔɹɡənɪzˈAʃən	WordNet

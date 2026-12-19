@@ -612,7 +612,7 @@ function Read-StudentTimingTable([byte[]] $Bytes) {
         $evidence = $reader.ReadString(); $alphabet = $reader.ReadString()
         $quietBelow = $reader.ReadDouble(); $limit = $reader.ReadDouble()
         $size = $alphabet.Length + 1
-        $extents = [int[]](@($size) * 9 + @(8, 8, 4, 5, 5, 3, 3, 9, 7, 7, 13) + @($size) * 3 + @(8, 13))
+        $extents = [int[]](@($size) * 9 + @(8, 8, 4, 5, 5, 3, 3, 9, 7, 7, 13) + @($size) * 3 + @(8, 13, 8, 8, 3, 4, $size))
         $bias = [float[]]::new(2)
         $program = [Collections.Generic.List[int]]::new(); $keys = [Collections.Generic.List[int]]::new(); $effects = [Collections.Generic.List[float]]::new()
         foreach ($quantity in 0, 1) {
@@ -635,7 +635,7 @@ function Read-StudentTimingTable([byte[]] $Bytes) {
     $symbols = [Collections.Generic.Dictionary[char, int]]::new(); $kinds = [int[]]::new($size)
     foreach ($symbol in $alphabet.ToCharArray()) {
         $symbols[$symbol] = $symbols.Count + 1
-        $kinds[$symbols.Count] = if ($symbol -ceq [char]' ') { 1 } elseif (',.;:!?—…"()“”'.Contains($symbol)) { 2 }
+        $kinds[$symbols.Count] = if ($symbol -ceq [char]' ') { 1 } elseif ($symbol -ceq [char]'"') { 8 } elseif (',.;:!?—…"()“”'.Contains($symbol)) { 2 }
             elseif ('AIOWYɑɔəæɛɜɪiʊuʌɐᵻaeoɚ'.Contains($symbol)) { 3 } elseif ($symbol -ceq [char]'ˈ') { 4 }
             elseif ($symbol -ceq [char]'ˌ') { 5 } elseif ('^$'.Contains($symbol)) { 7 } else { 6 }
     }
@@ -655,10 +655,10 @@ function Get-StudentTiming([type] $Kernel, $Table, [string] $Phones) {
         }
         $symbols[$i] = $found
     }
-    $places = [int[]]::new(25 * $count); $frames = [float[]]::new(2 * $count)
+    $places = [int[]]::new(30 * $count); $frames = [float[]]::new(2 * $count)
     $durations = [int[]]::new($count); $silent = [int[]]::new($count); $from = [int[]]::new($count)
     $Kernel::Locate($symbols, 0, $count, $Table.Kinds, $places)
-    $Kernel::Sum($places, 25, $Table.Extents, $Table.Program, $Table.Keys, $Table.Effects, $Table.Bias, $frames)
+    $Kernel::Sum($places, 30, $Table.Extents, $Table.Program, $Table.Keys, $Table.Effects, $Table.Bias, $frames)
     $Kernel::Clock($places, $frames, $durations, $silent, $from)
     [pscustomobject]@{ Frames = $frames; Durations = $durations; SilentTicks = $silent; SilentFrom = $from }
 }
@@ -722,10 +722,10 @@ function Invoke-StudentTimingCandidate([type] $Kernel, [type] $TimingKernel, $Mo
 }
 
 # Timing kernel. Locate is the one that acquired the tables (ProceduralLearning, StudentTimingOperation
-# 8f3b6c1e-41d7-4b0a-9c55-7d20c5e1a101, revision 4c9e2b70-6a1d-4f7e-8b1b-9e0a6d2f0002). Sum knows nothing about speech.
+# 8f3b6c1e-41d7-4b0a-9c55-7d20c5e1a101, revision 4c9e2b70-6a1d-4f7e-8b1b-9e0a6d2f0003). Sum knows nothing about speech.
 class StudentTiming {
-    # Kinds: 0 other, 1 gap between words, 2 mark, 3 vowel, 4 primary stress, 5 secondary stress, 6 consonant, 7 edge.
-    # Width places for each symbol i, from places[i * 25]:
+    # Kinds: 0 other, 1 gap between words, 2 mark, 3 vowel, 4 primary stress, 5 secondary stress, 6 consonant, 7 edge, 8 a mark that quotes.
+    # Width places for each symbol i, from places[i * 30]:
     #  0 symbol           1-4 symbols 1 to 4 before    5-8 symbols 1 to 4 after
     #  9 symbols left in the word, at most 6, and 7 in a gap     10 symbols since the word began, likewise
     # 11 vowels left in the word, at most 3       12 vowels in the word, at most 4
@@ -735,6 +735,10 @@ class StudentTiming {
     # 19 words between the marks, at most 12      20 the next mark     21 the last mark
     # 22 the mark that follows this word at once, or 0  23 kind
     # 24 words in the phrase after the next mark, at most 12. For a mark, the phrase that it opens.
+    # 25 length of the whole string: 0 under 20 symbols, then under 40, 80, 120, 200, 300, 400, and 7 for the rest
+    # 26 words in this phrase, at most 7. A mark, and the gap after it, take the phrase that it closes.
+    # 27 whether that phrase is the first, 1 or 2     28 quotation: 0 outside, 1 inside, 2 the mark that opens, 3 the mark that closes
+    # 29 the second mark after this word, when two stand together. For a mark, the mark that follows it at once.
     static [void] Locate([int[]] $symbols, [int] $first, [int] $stop, [int[]] $kinds, [int[]] $places) {
         [int] $count = $stop - $first
         [int[]] $word = [int[]]::new($count)
@@ -756,7 +760,7 @@ class StudentTiming {
         [int[]] $stress = [int[]]::new($words + 1)
         for ($k = 0; $k -lt $words; $k++) {
             [int] $symbol = $symbols[$first + $begins[$k]]
-            if ($kinds[$symbol] -eq 2) { $mark[$k] = $symbol }
+            if ($kinds[$symbol] -eq 2 -or $kinds[$symbol] -eq 8) { $mark[$k] = $symbol }
             for ($i = $begins[$k]; $i -le $ends[$k]; $i++) {
                 [int] $kind = $kinds[$symbols[$first + $i]]
                 if ($kind -eq 3) { $vowels[$k] = $vowels[$k] + 1 }
@@ -787,9 +791,34 @@ class StudentTiming {
             $last[$k] = $seen
             if ($mark[$k] -gt 0) { $a = 0; $seen = $mark[$k] } else { $a = $a + 1; $since[$k] = $a }
         }
+        # The phrase that a word is in or a mark closes, whether it is the first, and the state of quotation.
+        [int[]] $closed = [int[]]::new($words + 1)
+        [int[]] $order = [int[]]::new($words + 1)
+        [int[]] $quoted = [int[]]::new($words + 1)
+        $a = 0; $b = 0; $seen = 0
+        for ($k = 0; $k -lt $words; $k++) {
+            if ($mark[$k] -gt 0) {
+                $a = 0; $closed[$k] = $b
+                if ($kinds[$mark[$k]] -eq 8) { $quoted[$k] = 2 + $seen; $seen = 1 - $seen }
+                else { $quoted[$k] = $seen }
+            }
+            else {
+                if ($a -eq 0) { $order[$words] = $order[$words] + 1 }
+                $a = $a + 1; $b = $left[$k] + $since[$k] - 1; $closed[$k] = $b; $quoted[$k] = $seen
+            }
+            $order[$k] = [Math]::Min(2, $order[$words])
+        }
+        [int] $size = 0
+        if ($count -ge 20) { $size = 1 }
+        if ($count -ge 40) { $size = 2 }
+        if ($count -ge 80) { $size = 3 }
+        if ($count -ge 120) { $size = 4 }
+        if ($count -ge 200) { $size = 5 }
+        if ($count -ge 300) { $size = 6 }
+        if ($count -ge 400) { $size = 7 }
         for ($i = 0; $i -lt $count; $i++) {
-            [int] $at = ($first + $i) * 25
-            for ($j = 0; $j -lt 25; $j++) { $places[$at + $j] = 0 }
+            [int] $at = ($first + $i) * 30
+            for ($j = 0; $j -lt 30; $j++) { $places[$at + $j] = 0 }
             [int] $center = $symbols[$first + $i]
             [int] $kind = $kinds[$center]
             $places[$at] = $center
@@ -798,6 +827,8 @@ class StudentTiming {
                 if ($i + $j -lt $count) { $places[$at + 4 + $j] = $symbols[$first + $i + $j] }
             }
             $places[$at + 23] = $kind
+            if ($kind -eq 8) { $places[$at + 23] = 2 }
+            $places[$at + 25] = $size
             [int] $k = $word[$i]
             if ($k -ge 0) {
                 [int] $after = 0; [int] $before = 0; [int] $level = 0
@@ -833,6 +864,11 @@ class StudentTiming {
                 $places[$at + 21] = $last[$k]
                 $places[$at + 24] = [Math]::Min(12, $beyond[$k])
                 if ($k + 1 -lt $words) { $places[$at + 22] = $mark[$k + 1] }
+                $places[$at + 26] = [Math]::Min(7, $closed[$k])
+                $places[$at + 27] = $order[$k]
+                $places[$at + 28] = $quoted[$k]
+                if ($mark[$k] -gt 0) { $places[$at + 29] = $places[$at + 22] }
+                elseif ($k + 2 -lt $words -and $mark[$k + 1] -gt 0) { $places[$at + 29] = $mark[$k + 2] }
             }
         }
     }
@@ -876,10 +912,10 @@ class StudentTiming {
         for ($i = 0; $i -lt $durations.Length; $i++) {
             $durations[$i] = [int][Math]::Clamp([Math]::Round([double]$frames[2 * $i] + [double]$frames[2 * $i + 1]), 1.0, 50.0)
             $silent[$i] = [int][Math]::Clamp([Math]::Round(2.0 * [double]$frames[2 * $i + 1]), 0.0, 2.0 * $durations[$i])
-            [int] $kind = $places[25 * $i + 23]
+            [int] $kind = $places[30 * $i + 23]
             $from[$i] = -1
             if ($kind -eq 1 -or $kind -eq 2 -or $kind -eq 7) { $from[$i] = 0 }
-            elseif ($places[25 * $i + 22] -gt 0 -and $places[25 * $i + 9] -eq 0) { $from[$i] = 2 * $durations[$i] - $silent[$i] }
+            elseif ($places[30 * $i + 22] -gt 0 -and $places[30 * $i + 9] -eq 0) { $from[$i] = 2 * $durations[$i] - $silent[$i] }
         }
     }
 
@@ -903,6 +939,190 @@ class StudentTiming {
     }
 }
 # END TIMING CANDIDATE
+
+# BEGIN PRONUNCIATION CANDIDATE
+# Readings the shipping phonemizer lost or chose by the previous word alone, chosen again from retained relations.
+# R word phones roles senses source: one reading. C word phones source: a listed pronunciation two sources contradict.
+# V place effect: verb against not-verb. K word reading term weight: company in labelled sentences. S: company in WordNet.
+function Read-StudentReadings([string] $Text) {
+    $result = [pscustomobject]@{ Words = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal); Corrections = [Collections.Generic.Dictionary[string, string[]]]::new([StringComparer]::Ordinal)
+        Verb = [Collections.Generic.Dictionary[string, double]]::new([StringComparer]::Ordinal); Company = [Collections.Generic.Dictionary[string, double]]::new([StringComparer]::Ordinal)
+        Meaning = [Collections.Generic.Dictionary[string, double]]::new([StringComparer]::Ordinal); Prior = [Collections.Generic.Dictionary[string, double[]]]::new([StringComparer]::Ordinal) }
+    foreach ($line in $Text.Split("`n")) {
+        $c = $line.TrimEnd("`r").Split("`t")
+        switch -CaseSensitive ($c[0]) {
+            'R' { if (!$result.Words.ContainsKey($c[1])) { $result.Words[$c[1]] = [Collections.Generic.List[object]]::new() }; $result.Words[$c[1]].Add([pscustomobject]@{ Phones = $c[2]; Roles = $c[3].Split(','); Senses = [int]$c[4]; Source = $c[5] }) }
+            'C' { $result.Corrections[$c[1]] = [string[]]($c[2], $c[3]) }
+            'V' { $result.Verb[$c[1]] = [double]$c[2] }
+            'P' { $result.Prior[$c[1]] = [double[]]$c[2].Split(' ') }
+            'K' { $result.Company["$($c[1])`t$($c[2])`t$($c[3])"] = [double]$c[4] }
+            'S' { $result.Meaning["$($c[1])`t$($c[2])`t$($c[3])"] = [double]$c[4] }
+        }
+    }
+    $result
+}
+
+function Split-StudentWords([string] $Text) {
+    $words = [Collections.Generic.List[object]]::new(); $i = 0
+    while ($i -lt $Text.Length) {
+        if ([char]::IsLetterOrDigit($Text[$i])) {
+            $j = $i
+            while ($j -lt $Text.Length -and ([char]::IsLetterOrDigit($Text[$j]) -or (($Text[$j] -eq [char]39 -or $Text[$j] -eq [char]0x2019) -and $j + 1 -lt $Text.Length -and [char]::IsLetter($Text[$j + 1])))) { $j++ }
+            $s = $Text.Substring($i, $j - $i).Replace([char]0x2019, [char]39)
+            $words.Add([pscustomobject]@{ Text = $s; Lower = $s.ToLowerInvariant(); At = $i; Mark = $false }); $i = $j
+        } else {
+            # Words with the marks between them: a mark or an edge stands where a word would.
+            if (!' -'.Contains($Text[$i]) -and (!$words.Count -or !$words[-1].Mark)) { $words.Add([pscustomobject]@{ Text = [string]$Text[$i]; Lower = [string]$Text[$i]; At = $i; Mark = $true }) }
+            $i++
+        }
+    }
+    , $words
+}
+
+# What a word can be, with its ending; a mark, number or edge is itself.
+function Get-StudentWordKind([type] $Lexicon, $Words, [int] $At) {
+    if ($At -lt 0) { return '^' }; if ($At -ge $Words.Count) { return '$' }; $word = $Words[$At].Lower
+    if ($Words[$At].Mark) { return $word }; if ([char]::IsDigit($word[0])) { return '#' }
+    $id = $Lexicon::Find($word); $bits = $id -lt 0 ? 0 : ($Lexicon::Capabilities($id) -band 15)
+    $end = $word.Length -le 4 ? '' : $word.EndsWith('ing') ? 'g' : $word.EndsWith('ed') ? 'd' : $word.EndsWith('ly') ? 'y' : $word.EndsWith('s') ? 's' : ''
+    "$bits$end"
+}
+
+# The word beside a place. A contraction before it stands for the auxiliary it ends in: don't is not, he'll is will.
+function Get-StudentNeighbour($Words, [int] $At, [switch] $Before) {
+    if ($At -lt 0) { return '^' }; if ($At -ge $Words.Count) { return '$' }; $word = $Words[$At].Lower
+    if ($Before) { $mark = $word.LastIndexOf([char]39); if ($mark -gt 0) { switch ($word.Substring($mark)) { "'t" { return 'not' }; "'ll" { return 'will' }; "'d" { return 'would' }; "'ve" { return 'have' }; "'re" { return 'are' }; "'m" { return 'am' } } } }
+    $word
+}
+
+function Get-StudentRolePlaces([type] $Lexicon, $Words, [int] $At) {
+    $p = Get-StudentNeighbour $Words ($At - 1) -Before; $n = Get-StudentNeighbour $Words ($At + 1); $pp = Get-StudentNeighbour $Words ($At - 2) -Before
+    $pk, $nk, $ppk, $nnk = foreach ($d in -1, 1, -2, 2) { Get-StudentWordKind $Lexicon $Words ($At + $d) }
+    $end = $Words[$At].Lower.EndsWith('s') ? 's' : ''
+    , [string[]]("p $p", "n $n", "pn $pk $nk", "pp $ppk $pk", "nn $nk $nnk", "pw $p $nk", "qw $pp $pk", "kw $pk $n", "ww $pp $p", "e $end $p")
+}
+
+function Get-StudentStem([string] $Word) {
+    if ($Word.Length -gt 4 -and $Word.EndsWith('ies')) { return $Word.Substring(0, $Word.Length - 3) + 'y' }
+    if ($Word.Length -gt 3 -and $Word.EndsWith('s') -and !$Word.EndsWith('ss')) { return $Word.Substring(0, $Word.Length - 1) }
+    $Word
+}
+
+function Get-StudentCompany([type] $Lexicon, $Words, [int] $At) {
+    $set = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    for ($i = 0; $i -lt $Words.Count; $i++) { if ($i -ne $At -and !$Words[$i].Mark -and $Words[$i].Lower.Length -gt 2) { $null = $set.Add((Get-StudentStem $Words[$i].Lower)) } }
+    $null = $set.Add('<' + (Get-StudentNeighbour $Words ($At - 1) -Before)); $null = $set.Add('>' + (Get-StudentNeighbour $Words ($At + 1)))
+    $null = $set.Add('<<' + (Get-StudentWordKind $Lexicon $Words ($At - 1))); $null = $set.Add('>>' + (Get-StudentWordKind $Lexicon $Words ($At + 1)))
+    if (Test-StudentName $Words $At) { $null = $set.Add('^Name') }
+    , $set
+}
+
+# A capital where the sentence does not ask for one, beside words that have none.
+function Test-StudentName($Words, [int] $At) {
+    if (![char]::IsUpper($Words[$At].Text[0]) -or !$At -or ($Words[$At - 1].Mark -and $Words[$At - 1].Text -cmatch '[.!?:"“]')) { return $false }
+    foreach ($w in $Words) { if (!$w.Mark -and $w.Text.Length -gt 3 -and [char]::IsLower($w.Text[0])) { return $true } }
+    $false
+}
+
+# One score for every reading; the log odds are natural. The decision keeps every alternative and its score.
+function Select-StudentReading($Table, [type] $Lexicon, $Words, [int] $At, [double] $Least = 0.7, [double] $PriorShare = 0.5, [double] $CompanyShare = 0.5, [double] $RoleShare = 2.5, [double] $SenseShare = 1, [double] $MeaningShare = 1) {
+    $word = $Words[$At].Lower; $readings = $Table.Words[$word]; $name = Test-StudentName $Words $At
+    $scores = [double[]]::new($readings.Count); $basis = [Collections.Generic.List[string]]::new(); $value = 0.0
+    $verb = @($readings.Where({ $_.Roles -ccontains 'v' })).Count; $other = @($readings.Where({ $_.Roles -ccontains 'n' -or $_.Roles -ccontains 'a' -or $_.Roles -ccontains 'r' })).Count
+    $role = 0.0
+    if ($verb -and $other) { $role = $Table.Verb['bias']; $places = Get-StudentRolePlaces $Lexicon $Words $At; foreach ($place in $places) { if ($Table.Verb.TryGetValue($place, [ref]$value)) { $role += $value } }; $basis.Add('role') }
+    $prior = [double[]]$null; $measured = $Table.Prior.TryGetValue($word, [ref]$prior)
+    $company = Get-StudentCompany $Lexicon $Words $At; if ($measured) { $basis.Add('company') }
+    $names = @($readings.Where({ $_.Roles -ccontains 'name' })).Count; if ($names -and $names -lt $readings.Count) { $basis.Add('name') }
+    for ($k = 0; $k -lt $scores.Length; $k++) {
+        $roles = $readings[$k].Roles; $isVerb = $roles -ccontains 'v'; $isOther = $roles -ccontains 'n' -or $roles -ccontains 'a' -or $roles -ccontains 'r'
+        if ($isVerb -and !$isOther) { $scores[$k] += $RoleShare * $role } elseif ($isOther -and !$isVerb) { $scores[$k] -= $RoleShare * $role }
+        if ($measured) { $scores[$k] += $PriorShare * $prior[$k]; foreach ($term in $company) { if ($Table.Company.TryGetValue("$word`t$k`t$term", [ref]$value)) { $scores[$k] += $CompanyShare * $value } } }
+        else {
+            $scores[$k] += $readings[$k].Source.Contains('no such sense') ? -3 : $SenseShare * [Math]::Log(1 + $readings[$k].Senses); 
+        }
+        $about = 0.0
+            foreach ($term in $company) { if ($Table.Meaning.TryGetValue("$word`t$k`t$term", [ref]$value)) { $about += $value } }
+            if ($about) { $scores[$k] += $MeaningShare * $about; if (!$basis.Contains('meaning')) { $basis.Add('meaning') } }
+        # A name row speaks only for a capital, and a capital speaks for a name row where one is kept apart.
+        if ($names -and $names -lt $readings.Count) { if ($roles.Count -eq 1 -and $roles[0] -ceq 'name') { $scores[$k] += $name ? 3 : -6 } elseif ($roles -ccontains 'name' -and $name) { $scores[$k] += 2 } }
+    }
+    $best = 0; for ($k = 1; $k -lt $scores.Length; $k++) { if ($scores[$k] -gt $scores[$best]) { $best = $k } }
+    $margin = [double]::PositiveInfinity; for ($k = 0; $k -lt $scores.Length; $k++) { if ($k -ne $best) { $margin = [Math]::Min($margin, $scores[$best] - $scores[$k]) } }
+    [pscustomobject]@{ Word = $Words[$At].Text; At = $Words[$At].At; Phones = $readings[$best].Phones; Source = $readings[$best].Source; Basis = $basis -join '+'; Margin = $margin
+        Status = $margin -ge $Least ? 'Resolved' : 'InsufficientEvidence'; Alternatives = @(for ($k = 0; $k -lt $scores.Length; $k++) { [pscustomobject]@{ Phones = $readings[$k].Phones; Roles = $readings[$k].Roles -join ','; Source = $readings[$k].Source; Score = $scores[$k] } }) }
+}
+# The same sounds but for stress, flaps and which weak vowel: nothing to change.
+function Test-StudentSameReading([string] $Left, [string] $Right) {
+    $plain = foreach ($p in $Left, $Right) { $stress = $p.IndexOf([char]'ˈ'); $vowels = ($p -creplace '[^AIOWYɑɔəæɛɜɪiʊuʌᵻ]', '').Length; $s = $p.Replace('ˌ', '').Replace('ɔɹ', 'Oɹ').Replace('ʌ', 'ə').Replace('ɜ', 'ə'); if ($vowels -gt 1) { $s = $s -creplace '(?<!ˈ)[ɪɛiᵻ]', 'ə' }; $s = $s -creplace '[dɾ](?=[əO])', 't'; , @($s.Replace('ˈ', ''), $(if ($vowels -gt 1 -and $stress -ge 0) { ($p.Substring(0, $stress) -creplace '[^AIOWYɑɔəæɛɜɪiʊuʌᵻ]', '').Length } else { 0 })) }
+    $plain[0][0] -ceq $plain[1][0] -and $plain[0][1] -eq $plain[1][1]
+}
+
+# A reading as the phonemizer would have polished it: a lone vowel takes the stress it had, and t or d is flapped.
+function ConvertTo-StudentSpoken([string] $Phones, [string] $Was) {
+    $spoken = $Phones.Replace('ᵻ', 'ɪ'); $vowels = 'AIOWYɑɔəæɛɜɪiʊuʌ'
+    if ($spoken.IndexOf([char]'ˈ') -lt 0 -and $Was.IndexOf([char]'ˈ') -ge 0) { $spoken = [regex]::new("[$vowels]").Replace($spoken, { param($m) 'ˈ' + ($m.Value -ceq 'ə' ? 'ʌ' : $m.Value) }, 1) }
+    $spoken -creplace "(?<=[$vowels])[td](?=(?:[əɪi]|O$))", 'ɾ'
+}
+
+# A contraction keeps its first word's reading. The phonemizer holds these in its table of weak forms but reads the
+# letters before the apostrophe as a listed word, so does in doesn't becomes more than one doe.
+function Get-StudentContraction($Weak, [string] $Word, [string] $Was) {
+    $host_ = ''; $phones = ''
+    if ($Word.IndexOf([char]39) -gt 0 -and $Weak.TryGetValue($Word, [ref]$phones)) { return $phones }
+    if ($Word.EndsWith("n't") -and $Weak.TryGetValue($Word.Substring(0, $Word.Length - 3), [ref]$host_) -and !'AIOWYɑɔəæɛɜɪiʊuʌ'.Contains($host_[-1])) {
+        $phones = $host_ + 'ənt'; if (($phones -creplace '[ˈˌAIOWYɑɔəæɛɜɪiʊuʌ]', '') -ceq ($Was -creplace '[ˈˌAIOWYɑɔəæɛɜɪiʊuʌ]', '')) { return $phones }
+    }
+}
+
+# The frontend with the candidate's readings, for every operation that takes one. Nothing else in it changes.
+# Decisions names each word with a retained reading, what it was, what it became and why. An undecided word, or one whose
+# reading holds a symbol in Unvoiced, keeps the shipping pronunciation.
+function Open-StudentReadings($Frontend, $Table, [string] $Unvoiced = 'ʒ', [double] $Least = 0.7) {
+    $shipping = $Frontend.Pronounce; $lexicon = $shipping.Method.DeclaringType.Assembly.GetType('Lexicon', $true)
+    $weak = $shipping.Method.DeclaringType.Assembly.GetType('CorePolish', $true)::Weak()
+    $pronounce = {
+        param([string] $Sentence)
+        $result = $shipping.Invoke($Sentence); $decisions = [Collections.Generic.List[object]]::new()
+        $result | Add-Member -NotePropertyName Decisions -NotePropertyValue $decisions -Force
+        if (!$result.Complete -or !$result.KokoroPhones) { return $result }
+        $words = Split-StudentWords $Sentence; $phones = [string]$result.KokoroPhones; $edits = [Collections.Generic.List[object]]::new(); $tokens = @{}
+        foreach ($token in $result.Tokens) { $tokens[[int]$token.SourceStart] = $token }
+        for ($i = 0; $i -lt $words.Count; $i++) {
+            $word = $words[$i].Lower; if ($words[$i].Mark) { continue }
+            $correction = [string[]]$null; $decision = $null
+            if ($Table.Words.ContainsKey($word)) { $decision = Select-StudentReading $Table $lexicon $words $i $Least }
+            elseif ($Table.Corrections.TryGetValue($word, [ref]$correction)) { $decision = [pscustomobject]@{ Word = $words[$i].Text; At = $words[$i].At; Phones = $correction[0]; Source = $correction[1]; Basis = 'correction'; Margin = [double]::PositiveInfinity; Status = 'Resolved'; Alternatives = @() } }
+            $token = $tokens[$words[$i].At]
+            if (!$decision -and $token -and $word.IndexOf([char]39) -gt 0 -and ($held = Get-StudentContraction $weak $word $token.Pron)) { $decision = [pscustomobject]@{ Word = $words[$i].Text; At = $words[$i].At; Phones = $held; Source = 'phonemizer weak forms'; Basis = 'contraction'; Margin = [double]::PositiveInfinity; Status = 'Resolved'; Alternatives = @() } }
+            if (!$decision) { continue }
+            $was = $token ? [string]$token.Pron : ''
+            $decision | Add-Member -NotePropertyMembers @{ Was = $was; Spoken = $was }; $decisions.Add($decision)
+            if (!$was -or $null -eq $token.EmissionStart -or $token.SourceEnd - $token.SourceStart -ne $words[$i].Text.Length) { $decision.Status = 'NotAligned'; continue }
+            if ($decision.Status -cne 'Resolved' -or (Test-StudentSameReading $was $decision.Phones)) { continue }
+            if ($decision.Phones.IndexOfAny($Unvoiced.ToCharArray()) -ge 0 -and $was.IndexOfAny($Unvoiced.ToCharArray()) -lt 0) { $decision.Status = 'Unvoiced'; continue }
+            if ($phones.Substring($token.EmissionStart, $was.Length) -cne $was) { $decision.Status = 'NotAligned'; continue }
+            $spoken = ConvertTo-StudentSpoken $decision.Phones $was
+            $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken)
+            $token.PronunciationSource = "Readings $($decision.Basis)"; $token.Alternatives = [string[]]@($decision.Alternatives.Phones); $decision.Spoken = $spoken
+        }
+        # Every later token, marks included, moves by what the changes before it added.
+        foreach ($token in $result.Tokens) {
+            if ($null -eq $token.EmissionStart) { continue }
+            $start = [int]$token.EmissionStart; $end = [int]$token.EmissionEnd
+            foreach ($edit in $edits) { $more = $edit[2].Length - $edit[1]; if ($edit[0] -lt $start) { $token.EmissionStart += $more }; if ($edit[0] -le $start -or $edit[0] -lt $end) { $token.EmissionEnd += $more } }
+        }
+        for ($i = $edits.Count - 1; $i -ge 0; $i--) { $phones = $phones.Remove($edits[$i][0], $edits[$i][1]).Insert($edits[$i][0], $edits[$i][2]) }
+        $result.KokoroPhones = $phones
+        $result
+    }.GetNewClosure()
+    # It carries its own functions, so it works from any scope, and an error stops instead of leaving the shipping reading.
+    $held = @{}; foreach ($name in 'Split-StudentWords', 'Get-StudentWordKind', 'Get-StudentNeighbour', 'Get-StudentRolePlaces', 'Get-StudentStem', 'Get-StudentCompany', 'Test-StudentName', 'Select-StudentReading', 'Test-StudentSameReading', 'ConvertTo-StudentSpoken', 'Get-StudentContraction') { $held[$name] = (Get-Command $name -CommandType Function).Definition }
+    & $pronounce.Module { param($Held) $script:ErrorActionPreference = 'Stop'; foreach ($name in $Held.Keys) { Set-Item "function:script:$name" $Held[$name] } } $held
+    $pronounce = [Func[string, object]] $pronounce
+    [pscustomobject]@{ Pronounce = $pronounce; Vocab = $Frontend.Vocab; Styles = $Frontend.Styles }
+}
+# END PRONUNCIATION CANDIDATE
 
 # Desktop renderer declarations
 

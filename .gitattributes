@@ -5,3 +5,7 @@
 # Preserve the qualified launcher inputs and their line endings.
 /student/HeartConsole.ps1 -text
 /student/Open-StudentHeart.ps1 text eol=lf
+
+# Their hashes are recorded.
+/student/percepts/pronunciation/readings.tsv -text
+/phonemizer/corpora/pronunciation-qualification*.tsv -text

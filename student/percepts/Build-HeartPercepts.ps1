@@ -14,6 +14,8 @@ param(
     [string] $CalibrationPath,
     # Adds the timing candidate (HeartTiming.psd1) to the package. Without it the package is the shipping one.
     [string] $TimingAssembly,
+    # Adds the pronunciation candidate (HeartReadings.psd1). Independent of the timing candidate.
+    [switch] $PronunciationCandidate,
     [switch] $Compress
 )
 $ErrorActionPreference = 'Stop'
@@ -38,6 +40,11 @@ if ($TimingAssembly) {
     $timingManifest = Import-PowerShellDataFile -LiteralPath "$PSScriptRoot/HeartTiming.psd1"
     $timingKernel = [IO.File]::ReadAllBytes((Resolve-Path $TimingAssembly).Path)
     $variant += $timingText + [Convert]::ToHexString([SHA256]::HashData($timingKernel))
+}
+if ($PronunciationCandidate) {
+    $readings = [IO.File]::ReadAllBytes("$PSScriptRoot/pronunciation/readings.tsv")
+    if ([Convert]::ToHexString([SHA256]::HashData($readings)) -cne (Import-PowerShellDataFile -LiteralPath "$PSScriptRoot/HeartReadings.psd1").SHA256) { throw 'SHA-256 mismatch for HeartReadings' }
+    $variant += 'HeartReadings' + [Convert]::ToHexString([SHA256]::HashData($readings))
 }
 if ($Compress) { $variant += 'BrotliOptimal' }
 $manifestBytes = [Text.Encoding]::UTF8.GetBytes($text + $studentHash + $variant)
@@ -74,6 +81,7 @@ function Add-PerceptResource([string] $ResourceName, [byte[]] $Bytes) {
 
 Add-PerceptResource 'StudentProsody.dll' $studentBytes
 if ($CalibrationPath) { Add-PerceptResource 'HeartCalibration.f32' $calibration }
+if ($PronunciationCandidate) { Add-PerceptResource 'HeartReadings.tsv' $readings }
 if ($TimingAssembly) {
     Add-PerceptResource 'StudentTiming.dll' $timingKernel
     foreach ($table in $timingManifest.Tables) {

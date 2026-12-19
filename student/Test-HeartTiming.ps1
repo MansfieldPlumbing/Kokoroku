@@ -14,7 +14,7 @@ foreach ($entry in $manifest.Tables) {
     $bytes = Read-HeartResource $package $entry.Name
     if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) -cne $entry.SHA256) { throw "Unexpected $($entry.Name)" }
     $tables[$entry.Name] = Read-StudentTimingTable $bytes
-    if ($tables[$entry.Name].Keys.Length + 2 -ne $entry.Numbers -or $tables[$entry.Name].Evidence -cne $manifest.Acquisition.EvidenceSHA256) { throw "Unexpected contents of $($entry.Name)" }
+    if ($tables[$entry.Name].Keys.Length + 2 -ne $entry.Numbers -or $tables[$entry.Name].Evidence -cne ($entry.EvidenceSHA256 ?? $manifest.Acquisition.EvidenceSHA256)) { throw "Unexpected contents of $($entry.Name)" }
 }
 $script:failed = 0
 function Assert-Case([string] $Name, [bool] $Pass) { if (!$Pass) { $script:failed++ }; "$($Pass ? 'PASS' : 'FAIL') $Name" }

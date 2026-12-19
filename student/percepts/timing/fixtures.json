@@ -1,5 +1,5 @@
 {
-  "Origin": "ProceduralLearning 97e2fc1, StudentTiming.psm1. The expected values come from the acquisition module, not from this repository.",
+  "Origin": "ProceduralLearning, StudentTiming.psm1: 97e2fc1 for Composition and Compact, branch timing-context for Context. The expected values come from the acquisition module, not from this repository.",
   "Cases": [
     {
       "Table": "composition",
@@ -96,6 +96,54 @@
       "Durations": "16 2 2 2 2 2 2 2 3 2 2 2 2 1 1 1 2 3 3 3 3 5 6 2 1 2 2 2 2 2 2 4 5 14 2 1 2 2 1 2 3 3 2 2 1 2 3 2 2 2 2 2 4 2 3 4 4 2 2 2 1 2 2 2 2 2 2 2 3 2 2 2 2 3 1 3 3 2 1 1 1 1 1 1 2 2 2 3 2 3 2 3 2 3 3 2 3 4 13 5 2 1",
       "SilentTicks": "26 1 0 0 0 0 0 0 0 0 0 0 4 0 0 0 1 0 1 1 0 1 9 3 1 1 0 0 0 0 0 0 0 24 3 1 0 0 0 0 0 1 1 0 0 0 0 0 0 1 1 0 1 0 0 1 4 2 1 0 0 2 0 1 0 1 0 0 0 0 1 1 0 0 0 1 1 4 0 0 1 0 0 1 1 0 0 1 1 0 0 0 0 1 1 1 0 2 23 10 4 1",
       "SilentFrom": "0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 0 -1 -1 -1 0 -1 -1 -1 -1 -1 3 0 0 0 -1 -1 -1 -1 -1 -1 -1 4 0 0 0 -1 -1 0 -1 -1 -1 0 -1 -1 -1 0 -1 -1 0 -1 -1 -1 -1 -1 -1 -1 0 -1 -1 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 0 -1 -1 -1 -1 -1 0 -1 -1 -1 0 -1 -1 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 0 -1 -1 -1 3 0 0 0"
+    },
+    {
+      "Table": "Context",
+      "Source": "punctuation-03",
+      "Phones": "ɹɪmˈɛmbəɹ ðɪs : nˈɛvəɹ swˈɪm əlˈOn .",
+      "Durations": "14 2 3 2 1 2 2 1 1 2 2 2 4 8 2 1 2 2 2 2 2 1 2 3 2 1 2 2 2 1 2 2 5 4 14 5 2 1",
+      "SilentTicks": "25 0 0 0 0 0 0 0 0 0 0 0 0 9 3 0 0 0 0 0 0 0 1 0 0 0 0 0 1 0 0 0 0 0 24 10 4 2",
+      "SilentFrom": "0 -1 -1 -1 -1 -1 -1 -1 -1 -1 0 -1 -1 7 0 0 0 -1 -1 -1 -1 -1 -1 0 -1 -1 -1 -1 -1 0 -1 -1 -1 -1 4 0 0 0"
+    },
+    {
+      "Table": "Context",
+      "Source": "list-04",
+      "Phones": "ɑn mˈʌndi , tˈuzdi , æn θˈɜɹzdi , ðɪ ˈɔfɪs klˈOsɪz ˈiɹli .",
+      "Durations": "15 2 2 2 1 2 2 2 3 4 2 1 2 2 3 4 3 3 4 2 1 2 1 2 2 1 2 2 4 5 3 8 3 1 1 2 2 3 3 3 4 3 2 2 2 1 3 3 3 3 2 2 2 2 4 4 13 6 2 1",
+      "SilentTicks": "26 0 0 0 0 0 0 0 0 0 4 2 0 0 0 0 2 0 0 4 1 0 0 1 3 0 0 0 0 5 1 8 5 1 1 0 0 0 0 3 2 0 1 1 1 0 0 0 0 0 1 1 0 0 0 0 23 11 4 2",
+      "SilentFrom": "0 -1 -1 0 -1 -1 -1 -1 -1 8 0 0 0 -1 -1 -1 -1 -1 8 0 0 0 -1 -1 0 -1 -1 -1 -1 -1 -1 8 0 0 0 -1 -1 0 -1 -1 -1 -1 -1 0 -1 -1 -1 -1 -1 -1 -1 0 -1 -1 -1 -1 3 0 0 0"
+    },
+    {
+      "Table": "Context",
+      "Source": "question-03",
+      "Phones": "kʊd ju pˈæs mi ðə sˈɔlt , plˈiz ?",
+      "Durations": "14 2 2 1 2 1 1 2 3 3 2 2 1 2 2 1 1 1 3 2 3 3 2 5 2 1 2 2 1 4 5 12 4 2 1",
+      "SilentTicks": "25 1 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 0 1 0 0 4 8 3 1 4 1 0 0 0 18 7 3 2",
+      "SilentFrom": "0 -1 -1 -1 0 -1 -1 0 -1 -1 -1 -1 0 -1 -1 0 -1 -1 0 -1 -1 -1 -1 2 0 0 0 -1 -1 -1 -1 6 0 0 0"
+    },
+    {
+      "Table": "Context",
+      "Source": "short-01",
+      "Phones": "θˈæŋks .",
+      "Durations": "16 2 3 3 3 3 10 4 3 2",
+      "SilentTicks": "28 1 2 2 2 0 11 8 5 3",
+      "SilentFrom": "0 -1 -1 -1 -1 -1 9 0 0 0"
+    },
+    {
+      "Table": "Context",
+      "Source": "open-01-after",
+      "Phones": "ʃi tˈOld mi jˈɛs . I æm ɹˈɛɾi tʊ lˈiv .",
+      "Durations": "15 2 1 2 2 2 3 2 1 1 2 2 2 2 4 3 12 3 1 2 2 2 2 2 2 2 2 1 3 2 2 1 2 2 2 4 4 13 6 2 1",
+      "SilentTicks": "25 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 15 5 2 1 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 2 25 11 4 2",
+      "SilentFrom": "0 -1 -1 0 -1 -1 -1 -1 -1 0 -1 -1 0 -1 -1 -1 9 0 0 0 -1 0 -1 -1 0 -1 -1 -1 -1 -1 0 -1 -1 0 -1 -1 -1 1 0 0 0"
+    },
+    {
+      "Table": "Context",
+      "Source": "open-01-alone",
+      "Phones": "jˈɛs . I æm ɹˈɛɾi tʊ lˈiv .",
+      "Durations": "15 2 4 3 6 1 2 2 2 2 2 2 2 2 2 2 3 2 2 1 2 2 2 4 4 13 6 2 1",
+      "SilentTicks": "25 0 0 0 3 2 2 0 0 0 0 0 0 1 0 0 0 0 0 0 0 0 0 0 2 25 11 4 2",
+      "SilentFrom": "0 -1 -1 -1 9 0 0 0 -1 0 -1 -1 0 -1 -1 -1 -1 -1 0 -1 -1 0 -1 -1 -1 1 0 0 0"
     }
   ]
 }

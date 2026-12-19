@@ -12,9 +12,9 @@ The spectral gain came from replacing sign-mask XOR and subtraction on the shift
 
 ---
 
-## Heart timing candidate — 2026-12-19
+## Heart pronunciation and timing candidates — 2026-12-19
 
-A separately selectable clock for the Heart Student. Shipping is still the default and its outputs are unchanged. It is not recommended as the default yet: pauses after one-word openings are too long. [Result, cost and how to run it](student/HeartTimingCandidate.md).
+Two independent choices at the launcher, `-Pronunciation Readings` and `-Timing Context`. Shipping is still the default for both and rebuilds to its pins. Pronunciation improves on every set measured, with named regressions. Timing no longer regresses on short openings and quotations on average, but does not qualify as the default. Nobody has listened. [Pronunciation](student/HeartPronunciationCandidate.md). [Timing](student/HeartTimingCandidate.md).
 
 ---
 

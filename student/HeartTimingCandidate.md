@@ -4,6 +4,25 @@ A separately selectable clock for the Heart Student, acquired from text relation
 
 **Recommendation: keep the 5,668-number composition selectable and do not make it the default yet.** It passes the criterion written before scoring, by a small margin. It is worse than shipping after short openings and in quotations. The 758-number table and the explicit silence did not pass.
 
+## Context table, later on December 19, 2026
+
+A third table, `-Timing Context` (5,836 numbers, ProceduralLearning `bf5c124`), adds phrase length, whole-text length and quotation state. It was scored once on 48 new sentences, 46 of them usable. The criteria were written before the sentences were opened.
+
+| Duration RMSE, frames | Sentences | Shipping | Composition | Context |
+| --- | ---: | ---: | ---: | ---: |
+| All | 46 | 0.962 | 1.163 | 0.894 |
+| Short openings | 14 | 1.040 | 1.544 | 0.938 |
+| Quotations | 14 | 0.930 | 0.941 | 0.853 |
+| Punctuation | 8 | 1.081 | 1.380 | 1.100 |
+| Plain | 6 | 0.669 | 0.722 | 0.703 |
+| Questions | 4 | 1.000 | 0.681 | 0.643 |
+
+**The two regressions are resolved on average, and shipping stays the default.** Context is closer than shipping in 26 sentences and further in 19 (p 0.37). It replaces `Composition` as the one to develop. Phrase length explains the short openings. Nothing yet explains the quotations. Field improves slightly (31 of 46), while F0, N and silence are undecided. It fails on "It was late. The shops had closed. We were hungry.", "What? I can't hear you." and "He had one rule: be on time."
+
+It matches its acquisition on all 729 sequences. Evidence: `C:/Dev/Kokoroku-Heart-release-assets/timing-context`.
+
+The rest of this page describes the two earlier tables. The blocker at the end is what Context addresses.
+
 ## Run it
 
 Build the package with both optional arguments, then choose at the launcher:
@@ -16,7 +35,7 @@ Build the package with both optional arguments, then choose at the launcher:
 & $out/package/Kokoroku.ps1 -Timing Composition -Text 'Could you pass me the salt, please?'
 ```
 
-`-Timing` is `Shipping` (default), `Composition` (5,668 numbers) or `Compact` (758). `-Silence` also writes the stated silence into N. Pins, provenance and applicability are in [HeartTiming.psd1](percepts/HeartTiming.psd1). The [fixtures](percepts/timing/fixtures.json) hold values from the acquisition module. Over 721 sequences with each table, the candidate and the acquisition module gave identical frames, durations and silence.
+`-Timing` is `Shipping` (default), `Context` (5,836 numbers), `Composition` (5,668 numbers) or `Compact` (758). `-Silence` also writes the stated silence into N. Pins, provenance and applicability are in [HeartTiming.psd1](percepts/HeartTiming.psd1). The [fixtures](percepts/timing/fixtures.json) hold values from the acquisition module. Over 721 sequences with each table, the candidate and the acquisition module gave identical frames, durations and silence.
 
 ## Fresh material
 
