@@ -2815,6 +2815,14 @@ class CorePolish {
             }
         }
         if([CorePolish]::IsAcronym($text)){$t.Resolve([CorePolish]::Spell($text));$t.PronunciationSource='Acronym';return}
+        # Musical bass has the FACE vowel. Require an adjacent musical cue.
+        if($lower -ceq 'bass'){
+            [string]$following=[CorePolish]::Lower($tokens,$i+1)
+            if(($following -ceq 'guitar' -or $following -ceq 'clef') -or
+                ($previous -ceq 'play' -or $previous -ceq 'plays' -or $previous -ceq 'played' -or $previous -ceq 'playing')){
+                $t.Resolve('bˈAs');$t.PronunciationSource='MusicalContext';return
+            }
+        }
         if(-not $t.IsUnresolved()){return}
         if($o.LexicalId -ge 0){
             [string]$chosen=[CorePolish]::Heteronym($engine,$tokens,$i)

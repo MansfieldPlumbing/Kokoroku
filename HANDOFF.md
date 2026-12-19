@@ -1,3 +1,7 @@
+# Heart pronunciation candidate
+
+The [pronunciation qualification procedure](student/PSC-HANDOFF.md#pronunciation-candidate) covers the musical and fish readings of `bass` through the Windows Heart frontend and launcher. The candidate uses the same Student coefficients and generator as the accepted package.
+
 # Heart acoustic-field recovery
 
 The [field investigation](student/HeartFieldInvestigation.md) records fresh fixed-clock probes, a PSC-compiled compact correction, recovered stock decoder execution with Student controls, and matched listening. The shipping FP32 path remains the baseline.

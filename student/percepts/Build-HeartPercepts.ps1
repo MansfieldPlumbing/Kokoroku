@@ -12,6 +12,8 @@ param(
     [Parameter(Mandatory)][string] $StudentAssembly,
     [Parameter(Mandatory)][string] $OutputDirectory,
     [string] $CalibrationPath,
+    [string] $PronunciationCandidate,
+    [ValidatePattern('^[A-Fa-f0-9]{64}$')][string] $PronunciationSHA256,
     [switch] $Compress
 )
 $ErrorActionPreference = 'Stop'
@@ -32,6 +34,14 @@ if ($CalibrationPath) {
     $variant += [Convert]::ToHexString([SHA256]::HashData($calibration))
 }
 if ($Compress) { $variant += 'BrotliOptimal' }
+if ($PronunciationCandidate) {
+    $pronunciationBytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $PronunciationCandidate).Path)
+    $pronunciationHash = [Convert]::ToHexString([SHA256]::HashData($pronunciationBytes))
+    if (!$PronunciationSHA256 -or $pronunciationHash -cne $PronunciationSHA256.ToUpperInvariant()) {
+        throw 'Pronunciation candidate hash mismatch.'
+    }
+    $variant += "Pronunciation:$pronunciationHash"
+} elseif ($PronunciationSHA256) { throw 'PronunciationSHA256 requires a candidate assembly.' }
 $manifestBytes = [Text.Encoding]::UTF8.GetBytes($text + $studentHash + $variant)
 $identity = [BlobContentId]::FromHash([SHA256]::HashData($manifestBytes))
 $name = 'Kokoroku'
@@ -79,6 +89,7 @@ if ($FrontendOnly) { $files.Remove('Kokoro.OfflineRender.dll') }
 foreach ($key in $files.Keys) {
     $bytes = [IO.File]::ReadAllBytes((Resolve-Path $files[$key]).Path)
     if ([Convert]::ToHexString([SHA256]::HashData($bytes)) -cne $manifest.Assets[$key]) { throw "Unexpected $key" }
+    if ($key -ceq 'Phonemizer.dll' -and $PronunciationCandidate) { $bytes=$pronunciationBytes }
     Add-PerceptResource $key $bytes
 }
 
