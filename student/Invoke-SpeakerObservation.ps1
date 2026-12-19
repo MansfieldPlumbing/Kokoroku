@@ -8,16 +8,27 @@ param(
     [string] $HeartPackage,
     [string] $Renderer,
     [ValidateRange(16,65536)][int] $MaxStoreMiB = 1024,
-    [ValidateRange(0,10000)][int] $Limit = 0
+    [ValidateRange(0,10000)][int] $Limit = 0,
+    [string[]] $Voices = @('af_heart','am_michael','af_bella'),
+    [ValidateRange(1,64)][int] $Threads = 4,
+    [ValidateRange(1,510)][int] $MaxPhones = 510,
+    [string] $ControlPath,
+    [switch] $NaturalOnly
 )
 $ErrorActionPreference = 'Stop'
 $rootPath = [IO.Path]::GetFullPath($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Root))
 $repo = Split-Path $PSScriptRoot -Parent
-$voiceHashes = [ordered]@{
+$catalog = [ordered]@{
     af_heart='0AB5709B8FFAB19BFD849CD11D98F75B60AF7733253AD0D67B12382A102CB4FF'
     am_michael='9A443B79A4B22489A5B0AB7C651A0BCD1A30BEF675C28333F06971ABBD47BD37'
     af_bella='8CB64E02FCC8DE0327A8E13817E49C76C945ECF0052CEAC97D3081480E8E48D6'
 }
+$voiceHashes = [ordered]@{}
+foreach ($name in $Voices) {
+    if ($name -cnotin $catalog.Keys -or $voiceHashes.Contains($name)) { throw "Unknown or repeated voice $name." }
+    $voiceHashes[$name] = $catalog[$name]
+}
+if (!$voiceHashes.Count -or (!$NaturalOnly -and $Voices[0] -cne 'af_heart')) { throw 'Fixed-clock capture requires Heart as the first voice.' }
 $revision = 'f3ff3571791e39611d31c381e3a41a3af07b4987'
 $planRows = @(Import-Csv -LiteralPath $Plan)
 if (!$planRows.Count) { throw 'The acquisition plan is empty.' }
@@ -39,7 +50,7 @@ function New-SpeakerInput($Row, $Front, [string] $Recipe) {
     $normalized = [regex]::Replace($Row.Text.Normalize([Text.NormalizationForm]::FormC).Trim(), '\s+', ' ')
     $result = $Front.Pronounce.Invoke($normalized)
     $phones = [string]$result.KokoroPhones
-    if (!$result.Complete -or !$phones -or $phones.Length -gt 510) { throw "Unsupported input $($Row.Case): $phones" }
+    if (!$result.Complete -or !$phones -or $phones.Length -gt $MaxPhones) { throw "Unsupported input or phone budget exceeded for $($Row.Case): $phones" }
     $tokens = [Collections.Generic.List[object]]::new()
     $tokens.Add([ordered]@{Index=0; Id=0; PhoneUtf16=$null})
     for ($i=0; $i -lt $phones.Length; $i++) {
@@ -177,7 +188,7 @@ try {
             ConfigSHA256=(Get-FileHash -LiteralPath "$modelRoot/config.json").Hash
             PowerShell=$PSVersionTable.PSVersion.ToString(); CLR=[Environment]::Version.ToString()
             Architecture=[Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString()
-            Seed=17; Speed=1; Threads=4; Dense='Vector'; Convolution='Direct'
+            Seed=17; Speed=1; Threads=$Threads; Dense='Vector'; Convolution='Direct'
         }
         $recipeRef = Join-Path $rootPath 'recipe.ref'
         $recipeHash = Get-SpeakerDigest (ConvertTo-SpeakerBytes $recipe)
@@ -215,7 +226,7 @@ try {
             $linguistic.Group -cne $row.Group -or $linguistic.Components -ne ($row.Components -ceq 'true')) { throw "Plan contradicts sealed input $($row.Case)." }
         $arms = [Collections.Generic.List[object]]::new()
         foreach ($voice in $voiceHashes.Keys) { $arms.Add(@{Kind='Natural'; Prosody=$voice; Acoustic=$voice}) }
-        foreach ($voice in 'am_michael','af_bella') {
+        foreach ($voice in $voiceHashes.Keys.Where({!$NaturalOnly -and $_ -cne 'af_heart'})) {
             $arms.Add(@{Kind='FixedClock'; Prosody=$voice; Acoustic=$voice})
             if ($linguistic.Components) {
                 $arms.Add(@{Kind='AcousticOnly'; Prosody='af_heart'; Acoustic=$voice})
@@ -244,11 +255,15 @@ try {
             } else {
                 if ($Mode -ceq 'Verify') { throw "Missing observation $($row.Case)/$($arm.Kind)/$($arm.Acoustic)/$($arm.Prosody)." }
                 if ($Limit -and $made -ge $Limit) { "STOP created=$made reused=$reused elapsedSeconds=$($started.Elapsed.TotalSeconds)"; return }
+                if ($ControlPath -and [IO.File]::Exists($ControlPath)) {
+                    "STOP requested created=$made reused=$reused elapsedSeconds=$($started.Elapsed.TotalSeconds)"
+                    return
+                }
                 if (!$syllabus) {
                     $stockOutput = Join-Path $repo ('build/speaker-observation-'+[guid]::NewGuid())
-                    $syllabus = New-Module -ArgumentList $stockPath,$inputRoot,$stockOutput,$rendererPath,$pins -ScriptBlock {
-                        param($stock,$inputs,$outputDir,$assemblyPath,$voicePinsForCapture)
-                        . $stock -Mode Library -InputRepository $inputs -OutputDirectory $outputDir -CompiledAssembly $assemblyPath -VoicePins $voicePinsForCapture -Threads 4 -Seed 17
+                    $syllabus = New-Module -ArgumentList $stockPath,$inputRoot,$stockOutput,$rendererPath,$pins,$Threads -ScriptBlock {
+                        param($stock,$inputs,$outputDir,$assemblyPath,$voicePinsForCapture,$captureThreads)
+                        . $stock -Mode Library -InputRepository $inputs -OutputDirectory $outputDir -CompiledAssembly $assemblyPath -VoicePins $voicePinsForCapture -Threads $captureThreads -Seed 17
                         $script:originalVoiceRow = ${function:Read-OfflineVoiceRow}
                         $script:captureAcousticVoice = $null
                         function Read-OfflineVoiceRow([string] $Voice, [int] $PhonemeCount) {

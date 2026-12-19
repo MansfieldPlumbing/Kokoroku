@@ -1,3 +1,7 @@
+# Unattended speaker acquisition
+
+The [launch procedure and qualification receipts](student/UnattendedSpeakerAcquisition.md) cover deterministic objectives, independent CPU workers, storage and memory limits, pause, cancellation, and restart during capture or publication. The verified speaker evidence schema and shipping identities carry forward.
+
 # Matched speaker acquisition
 
 The [speaker observation contract and pilot receipt](student/SpeakerObservations.md) describe the separate stock acquisition for six matched inputs across Heart, Michael and Bella. The corpus contains natural clocks, fixed Heart clocks and isolated style-half interventions. The runner resumes from sealed references and reads the same lossless tensor format as the stock execution evidence.

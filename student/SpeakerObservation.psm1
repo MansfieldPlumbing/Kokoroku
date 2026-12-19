@@ -44,7 +44,9 @@ function Add-SpeakerTensor([string] $Root, $State, [string] $Stage, [string] $Ax
         default { throw "Unsupported CLR array for $Stage." }
     }
     if ($Extent -le 0 -or !$Values.Length -or $Values.Length % $Extent) { throw "Invalid geometry for $Stage." }
-    $bytes = [byte[]]::new([Buffer]::ByteLength($Values))
+    $length = [Buffer]::ByteLength($Values)
+    if ($Values.Length -gt 16000000 -or $length -gt 64MB) { throw "Tensor byte or element limit exceeded for $Stage." }
+    $bytes = [byte[]]::new($length)
     [Buffer]::BlockCopy($Values, 0, $bytes, 0, $bytes.Length)
     $hash = Get-SpeakerDigest $bytes
     $entry = [ordered]@{ Stage=$Stage; Axes=$Axes; Extent=$Extent; Count=$Values.Length; TypeCode=$code; SHA256=$hash; Retained=$Retain }

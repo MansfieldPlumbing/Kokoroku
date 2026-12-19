@@ -9,3 +9,4 @@
 # Preserve the acquired corpus recipe's exact source pins across checkouts.
 /student/Invoke-SpeakerObservation.ps1 text eol=lf
 /student/SpeakerObservation.psm1 text eol=lf
+/student/Start-SpeakerAcquisition.ps1 text eol=lf
