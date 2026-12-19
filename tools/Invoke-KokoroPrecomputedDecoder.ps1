@@ -2449,9 +2449,9 @@ class OfflineAlbertFfnJob {
     [int] $TileRows
     [OfflineAlbertDenseJob] $Expand
     [OfflineAlbertDenseJob] $Contract
-    [Action[float[],int,int,double[]]] $Pack
-    [Action[OfflineAlbertDenseJob]] $ExpandRun
-    [Action[OfflineAlbertDenseJob]] $ContractRun
+    [System.Action[float[],int,int,double[]]] $Pack
+    [System.Action[OfflineAlbertDenseJob]] $ExpandRun
+    [System.Action[OfflineAlbertDenseJob]] $ContractRun
 }
 function New-OfflineAlbertFfnSlicePack([int]$TileRows=12) {
     $op=[Reflection.Emit.OpCodes];$dm=[Reflection.Emit.DynamicMethod]::new('PackAlbertFfnSlice',[void],[type[]]@([float[]],[int],[int],[double[]]),$true);$il=$dm.GetILGenerator()
@@ -3181,6 +3181,7 @@ if ($Mode -eq 'Speech') {
     }
     $speechWatch = [Diagnostics.Stopwatch]::StartNew()
     $driverDirectory = Join-Path $root 'build/phonemizer/english/driver/D7B06FD52B900130E8702544D14BE2F662EC2E009EFCE6B33E3FC92BE8B70AD1-library-dll'
+    if (-not [IO.Directory]::Exists($driverDirectory)) { $driverDirectory = Join-Path $InputRepository ([IO.Path]::GetRelativePath($root, $driverDirectory)) }
     $driverPin = '112DC0B565042184DF74FA5176F09F6E8294857693B44F0BBED456A43B3FEEF1'
     if ($DriverReceiptPath) {
         $driverDirectory = Split-Path (Resolve-Path -LiteralPath $DriverReceiptPath).Path

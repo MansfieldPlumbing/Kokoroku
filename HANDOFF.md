@@ -18,6 +18,18 @@ Two independent choices at the launcher, `-Pronunciation Readings` and `-Timing 
 
 ---
 
+## Stock Kokoro in PowerShell — 2026-12-19
+
+The whole stock model runs from text to sound in `tools/Invoke-KokoroPrecomputedDecoder.ps1 -Mode Speech`, despite the file's name. It had stopped compiling its own kernels because the pinned compiler could not resolve three delegate type names; that is fixed, with identical PCM to the kept renderer. From another worktree, name the checkout that holds the model:
+
+```powershell
+pwsh -NoProfile -File tools/Invoke-KokoroPrecomputedDecoder.ps1 -Mode Speech -InputRepository C:/Dev/Kokoroku -Text 'Any sentence.'
+```
+
+Against PyTorch on six sentences the durations are the same, and F0, N and the generator's input agree to 118 dB or better. The finished sound agrees to 40 dB on two sentences with the same noise. The generator's 40 dB has not been traced. It takes 1.4 to 2.2 times as long as the speech lasts, after a first run of about 9 s. `-Mode Gate` does not run: its captures (`build/score-capture-20261014`) are missing.
+
+---
+
 ## Heart baseline voice — 2026-12-19
 
 `-Voice Baseline` joins the readings, the Context timing, a steadied pitch and a field step that does each product as often as its inputs change. Shipping is still the default. Not yet judged by ear as a whole. The field step itself is the largest remaining difference from stock Heart. [Baseline](student/HeartBaseline.md).
