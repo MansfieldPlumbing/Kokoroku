@@ -40,7 +40,24 @@ Of 41 misses in both sets, 8 differ only in a vowel, 10 have no retained reading
 - **Bass:** "A bass swam past the boat" and "We grilled the bass" become the instrument. The bass rule gets both right. The candidate gets "deep bass voice" and "Turn the bass down" right, which the bass rule misses.
 - **Commands.** A verb that opens a sentence or follows "please" looks like a noun: "Close the window", "Please excuse the mess".
 - **Right choice, poor row.** "I object" and "They project a profit" choose the verb, but Moby's vowel is off.
-- **Wrong rows in ordinary words:** chassis, coke, lion, renaissance, tower, lower. "Van", "began" and "mate" have no second source and stay wrong.
+- **Wrong rows in ordinary words:** chassis, coke, lion, renaissance, tower, lower. "Van", "began" and "mate" had no second source here; see the next section.
+
+## Ordinary words, checked against a second dictionary
+
+The phonemizer says "said" as "side", "man" as "mon", "began" as "bee-an" and "singer" as "sinjer". Shipping does the same.
+
+| 9,207 words of the Oxford Basic American Dictionary (2011) | |
+| --- | ---: |
+| Candidate's sounds differ from Oxford's inside a sentence | 510 |
+| An open dictionary agrees with Oxford and not with the candidate | 239 |
+| Added as corrections ("from" and "than" left alone: weak and strong forms) | 237 |
+
+- **Rule.** A word changes only when two dictionaries agree with each other and not with us. The value comes from the open one, Misaki's United States dictionary or WordNet. Oxford only confirms, and none of its text is in this repository or in the package. Misaki is stock Kokoro's own dictionary, so these 237 are no longer independent of it.
+- **Reach.** 1 word in 100 and 1 sentence in 7 of the labelled encyclopedia sentences. "Said" makes dialogue more.
+- **The two question sets above:** 157 of 198 right before, 161 after ("van", "began", "mate", "afternoon"), none worse. Both sets were spent already.
+- **Still open.** Of the other differences many are accepted variants, some are faults in reading the book's layout, and some are real errors with one witness. 78 words have the right sounds and another stress. "Tower" is still "toe-er": it has readings of its own, which corrections do not touch.
+
+**Choosing a reading from the book alone** was tried on the 370 labelled sentences whose two readings it lists, with weights set by hand and no counts from labelled text. Grammar and definitions together get 296 right, shipping 286, the candidate 343. The book is right on 18 of the candidate's 27 misses, so it is a useful second opinion and not a replacement. It lists "bass" only as the low sound, never the fish.
 
 ## Run it
 

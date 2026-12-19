@@ -2071,12 +2071,10 @@ C	chassis	ʧˈæsi	WordNet+letters
 C	finance	fˈInæns	WordNet+letters
 C	ranging	ɹAnʤɪŋ	WordNet+stem and ending
 C	manufacture	mˌænjufˈækʧəɹ	WordNet+letters
-C	treasure	tɹˈɛʒəɹ	WordNet+letters
 C	grandmother	ɡɹˈændmˌʌðəɹ	WordNet+letters
 C	react	ɹiˈækt	WordNet+letters
 C	culinary	kˈʌlɪnˌɛɹi	WordNet+letters
 C	toy	tY	WordNet+its capitalised row
-C	tourism	tɔɹɪzəm	WordNet+its two words
 C	remarkable	ɹɪmˈɑɹkəbəl	WordNet+letters
 C	dining	dInɪŋ	WordNet+stem and ending
 C	aqueous	ˈækwiəs	WordNet+letters
@@ -2116,7 +2114,6 @@ C	snapped	snæpt	WordNet+letters
 C	uniting	junˈItɪŋ	WordNet+stem and ending
 C	practicing	pɹˈæktɪsɪŋ	WordNet+letters+stem and ending
 C	preoccupied	pɹiˈɑkjupId	WordNet+letters
-C	supervision	sˌupəɹvˈɪʒən	WordNet+its two words
 C	stallion	stˈæliən	WordNet+letters
 C	stele	stil	WordNet+letters
 C	sterile	stˈɛɹəl	WordNet+letters
@@ -2399,6 +2396,243 @@ C	pogrom	pˈOɡɹəm	WordNet+letters
 C	flashbulb	flˈæʃbʌlb	WordNet+letters
 C	priesthood	pɹˈisthˌʊd	WordNet+its two words
 C	preoccupy	pɹiˈɑkjupI	WordNet+letters
+C	clothes	klˈOðz	Misaki us_gold, confirmed by Oxford Basic
+C	man	mˈæn	Misaki us_gold, confirmed by Oxford Basic
+C	said	sˈɛd	Misaki us_gold, confirmed by Oxford Basic
+C	math	mˈæθ	Misaki us_gold, confirmed by Oxford Basic
+C	war	wˈɔɹ	Misaki us_gold, confirmed by Oxford Basic
+C	tomorrow	təmˈɑɹO	Misaki us_gold, confirmed by Oxford Basic
+C	smoking	smˈOkɪŋ	Misaki us_gold, confirmed by Oxford Basic
+C	drawing	dɹˈYŋ	Misaki us_gold, confirmed by Oxford Basic
+C	flour	flˈWəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	longer	lˈɔŋɡəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	interested	ˈɪntɹəstᵻd	Misaki us_gold, confirmed by Oxford Basic
+C	began	bəɡˈæn	Misaki us_gold, confirmed by Oxford Basic
+C	yours	jˈɔɹz	Misaki us_gold, confirmed by Oxford Basic
+C	afternoon	ˌæftəɹnˈun	Misaki us_gold, confirmed by Oxford Basic
+C	parking	pˈɑɹkɪŋ	Misaki us_gold, confirmed by Oxford Basic
+C	similar	sˈɪmələɹ	WordNet, confirmed by Oxford Basic
+C	including	ɪnklˈudɪŋ	Misaki us_gold, confirmed by Oxford Basic
+C	website	wˈɛbsˌIt	Misaki us_gold, confirmed by Oxford Basic
+C	singer	sˈɪŋəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	vice	vˈIs	Misaki us_gold, confirmed by Oxford Basic
+C	younger	jˈʌŋɡəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	poisonous	pˈYzənəs	Misaki us_gold, confirmed by Oxford Basic
+C	typical	tˈɪpɪkl	WordNet, confirmed by Oxford Basic
+C	van	vˈæn	Misaki us_gold, confirmed by Oxford Basic
+C	pasta	pˈɑstə	Misaki us_gold, confirmed by Oxford Basic
+C	underwater	ˌʌndəɹwˈɔɾəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	download	dˈWnlˌOd	Misaki us_gold, confirmed by Oxford Basic
+C	sew	sˈO	Misaki us_gold, confirmed by Oxford Basic
+C	chose	ʧˈOz	Misaki us_gold, confirmed by Oxford Basic
+C	ban	bˈæn	Misaki us_gold, confirmed by Oxford Basic
+C	latte	lˈɑtˌA	Misaki us_gold, confirmed by Oxford Basic
+C	kilometer	kəlˈɑməɾəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	gigabyte	ɡˈɪɡəbˌIt	Misaki us_gold, confirmed by Oxford Basic
+C	backyard	bˌækjˈɑɹd	Misaki us_gold, confirmed by Oxford Basic
+C	sour	sˈWəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	paths	pˈæðz	Misaki us_gold, confirmed by Oxford Basic
+C	photographer	fətˈɑɡɹəfəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	euro	jˈʊɹO	Misaki us_gold, confirmed by Oxford Basic
+C	diabetes	dˌIəbˈiɾiz	Misaki us_gold, confirmed by Oxford Basic
+C	endangered	ɪndˈAnʤəɹd	Misaki us_gold, confirmed by Oxford Basic
+C	checkout	ʧˈɛkˌWt	Misaki us_gold, confirmed by Oxford Basic
+C	gentlemen	ʤˈɛntəlmɛn	Misaki us_gold, confirmed by Oxford Basic
+C	microchip	mˈIkɹOʧˌɪp	Misaki us_gold, confirmed by Oxford Basic
+C	angrily	ˈæŋɡɹəli	Misaki us_gold, confirmed by Oxford Basic
+C	halfway	hˌæfwˈA	Misaki us_gold, confirmed by Oxford Basic
+C	beyond	bijˈɑnd	Misaki us_gold, confirmed by Oxford Basic
+C	seriously	sˈɪɹiəsli	Misaki us_gold, confirmed by Oxford Basic
+C	shears	ʃˈɪɹz	Misaki us_gold, confirmed by Oxford Basic
+C	reptile	ɹˈɛptIl	WordNet, confirmed by Oxford Basic
+C	mate	mˈAt	Misaki us_gold, confirmed by Oxford Basic
+C	unfortunately	ʌnfˈɔɹʧənɪtli	WordNet, confirmed by Oxford Basic
+C	medieval	mɪdˈivəl	WordNet, confirmed by Oxford Basic
+C	overnight	ˌOvəɹnˈIt	Misaki us_gold, confirmed by Oxford Basic
+C	reporter	ɹəpˈɔɹɾəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	yucky	jˈʌki	Misaki us_gold, confirmed by Oxford Basic
+C	secondhand	sˌɛkəndhˈænd	Misaki us_gold, confirmed by Oxford Basic
+C	saleswoman	sˈAlzwˌʊmən	Misaki us_gold, confirmed by Oxford Basic
+C	millimeter	mˈɪləmˌiɾəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	molecule	mˈɑləkjˌul	Misaki us_gold, confirmed by Oxford Basic
+C	mommy	mˈɑmi	Misaki us_gold, confirmed by Oxford Basic
+C	mown	mˈOn	Misaki us_gold, confirmed by Oxford Basic
+C	multicultural	mˌʌltikˈʌlʧəɹəl	WordNet, confirmed by Oxford Basic
+C	raspberry	ɹˈæzbˌɛɹi	Misaki us_gold, confirmed by Oxford Basic
+C	yourselves	jɔɹsˈɛlvz	Misaki us_gold, confirmed by Oxford Basic
+C	overheard	ˌOvəɹhˈɜɹd	Misaki us_gold, confirmed by Oxford Basic
+C	overthrown	ˌOvəɹθɹˈOn	Misaki us_gold, confirmed by Oxford Basic
+C	parentheses	pəɹˈɛnθəsiz	Misaki us_gold, confirmed by Oxford Basic
+C	introvert	ˈɪntɹəvˌɜɹt	Misaki us_gold, confirmed by Oxford Basic
+C	penguin	pˈɛŋɡwɪn	WordNet, confirmed by Oxford Basic
+C	pessimistic	pˌɛsəmˈɪstɪk	Misaki us_gold, confirmed by Oxford Basic
+C	erratically	ɪɹˈætɪkli	WordNet, confirmed by Oxford Basic
+C	tourism	tˈʊɹˌɪzəm	Misaki us_gold, confirmed by Oxford Basic
+C	unsure	ˌʌnʃˈʊɹ	Misaki us_gold, confirmed by Oxford Basic
+C	baths	bˈæθs	Misaki us_gold, confirmed by Oxford Basic
+C	waterskiing	wˈɔɾəɹskˌiɪŋ	Misaki us_gold, confirmed by Oxford Basic
+C	fourteenth	fˌɔɹtˈinθ	Misaki us_gold, confirmed by Oxford Basic
+C	tsunami	tsunˈɑmi	Misaki us_gold, confirmed by Oxford Basic
+C	umpire	ˈʌmpˌIəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	unclear	ˌʌnklˈɪɹ	Misaki us_gold, confirmed by Oxford Basic
+C	tragedy	tɹˈæʤɪdi	Misaki us_gold, confirmed by Oxford Basic
+C	wok	wˈɑk	Misaki us_gold, confirmed by Oxford Basic
+C	airmail	ˈɛɹmˌAl	Misaki us_gold, confirmed by Oxford Basic
+C	stingy	stˈɪnʤi	Misaki us_gold, confirmed by Oxford Basic
+C	virtue	vˈɜɹʧu	Misaki us_gold, confirmed by Oxford Basic
+C	presidential	pɹɛzɪdˈɛnʃəl	WordNet, confirmed by Oxford Basic
+C	ventilate	vˈɛntəlˌAt	Misaki us_gold, confirmed by Oxford Basic
+C	voluntarily	vˌɑləntˈɛɹəli	Misaki us_gold, confirmed by Oxford Basic
+C	priority	pɹIˈɔɹəɾi	Misaki us_gold, confirmed by Oxford Basic
+C	unwound	ˌʌnwˈWnd	Misaki us_gold, confirmed by Oxford Basic
+C	prioritize	pɹIˈɔɹətˌIz	Misaki us_gold, confirmed by Oxford Basic
+C	reasonably	ɹˈizənəbli	Misaki us_gold, confirmed by Oxford Basic
+C	racist	ɹˈAsɪst	Misaki us_gold, confirmed by Oxford Basic
+C	quarantine	kwˈɔɹəntˌin	Misaki us_gold, confirmed by Oxford Basic
+C	southeastern	sˌWθˈistəɹn	Misaki us_gold, confirmed by Oxford Basic
+C	prediction	pɹidˈɪkʃən	Misaki us_gold, confirmed by Oxford Basic
+C	polyester	pˌɑliˈɛstəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	pollutant	pəljˈutənt	WordNet, confirmed by Oxford Basic
+C	webcam	wˈɛbkˌæm	Misaki us_gold, confirmed by Oxford Basic
+C	weeknight	wˈiknˌIt	Misaki us_gold, confirmed by Oxford Basic
+C	pneumonia	numˈOnjə	Misaki us_gold, confirmed by Oxford Basic
+C	piracy	pˈIɹəsi	Misaki us_gold, confirmed by Oxford Basic
+C	pinch	pˈɪnʧ	Misaki us_gold, confirmed by Oxford Basic
+C	werewolves	wˈɛɹwˌʊlvz	Misaki us_gold, confirmed by Oxford Basic
+C	wetsuit	wˈɛtsˌut	Misaki us_gold, confirmed by Oxford Basic
+C	pierce	pˈɪɹs	Misaki us_gold, confirmed by Oxford Basic
+C	worthy	wˈɜɹði	Misaki us_gold, confirmed by Oxford Basic
+C	pharaoh	fˈɛɹO	Misaki us_gold, confirmed by Oxford Basic
+C	premier	pɹimˈɪɹ	Misaki us_gold, confirmed by Oxford Basic
+C	uneasily	ˌʌnˈizəli	Misaki us_gold, confirmed by Oxford Basic
+C	remarkably	ɹəmˈɑɹkəbli	Misaki us_gold, confirmed by Oxford Basic
+C	reassurance	ɹˌiəʃˈʊɹəns	Misaki us_gold, confirmed by Oxford Basic
+C	sniper	snˈIpəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	snatch	snˈæʧ	Misaki us_gold, confirmed by Oxford Basic
+C	stomachache	stˈʌməkˌAk	WordNet, confirmed by Oxford Basic
+C	stretcher	stɹˈɛʧəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	styli	stˈIlˌI	Misaki us_gold, confirmed by Oxford Basic
+C	shoplifting	ʃˈɑplˌɪftɪŋ	Misaki us_gold, confirmed by Oxford Basic
+C	suitably	sˈuɾəbli	Misaki us_gold, confirmed by Oxford Basic
+C	sunscreen	sˈʌnskɹˌin	Misaki us_gold, confirmed by Oxford Basic
+C	shabbily	ʃˈæbəli	Misaki us_gold, confirmed by Oxford Basic
+C	superb	supˈɜɹb	Misaki us_gold, confirmed by Oxford Basic
+C	supervision	sˌupəɹvˈɪʒən	Misaki us_gold, confirmed by Oxford Basic
+C	surprisingly	səɹpɹˈIzɪŋli	Misaki us_gold, confirmed by Oxford Basic
+C	sensibly	sˈɛnsəbli	Misaki us_gold, confirmed by Oxford Basic
+C	reassure	ɹˌiəʃˈʊɹ	Misaki us_gold, confirmed by Oxford Basic
+C	seizure	sˈiʒəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	thesauri	θəsˈɔɹˌI	Misaki us_gold, confirmed by Oxford Basic
+C	salsa	sˈɑlsə	Misaki us_gold, confirmed by Oxford Basic
+C	sacrifice	sˈækɹəfˌIs	Misaki us_gold, confirmed by Oxford Basic
+C	trauma	tɹˈɔmə	Misaki us_gold, confirmed by Oxford Basic
+C	treasure	tɹˈɛʒəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	reschedule	ɹiskˈɛʤəl	Misaki us_gold, confirmed by Oxford Basic
+C	requirement	ɹɪkwˈIɹmənt	WordNet, confirmed by Oxford Basic
+C	typically	tˈɪpɪkli	WordNet, confirmed by Oxford Basic
+C	uncomfortably	ˌʌnkˈʌmfəɹɾəbli	Misaki us_gold, confirmed by Oxford Basic
+C	uncontrollably	ˌʌnkəntɹˈOləbli	Misaki us_gold, confirmed by Oxford Basic
+C	undoes	ˌʌndˈʌz	Misaki us_gold, confirmed by Oxford Basic
+C	spouse	spˈWs	Misaki us_gold, confirmed by Oxford Basic
+C	reggae	ɹˈɛɡA	Misaki us_gold, confirmed by Oxford Basic
+C	sustainable	səstˈAnəbəl	WordNet, confirmed by Oxford Basic
+C	specifically	spəsˈɪfɪkli	WordNet, confirmed by Oxford Basic
+C	northeastern	nˌɔɹθˈistəɹn	Misaki us_gold, confirmed by Oxford Basic
+C	patriotic	pˌAtɹiˈɑɾɪk	Misaki us_gold, confirmed by Oxford Basic
+C	crises	kɹˈIsˌiz	Misaki us_gold, confirmed by Oxford Basic
+C	deforestation	dˌifˌɔɹəstˈAʃən	Misaki us_gold, confirmed by Oxford Basic
+C	deluxe	dəlˈʌks	Misaki us_gold, confirmed by Oxford Basic
+C	democratically	dɛməkɹˈætɪkəli	WordNet, confirmed by Oxford Basic
+C	devour	dəvˈWəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	diagnose	dˌIəɡnˈOs	Misaki us_gold, confirmed by Oxford Basic
+C	dislocate	dɪslˈOkˌAt	Misaki us_gold, confirmed by Oxford Basic
+C	ecologist	ikˈɑləʤɪst	Misaki us_gold, confirmed by Oxford Basic
+C	emphases	ˈɛmfəsˌiz	Misaki us_gold, confirmed by Oxford Basic
+C	coworker	kˈOwˌɜɹkəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	endanger	ɪndˈAnʤəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	flexibility	flˌɛksəbˈɪləɾi	Misaki us_gold, confirmed by Oxford Basic
+C	forgiven	fəɹɡˈɪvən	Misaki us_gold, confirmed by Oxford Basic
+C	gaping	ɡˈApɪŋ	Misaki us_gold, confirmed by Oxford Basic
+C	germination	ʤˌɜɹmənˈAʃən	Misaki us_gold, confirmed by Oxford Basic
+C	glitch	ɡlˈɪʧ	Misaki us_gold, confirmed by Oxford Basic
+C	goosebumps	ɡˈusbˌʌmps	Misaki us_gold, confirmed by Oxford Basic
+C	graffiti	ɡɹəfˈiɾi	Misaki us_gold, confirmed by Oxford Basic
+C	grandstand	ɡɹˈændstˌænd	Misaki us_gold, confirmed by Oxford Basic
+C	granola	ɡɹənˈOlə	Misaki us_gold, confirmed by Oxford Basic
+C	eyeshadow	ˈIʃˌædO	Misaki us_gold, confirmed by Oxford Basic
+C	guacamole	ɡwˌɑkəmˈOli	Misaki us_gold, confirmed by Oxford Basic
+C	coordinator	kOˈɔɹdənˌAɾəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	considerably	kənsˈɪdəɹəbli	Misaki us_gold, confirmed by Oxford Basic
+C	agricultural	ˌæɡɹəkˈʌlʧəɹəl	Misaki us_gold, confirmed by Oxford Basic
+C	alienate	ˈAliənˌAt	Misaki us_gold, confirmed by Oxford Basic
+C	alongside	əlˌɔŋsˈId	Misaki us_gold, confirmed by Oxford Basic
+C	amoebae	əmˈibi	Misaki us_gold, confirmed by Oxford Basic
+C	anorexic	ˌænəɹˈɛksɪk	Misaki us_gold, confirmed by Oxford Basic
+C	antennae	æntˈɛni	Misaki us_gold, confirmed by Oxford Basic
+C	appropriately	əpɹˈOpɹiətli	Misaki us_gold, confirmed by Oxford Basic
+C	astrologer	əstɹˈɑləʤəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	audiovisual	ˌɔdiOvˈɪʒuəl	Misaki us_gold, confirmed by Oxford Basic
+C	continental	kˌɑntənˈɛntəl	Misaki us_gold, confirmed by Oxford Basic
+C	babysitter	bˈAbisˌɪɾəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	bedclothes	bˈɛdklˌOðz	Misaki us_gold, confirmed by Oxford Basic
+C	blurry	blˈɜɹi	Misaki us_gold, confirmed by Oxford Basic
+C	ceasefire	sˈisfˌIəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	chronological	kɹˌɑnəlˈɑʤɪkəl	WordNet, confirmed by Oxford Basic
+C	colon	kˈOlən	Misaki us_gold, confirmed by Oxford Basic
+C	colonization	kˌɑlənəzˈAʃən	Misaki us_gold, confirmed by Oxford Basic
+C	comfortably	kˈʌmftəɹbli	WordNet, confirmed by Oxford Basic
+C	compatibility	kəmpˌæɾəbˈɪləɾi	Misaki us_gold, confirmed by Oxford Basic
+C	congestion	kənʤˈɛsʧən	Misaki us_gold, confirmed by Oxford Basic
+C	backstage	bˌækstˈAʤ	Misaki us_gold, confirmed by Oxford Basic
+C	penknives	pˈɛnnˌIvz	Misaki us_gold, confirmed by Oxford Basic
+C	harass	həɹˈæs	Misaki us_gold, confirmed by Oxford Basic
+C	hastily	hˈAstəli	Misaki us_gold, confirmed by Oxford Basic
+C	mischief	mˈɪsʧəf	Misaki us_gold, confirmed by Oxford Basic
+C	moisturize	mˈYsʧəɹˌIz	Misaki us_gold, confirmed by Oxford Basic
+C	moldy	mˈOldi	Misaki us_gold, confirmed by Oxford Basic
+C	mountaineer	mˌWntənˈɪɹ	Misaki us_gold, confirmed by Oxford Basic
+C	multimedia	mˌʌltimˈidiə	Misaki us_gold, confirmed by Oxford Basic
+C	narcotic	nɑɹkˈɑɾɪk	Misaki us_gold, confirmed by Oxford Basic
+C	newlywed	nˈuliwˌɛd	Misaki us_gold, confirmed by Oxford Basic
+C	notepad	nˈOtpˌæd	Misaki us_gold, confirmed by Oxford Basic
+C	oases	OˈAsiz	Misaki us_gold, confirmed by Oxford Basic
+C	millionth	mˈɪljənθ	Misaki us_gold, confirmed by Oxford Basic
+C	oriented	ˈɔɹiəntᵻd	Misaki us_gold, confirmed by Oxford Basic
+C	overcharge	ˌOvəɹʧˈɑɹʤ	Misaki us_gold, confirmed by Oxford Basic
+C	overgrown	ˌOvəɹɡɹˈOn	Misaki us_gold, confirmed by Oxford Basic
+C	overthrow	ˌOvəɹθɹˈO	Misaki us_gold, confirmed by Oxford Basic
+C	overthrew	ˌOvəɹθɹˈu	Misaki us_gold, confirmed by Oxford Basic
+C	pacifier	pˈæsəfˌIəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	panicky	pˈænəki	Misaki us_gold, confirmed by Oxford Basic
+C	paraphrase	pˈɛɹəfɹˌAz	Misaki us_gold, confirmed by Oxford Basic
+C	passerby	pˌæsəɹbˈI	Misaki us_gold, confirmed by Oxford Basic
+C	pastel	pæstˈɛl	Misaki us_gold, confirmed by Oxford Basic
+C	outset	ˈWtsˌɛt	Misaki us_gold, confirmed by Oxford Basic
+C	harassment	həɹˈæsmənt	WordNet, confirmed by Oxford Basic
+C	mediocre	mˌidiˈOkəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	manipulation	mənˌɪpjəlˈAʃən	Misaki us_gold, confirmed by Oxford Basic
+C	hibernate	hˈIbəɹnˌAt	Misaki us_gold, confirmed by Oxford Basic
+C	hibernation	hˌIbəɹnˈAʃən	Misaki us_gold, confirmed by Oxford Basic
+C	hippopotami	hˌɪpəpˈɑɾəmI	Misaki us_gold, confirmed by Oxford Basic
+C	homemade	hˌOmmˈAd	Misaki us_gold, confirmed by Oxford Basic
+C	hospitable	hɑspˈɪtəbl	WordNet, confirmed by Oxford Basic
+C	hypocritical	hɪpəkɹˈɪtɪkəl	WordNet, confirmed by Oxford Basic
+C	hypotheses	hIpˈɑθəsˌiz	Misaki us_gold, confirmed by Oxford Basic
+C	immunization	ˌɪmjənəzˈAʃən	Misaki us_gold, confirmed by Oxford Basic
+C	instinct	ˈɪnstɪŋkt	Misaki us_gold, confirmed by Oxford Basic
+C	marshmallow	mˈɑɹʃmˌɛlO	Misaki us_gold, confirmed by Oxford Basic
+C	insure	ɪnʃˈʊɹ	Misaki us_gold, confirmed by Oxford Basic
+C	intranet	ˈɪntɹənˌɛt	Misaki us_gold, confirmed by Oxford Basic
+C	invader	ɪnvˈAdəɹ	Misaki us_gold, confirmed by Oxford Basic
+C	irony	ˈIɹəni	Misaki us_gold, confirmed by Oxford Basic
+C	larvae	lˈɑɹvi	Misaki us_gold, confirmed by Oxford Basic
+C	licorice	lˈɪkəɹɪʃ	Misaki us_gold, confirmed by Oxford Basic
+C	liftoff	lˈɪftˌɔf	Misaki us_gold, confirmed by Oxford Basic
+C	lobbyist	lˈɑbiɪst	Misaki us_gold, confirmed by Oxford Basic
+C	logo	lˈOɡO	Misaki us_gold, confirmed by Oxford Basic
+C	mango	mˈæŋɡO	Misaki us_gold, confirmed by Oxford Basic
+C	interstate	ˈɪntəɹstˌAt	Misaki us_gold, confirmed by Oxford Basic
+C	affordable	əfˈɔɹdəbəl	WordNet, confirmed by Oxford Basic
 V	bias	-0.08076305
 V	e  _	-0.294
 V	e  ,	-0.134
