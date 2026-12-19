@@ -4,7 +4,9 @@ param(
     # Adds the -Timing and -Silence choices. The package must hold the timing candidate.
     [switch] $TimingCandidate,
     # Adds the -Pronunciation choice. The package must hold the pronunciation candidate.
-    [switch] $PronunciationCandidate
+    [switch] $PronunciationCandidate,
+    # Adds -Voice Baseline: readings, phrase timing, steady pitch and the split field together. Needs both candidates.
+    [switch] $BaselineCandidate
 )
 $ErrorActionPreference = 'Stop'
 $path = (Resolve-Path "$PSScriptRoot/../Kokoroku.ps1").Path
@@ -82,6 +84,16 @@ if ($PronunciationCandidate) {
         @('    if ($Text) { $arguments', "    `$arguments += @('-Pronunciation', `$Pronunciation)`n    if (`$Text) { `$arguments"),
         @('$packagePath = Join-Path', ($frontend.Substring($from, $to - $from).ReplaceLineEndings("`n") + '$packagePath = Join-Path')),
         @('$previewFrontend = Open-StudentPronunciation $package', "`$previewFrontend = Open-StudentPronunciation `$package`nif (`$Pronunciation -ceq 'Readings') { `$previewFrontend = Open-StudentReadings `$previewFrontend (Read-StudentReadings ([Text.Encoding]::UTF8.GetString((Read-HeartResource `$package 'HeartReadings.tsv')))) }")
+    )
+}
+if ($BaselineCandidate) {
+    if (!$TimingCandidate -or !$PronunciationCandidate) { throw 'The baseline voice needs the timing and pronunciation candidates.' }
+    $edits += @(
+        @('    [switch] $PreviewProcess', "    # Shipping is the released voice. Baseline joins the pronunciation, timing, pitch and field made since.`n    [ValidateSet('Shipping', 'Baseline')][string] `$Voice = 'Shipping',`n    [switch] `$PreviewProcess"),
+        @('    if ($Text) { $arguments', "    `$arguments += @('-Voice', `$Voice)`n    if (`$Text) { `$arguments"),
+        @('$packagePath = Join-Path', "if (`$Voice -ceq 'Baseline') { `$Pronunciation = 'Readings'; `$Timing = 'Context' }`n`$packagePath = Join-Path"),
+        @('if ($Silence -and $Timing', "if (`$Voice -ceq 'Baseline') { `$fieldSplit = Open-StudentFieldSplit ([Reflection.Assembly]::Load((Read-HeartResource `$package 'StudentFieldSplit.dll')).GetType('StudentFieldSplit', `$true)) `$previewModel }`nif (`$Silence -and `$Timing"),
+        @('$previewFrontend $Sentence -Silence:$Silence', '$previewFrontend $Sentence -Silence:$Silence -Split $fieldSplit')
     )
 }
 foreach ($edit in $edits) {

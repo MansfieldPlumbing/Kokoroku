@@ -16,6 +16,8 @@ param(
     [string] $TimingAssembly,
     # Adds the pronunciation candidate (HeartReadings.psd1). Independent of the timing candidate.
     [switch] $PronunciationCandidate,
+    # Adds the baseline voice's field kernel. The voice also needs the timing and pronunciation candidates.
+    [string] $FieldAssembly,
     [switch] $Compress
 )
 $ErrorActionPreference = 'Stop'
@@ -46,6 +48,11 @@ if ($PronunciationCandidate) {
     if ([Convert]::ToHexString([SHA256]::HashData($readings)) -cne (Import-PowerShellDataFile -LiteralPath "$PSScriptRoot/HeartReadings.psd1").SHA256) { throw 'SHA-256 mismatch for HeartReadings' }
     $variant += 'HeartReadings' + [Convert]::ToHexString([SHA256]::HashData($readings))
 }
+if ($FieldAssembly) {
+    if (!$TimingAssembly -or !$PronunciationCandidate) { throw 'The baseline voice needs the timing and pronunciation candidates.' }
+    $fieldKernel = [IO.File]::ReadAllBytes((Resolve-Path $FieldAssembly).Path)
+    $variant += 'StudentFieldSplit' + [Convert]::ToHexString([SHA256]::HashData($fieldKernel))
+}
 if ($Compress) { $variant += 'BrotliOptimal' }
 $manifestBytes = [Text.Encoding]::UTF8.GetBytes($text + $studentHash + $variant)
 $identity = [BlobContentId]::FromHash([SHA256]::HashData($manifestBytes))
@@ -62,7 +69,7 @@ $null = $metadata.AddTypeDefinition([TypeAttributes]::NotPublic, $nilString, $me
     $nilEntity, [MetadataTokens]::FieldDefinitionHandle(1), [MetadataTokens]::MethodDefinitionHandle(1))
 
 function Add-PerceptResource([string] $ResourceName, [byte[]] $Bytes) {
-    if ($Compress -and $Bytes.Length -ge 4096 -and $ResourceName -cnotin 'StudentProsody.dll', 'StudentTiming.dll') {
+    if ($Compress -and $Bytes.Length -ge 4096 -and $ResourceName -cnotin 'StudentProsody.dll', 'StudentTiming.dll', 'StudentFieldSplit.dll') {
         $memory = [IO.MemoryStream]::new()
         $encoder = [IO.Compression.BrotliStream]::new($memory, [IO.Compression.CompressionLevel]::Optimal, $true)
         try { $encoder.Write($Bytes, 0, $Bytes.Length) } finally { $encoder.Dispose() }
@@ -82,6 +89,7 @@ function Add-PerceptResource([string] $ResourceName, [byte[]] $Bytes) {
 Add-PerceptResource 'StudentProsody.dll' $studentBytes
 if ($CalibrationPath) { Add-PerceptResource 'HeartCalibration.f32' $calibration }
 if ($PronunciationCandidate) { Add-PerceptResource 'HeartReadings.tsv' $readings }
+if ($FieldAssembly) { Add-PerceptResource 'StudentFieldSplit.dll' $fieldKernel }
 if ($TimingAssembly) {
     Add-PerceptResource 'StudentTiming.dll' $timingKernel
     foreach ($table in $timingManifest.Tables) {
