@@ -26,7 +26,7 @@ The whole stock model runs from text to sound in `tools/Invoke-KokoroPrecomputed
 pwsh -NoProfile -File tools/Invoke-KokoroPrecomputedDecoder.ps1 -Mode Speech -InputRepository C:/Dev/Kokoroku -Text 'Any sentence.'
 ```
 
-Against PyTorch on six sentences the durations are the same, and F0, N and the generator's input agree to 118 dB or better. The finished sound agrees to 40 dB on two sentences with the same noise. The generator's 40 dB has not been traced. It takes 1.4 to 2.2 times as long as the speech lasts, after a first run of about 9 s. `-Mode Gate` does not run: its captures (`build/score-capture-20261014`) are missing.
+Against PyTorch on six sentences the durations are the same, and F0, N and the generator's input agree to 118 dB or better. The finished sound agrees to 40 dB on two sentences with the same noise. The generator's 40 dB has not been traced. It takes 1.4 to 2.2 times as long as the speech lasts, after a first run of about 9 s. It now uses the newest phonemizer build, which resolves words the old one refused. A sentence holding "Kokoro" and "PowerShell" took that build 37 s, against about 1 s for ordinary words. `-Mode Gate` does not run: its captures (`build/score-capture-20261014`) are missing.
 
 ---
 
