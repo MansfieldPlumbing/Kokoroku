@@ -600,6 +600,310 @@ class StudentAcousticField {
     }
 }
 
+# BEGIN TIMING CANDIDATE
+# Articulation and silence acquired from text relationships, in place of the shipping duration table.
+# The shipping operations above do not call it. Pins and applicability are in student/percepts/HeartTiming.psd1.
+
+# StudentTiming/1, as ProceduralLearning froze it. Keys of each relationship are sorted.
+function Read-StudentTimingTable([byte[]] $Bytes) {
+    $reader = [IO.BinaryReader]::new([IO.MemoryStream]::new($Bytes, $false))
+    try {
+        if ($reader.ReadString() -cne 'StudentTiming/1') { throw 'Invalid timing signature' }
+        $evidence = $reader.ReadString(); $alphabet = $reader.ReadString()
+        $quietBelow = $reader.ReadDouble(); $limit = $reader.ReadDouble()
+        $size = $alphabet.Length + 1
+        $extents = [int[]](@($size) * 9 + @(8, 8, 4, 5, 5, 3, 3, 9, 7, 7, 13) + @($size) * 3 + @(8, 13))
+        $bias = [float[]]::new(2)
+        $program = [Collections.Generic.List[int]]::new(); $keys = [Collections.Generic.List[int]]::new(); $effects = [Collections.Generic.List[float]]::new()
+        foreach ($quantity in 0, 1) {
+            $bias[$quantity] = [float]$reader.ReadDouble()
+            for ($left = $reader.ReadInt32(); $left -gt 0; $left--) {
+                $places = [int[]]$reader.ReadString().Split(',')
+                if ($places.Length -gt 4) { throw 'Invalid timing relationship' }
+                $count = $reader.ReadInt32(); $last = -1
+                $program.AddRange([int[]]@($quantity, $keys.Count, ($keys.Count + $count), $places.Length))
+                for ($j = 0; $j -lt 4; $j++) { $program.Add($j -lt $places.Length ? $places[$j] : -1) }
+                for ($k = 0; $k -lt $count; $k++) {
+                    $key = $reader.ReadInt32(); $effect = $reader.ReadSingle(); $null = $reader.ReadSingle()
+                    if ($key -le $last -or ![float]::IsFinite($effect)) { throw 'Invalid timing entry' }
+                    $last = $key; $keys.Add($key); $effects.Add($effect)
+                }
+            }
+        }
+        if ($reader.BaseStream.Position -ne $reader.BaseStream.Length) { throw 'Trailing timing bytes' }
+    } finally { $reader.Dispose() }
+    $symbols = [Collections.Generic.Dictionary[char, int]]::new(); $kinds = [int[]]::new($size)
+    foreach ($symbol in $alphabet.ToCharArray()) {
+        $symbols[$symbol] = $symbols.Count + 1
+        $kinds[$symbols.Count] = if ($symbol -ceq [char]' ') { 1 } elseif (',.;:!?—…"()“”'.Contains($symbol)) { 2 }
+            elseif ('AIOWYɑɔəæɛɜɪiʊuʌɐᵻaeoɚ'.Contains($symbol)) { 3 } elseif ($symbol -ceq [char]'ˈ') { 4 }
+            elseif ($symbol -ceq [char]'ˌ') { 5 } elseif ('^$'.Contains($symbol)) { 7 } else { 6 }
+    }
+    [pscustomobject]@{
+        Evidence = $evidence; QuietBelow = $quietBelow; Limit = $limit; Symbols = $symbols; Kinds = $kinds; Extents = $extents
+        Bias = $bias; Program = $program.ToArray(); Keys = $keys.ToArray(); Effects = $effects.ToArray()
+    }
+}
+
+# Durations of a padded phone string, and the silence of each symbol. A symbol that the evidence never held is refused.
+function Get-StudentTiming([type] $Kernel, $Table, [string] $Phones) {
+    $text = "^$Phones`$"; $count = $text.Length
+    $symbols = [int[]]::new($count); $found = 0
+    for ($i = 0; $i -lt $count; $i++) {
+        if (!$Table.Symbols.TryGetValue($text[$i], [ref]$found)) {
+            throw "FAIL_INSUFFICIENT_DATA at token $i (symbol $($text[$i])): no acquired timing"
+        }
+        $symbols[$i] = $found
+    }
+    $places = [int[]]::new(25 * $count); $frames = [float[]]::new(2 * $count)
+    $durations = [int[]]::new($count); $silent = [int[]]::new($count); $from = [int[]]::new($count)
+    $Kernel::Locate($symbols, 0, $count, $Table.Kinds, $places)
+    $Kernel::Sum($places, 25, $Table.Extents, $Table.Program, $Table.Keys, $Table.Effects, $Table.Bias, $frames)
+    $Kernel::Clock($places, $frames, $durations, $silent, $from)
+    [pscustomobject]@{ Frames = $frames; Durations = $durations; SilentTicks = $silent; SilentFrom = $from }
+}
+
+# The shipping path with another clock. Pitch, signed N and field are computed on that clock by the shipping kernel.
+# Silence also writes the stated silence into N before the field, where its place in the symbol is settled.
+# MinimumTexts is the shipping support floor for a symbol. Pitch, N and field keep it, because they still rest on
+# the shipping tables. A value under 3 admits symbols with less evidence and reports them in Weak.
+# Curly quotes are read as straight ones and reported in ReadAsStraight. Stock Heart times and voices them alike.
+function Invoke-StudentTimingCandidate([type] $Kernel, [type] $TimingKernel, $Model, $Table, $Frontend, [string] $Sentence,
+    [switch] $Silence, [ValidateRange(1, 3)][int] $MinimumTexts = 3) {
+    $pronunciation = $Frontend.Pronounce.Invoke($Sentence)
+    $phones = [string]$pronunciation.KokoroPhones
+    if (!$pronunciation.Complete -or !$phones -or $phones.Length -gt 510) { throw 'FAIL_PHONEMIZER' }
+    $straight = [int[]]@(for ($i = 0; $i -lt $phones.Length; $i++) { if ('“”'.Contains($phones[$i])) { $i + 1 } })
+    $phones = $phones.Replace([char]0x201C, [char]0x22).Replace([char]0x201D, [char]0x22)
+    $count = $phones.Length + 2
+    $tokens = [int[]]::new($count)
+    for ($i = 0; $i -lt $phones.Length; $i++) {
+        $symbol = [string]$phones[$i]
+        if (!$Frontend.Vocab.Contains($symbol)) { throw "FAIL_UNKNOWN_TOKEN $symbol" }
+        $tokens[$i + 1] = $Frontend.Vocab[$symbol]
+    }
+    $timing = Get-StudentTiming $TimingKernel $Table $phones
+
+    $support = $Model.Duration.Support; $thin = [Collections.Generic.List[int]]::new()
+    if ($MinimumTexts -lt 3) {
+        $support = [int[]]$support.Clone()
+        for ($i = 0; $i -lt $count; $i++) {
+            $name = "center:$($tokens[$i])"; $row = 0
+            if ($Model.Context.ContainsKey($name) -and $Model.Duration.Lookup.TryGetValue($name, [ref]$row) -and
+                $Model.Duration.Support[$row] -ge $MinimumTexts -and $Model.Duration.Support[$row] -lt 3) {
+                $support[$row] = 3; $thin.Add($i)
+            }
+        }
+    }
+    $rows = [int[]]::new(23 * $count); $durationRows = [int[]]::new(23 * $count); $motionRows = [int[]]::new(8 + 85 * $count)
+    $values = [double[]]::new(23 * $count); $factors = [float[]]::new(23 * $count); $unsupported = [int[]]::new($count)
+    $index = $Model.Index
+    $weak = $Kernel::Resolve($tokens, $index.Keys, $index.Bindings, $index.Fixed, $support,
+        $rows, $durationRows, $motionRows, $values, $factors, $unsupported)
+    if ($weak -lt 0) {
+        $i = -1 - $weak
+        throw "FAIL_INSUFFICIENT_DATA at token $i (symbol $($phones[$i - 1])): pitch, energy and field"
+    }
+    [Array]::Resize[int]([ref]$unsupported, $weak)
+    $curves = $Kernel::Motion($timing.Durations, $values, $motionRows, $Model.Motion.Weights)
+    if ($null -ne $Model.Calibration) { $Kernel::Calibrate($curves, $Model.Calibration) }
+    $ticks = [int]($curves.Length / 2)
+    $pitch = [float[]]::new($ticks); $noise = [float[]]::new($ticks)
+    [Array]::Copy($curves, 0, $pitch, 0, $ticks); [Array]::Copy($curves, $ticks, $noise, 0, $ticks)
+    if ($Silence) { $TimingKernel::Silence($noise, $timing.Durations, $timing.SilentTicks, $timing.SilentFrom, $Table.QuietBelow, -4) }
+    $context = $Kernel::Encode($rows, $factors, $Model.Coefficients)
+    $field = $Kernel::Predict($tokens, $timing.Durations, $context, $pitch, $noise, $Model.Mean, $Model.Scale, $Model.Bias, $Model.Indices, $Model.Weights)
+    $style = [float[]]::new(128); [Array]::Copy($Frontend.Styles, 128 * ($phones.Length - 1), $style, 0, 128)
+    [pscustomobject]@{
+        Durations = $timing.Durations; F0 = $pitch; N = $noise; Field = $field
+        Status = $thin.Count ? 'PROVISIONAL_THIN_SYMBOL' : $unsupported.Count ? 'PROVISIONAL_CONTEXT_BACKOFF' : 'PROVISIONAL_SUPPORTED'
+        Unsupported = $unsupported; Weak = $thin.ToArray(); ReadAsStraight = $straight; Style = $style; Timing = $timing
+    }
+}
+
+# Timing kernel. Locate is the one that acquired the tables (ProceduralLearning, StudentTimingOperation
+# 8f3b6c1e-41d7-4b0a-9c55-7d20c5e1a101, revision 4c9e2b70-6a1d-4f7e-8b1b-9e0a6d2f0002). Sum knows nothing about speech.
+class StudentTiming {
+    # Kinds: 0 other, 1 gap between words, 2 mark, 3 vowel, 4 primary stress, 5 secondary stress, 6 consonant, 7 edge.
+    # Width places for each symbol i, from places[i * 25]:
+    #  0 symbol           1-4 symbols 1 to 4 before    5-8 symbols 1 to 4 after
+    #  9 symbols left in the word, at most 6, and 7 in a gap     10 symbols since the word began, likewise
+    # 11 vowels left in the word, at most 3       12 vowels in the word, at most 4
+    # 13 part: 0 gap, 1 vowel, 2 before the first vowel, 3 after the last vowel, 4 between vowels
+    # 14 stress of the syllable so far, 0 to 2    15 strongest stress of the word
+    # 16 vowels left before the next mark, at most 8    17 words left, at most 6    18 words since the last mark, at most 6
+    # 19 words between the marks, at most 12      20 the next mark     21 the last mark
+    # 22 the mark that follows this word at once, or 0  23 kind
+    # 24 words in the phrase after the next mark, at most 12. For a mark, the phrase that it opens.
+    static [void] Locate([int[]] $symbols, [int] $first, [int] $stop, [int[]] $kinds, [int[]] $places) {
+        [int] $count = $stop - $first
+        [int[]] $word = [int[]]::new($count)
+        [int[]] $begins = [int[]]::new($count + 1)
+        [int[]] $ends = [int[]]::new($count + 1)
+        [int] $words = 0
+        [bool] $inside = $false
+        for ($i = 0; $i -lt $count; $i++) {
+            [int] $kind = $kinds[$symbols[$first + $i]]
+            if ($kind -eq 1 -or $kind -eq 7) { $inside = $false }
+            else {
+                if (-not $inside) { $begins[$words] = $i; $words = $words + 1; $inside = $true }
+                $ends[$words - 1] = $i
+            }
+            $word[$i] = $words - 1
+        }
+        [int[]] $mark = [int[]]::new($words + 1)
+        [int[]] $vowels = [int[]]::new($words + 1)
+        [int[]] $stress = [int[]]::new($words + 1)
+        for ($k = 0; $k -lt $words; $k++) {
+            [int] $symbol = $symbols[$first + $begins[$k]]
+            if ($kinds[$symbol] -eq 2) { $mark[$k] = $symbol }
+            for ($i = $begins[$k]; $i -le $ends[$k]; $i++) {
+                [int] $kind = $kinds[$symbols[$first + $i]]
+                if ($kind -eq 3) { $vowels[$k] = $vowels[$k] + 1 }
+                if ($kind -eq 4) { $stress[$k] = 2 }
+                if ($kind -eq 5 -and $stress[$k] -eq 0) { $stress[$k] = 1 }
+            }
+        }
+        [int[]] $left = [int[]]::new($words + 1)
+        [int[]] $sounds = [int[]]::new($words + 1)
+        [int[]] $next = [int[]]::new($words + 1)
+        [int[]] $since = [int[]]::new($words + 1)
+        [int[]] $last = [int[]]::new($words + 1)
+        [int] $a = 0; [int] $b = 0; [int] $seen = 0
+        for ($k = $words - 1; $k -ge 0; $k--) {
+            if ($mark[$k] -gt 0) { $a = 0; $b = 0; $seen = $mark[$k] }
+            else { $a = $a + 1; $left[$k] = $a; $sounds[$k] = $b; $b = $b + $vowels[$k] }
+            $next[$k] = $seen
+        }
+        # The phrase on the far side: what stands between the next mark and the one after it.
+        [int[]] $beyond = [int[]]::new($words + 1)
+        $a = 0; $b = 0
+        for ($k = $words - 1; $k -ge 0; $k--) {
+            if ($mark[$k] -gt 0) { if ($a -gt 0) { $b = $a }; $a = 0; $beyond[$k] = $b }
+            else { $a = $a + 1; $beyond[$k] = $b }
+        }
+        $a = 0; $seen = 0
+        for ($k = 0; $k -lt $words; $k++) {
+            $last[$k] = $seen
+            if ($mark[$k] -gt 0) { $a = 0; $seen = $mark[$k] } else { $a = $a + 1; $since[$k] = $a }
+        }
+        for ($i = 0; $i -lt $count; $i++) {
+            [int] $at = ($first + $i) * 25
+            for ($j = 0; $j -lt 25; $j++) { $places[$at + $j] = 0 }
+            [int] $center = $symbols[$first + $i]
+            [int] $kind = $kinds[$center]
+            $places[$at] = $center
+            for ($j = 1; $j -le 4; $j++) {
+                if ($i - $j -ge 0) { $places[$at + $j] = $symbols[$first + $i - $j] }
+                if ($i + $j -lt $count) { $places[$at + 4 + $j] = $symbols[$first + $i + $j] }
+            }
+            $places[$at + 23] = $kind
+            [int] $k = $word[$i]
+            if ($k -ge 0) {
+                [int] $after = 0; [int] $before = 0; [int] $level = 0
+                if ($kind -eq 1 -or $kind -eq 7) { $places[$at + 9] = 7; $places[$at + 10] = 7 }
+                else {
+                    $places[$at + 9] = [Math]::Min(6, $ends[$k] - $i)
+                    $places[$at + 10] = [Math]::Min(6, $i - $begins[$k])
+                    for ($j = $begins[$k]; $j -le $ends[$k]; $j++) {
+                        [int] $other = $kinds[$symbols[$first + $j]]
+                        if ($other -eq 3 -and $j -gt $i) { $after = $after + 1 }
+                        if ($other -eq 3 -and $j -lt $i) {
+                            $before = $before + 1
+                            # A vowel opens a new syllable for a later vowel.
+                            if ($kind -eq 3) { $level = 0 }
+                        }
+                        if ($j -le $i -and $other -eq 4) { $level = 2 }
+                        if ($j -le $i -and $other -eq 5) { $level = 1 }
+                    }
+                    if ($kind -eq 3) { $places[$at + 13] = 1 }
+                    elseif ($before -eq 0) { $places[$at + 13] = 2 }
+                    elseif ($after -eq 0) { $places[$at + 13] = 3 }
+                    else { $places[$at + 13] = 4 }
+                }
+                $places[$at + 11] = [Math]::Min(3, $after)
+                $places[$at + 12] = [Math]::Min(4, $vowels[$k])
+                $places[$at + 14] = $level
+                $places[$at + 15] = $stress[$k]
+                $places[$at + 16] = [Math]::Min(8, $sounds[$k] + $after)
+                $places[$at + 17] = [Math]::Min(6, $left[$k])
+                $places[$at + 18] = [Math]::Min(6, $since[$k])
+                if ($mark[$k] -eq 0) { $places[$at + 19] = [Math]::Min(12, $left[$k] + $since[$k] - 1) }
+                $places[$at + 20] = $next[$k]
+                $places[$at + 21] = $last[$k]
+                $places[$at + 24] = [Math]::Min(12, $beyond[$k])
+                if ($k + 1 -lt $words) { $places[$at + 22] = $mark[$k + 1] }
+            }
+        }
+    }
+
+    # Add up sparse tables over the places of each item. An item has `width` places. A relationship is 8 numbers in
+    # program: output quantity (0 or 1), first and last + 1 key, how many places it reads, and those places. Its key is
+    # its places as digits of one number, and its keys are sorted. A key without an entry adds nothing.
+    # Accumulates in FP32 in program order, as acquisition does. Frames under zero become zero.
+    static [void] Sum([int[]] $places, [int] $width, [int[]] $extents, [int[]] $program, [int[]] $keys,
+        [float[]] $effects, [float[]] $bias, [float[]] $frames) {
+        [int] $count = $places.Length / $width
+        if ($frames.Length -ne 2 * $count -or $program.Length % 8 -ne 0 -or $keys.Length -ne $effects.Length) {
+            throw [ArgumentException]::new('Invalid timing dimensions.')
+        }
+        for ($i = 0; $i -lt $count; $i++) { $frames[2 * $i] = $bias[0]; $frames[2 * $i + 1] = $bias[1] }
+        for ($r = 0; $r -lt $program.Length; $r += 8) {
+            for ($i = 0; $i -lt $count; $i++) {
+                [int] $key = 0
+                for ($j = 0; $j -lt $program[$r + 3]; $j++) {
+                    [int] $place = $program[$r + 4 + $j]
+                    $key = $key * $extents[$place] + $places[$i * $width + $place]
+                }
+                [int] $lo = $program[$r + 1]
+                [int] $hi = $program[$r + 2]
+                while ($lo -lt $hi) {
+                    [int] $mid = ($lo + $hi) -shr 1
+                    if ($keys[$mid] -lt $key) { $lo = $mid + 1 } else { $hi = $mid }
+                }
+                if ($lo -lt $program[$r + 2] -and $keys[$lo] -eq $key) {
+                    [int] $at = 2 * $i + $program[$r]
+                    $frames[$at] = [float]($frames[$at] + $effects[$lo])
+                }
+            }
+        }
+        for ($i = 0; $i -lt $frames.Length; $i++) { if ($frames[$i] -lt 0) { $frames[$i] = [float]0 } }
+    }
+
+    # Integer 40 Hz durations, silent 80 Hz ticks, and where the silence starts, or -1 where that is not settled.
+    # It ends the last symbol before a mark, and begins a gap, mark or edge.
+    static [void] Clock([int[]] $places, [float[]] $frames, [int[]] $durations, [int[]] $silent, [int[]] $from) {
+        for ($i = 0; $i -lt $durations.Length; $i++) {
+            $durations[$i] = [int][Math]::Clamp([Math]::Round([double]$frames[2 * $i] + [double]$frames[2 * $i + 1]), 1.0, 50.0)
+            $silent[$i] = [int][Math]::Clamp([Math]::Round(2.0 * [double]$frames[2 * $i + 1]), 0.0, 2.0 * $durations[$i])
+            [int] $kind = $places[25 * $i + 23]
+            $from[$i] = -1
+            if ($kind -eq 1 -or $kind -eq 2 -or $kind -eq 7) { $from[$i] = 0 }
+            elseif ($places[25 * $i + 22] -gt 0 -and $places[25 * $i + 9] -eq 0) { $from[$i] = 2 * $durations[$i] - $silent[$i] }
+        }
+    }
+
+    # Give N exactly the stated silence where its place is settled. Every other tick keeps its value.
+    static [void] Silence([float[]] $noise, [int[]] $durations, [int[]] $silent, [int[]] $from, [double] $quietBelow, [float] $quiet) {
+        [float] $audible = [float]$quietBelow
+        if ([double]$audible -lt $quietBelow) { $audible = [MathF]::BitIncrement($audible) }
+        [int] $at = 0
+        for ($i = 0; $i -lt $durations.Length; $i++) {
+            [int] $width = 2 * $durations[$i]
+            if ($from[$i] -ge 0) {
+                for ($j = 0; $j -lt $width; $j++) {
+                    [bool] $still = $j -ge $from[$i] -and $j -lt $from[$i] + $silent[$i]
+                    [bool] $low = [double]$noise[$at + $j] -lt $quietBelow
+                    if ($still -and -not $low) { $noise[$at + $j] = $quiet }
+                    if (-not $still -and $low) { $noise[$at + $j] = $audible }
+                }
+            }
+            $at += $width
+        }
+    }
+}
+# END TIMING CANDIDATE
+
 # Desktop renderer declarations
 
 class OfflineLevelRecord {

@@ -8,7 +8,9 @@ Inspect Student through PSC's retained STS runtime and compile its FP32 operatio
 param(
     [Parameter(Mandatory)][string] $Compiler,
     [Parameter(Mandatory)][string] $RuntimeDirectory,
-    [Parameter(Mandatory)][string] $OutputPath
+    [Parameter(Mandatory)][string] $OutputPath,
+    # StudentTiming is the timing candidate's kernel.
+    [ValidateSet('StudentAcousticField', 'StudentTiming')][string] $ClassName = 'StudentAcousticField'
 )
 $ErrorActionPreference = 'Stop'
 $compilerPath = (Resolve-Path -LiteralPath $Compiler).Path
@@ -24,7 +26,7 @@ try {
     $project = $api.EnterProject($source)
     $runtime = $api.OpenRuntime($runtimePath)
     try {
-        $unit = $api.SelectUnit('StudentAcousticField')
+        $unit = $api.SelectUnit($ClassName)
         $contracts = $runtime.Contracts($project, @($unit))
         $contracts.Members | Select-Object Name, ParameterNames
         # PSC emits every class in a source file, so compile the declaration that was inspected.
@@ -35,4 +37,4 @@ $tokens = $null
 $errors = $null
 $ast = [Management.Automation.Language.Parser]::ParseInput($declaration, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }
-& $compilerPath -SourceAst $ast -ClassName StudentAcousticField -DeclarationsOnly -OutputPath $destination -Deterministic
+& $compilerPath -SourceAst $ast -ClassName $ClassName -DeclarationsOnly -OutputPath $destination -Deterministic

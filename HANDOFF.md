@@ -12,6 +12,12 @@ The spectral gain came from replacing sign-mask XOR and subtraction on the shift
 
 ---
 
+## Heart timing candidate — 2026-12-19
+
+A separately selectable clock for the Heart Student. Shipping is still the default and its outputs are unchanged. It is not recommended as the default yet: pauses after one-word openings are too long. [Result, cost and how to run it](student/HeartTimingCandidate.md).
+
+---
+
 ## Historical SM8550 generator handoff — 2026-11-19
 
 ## Where to resume

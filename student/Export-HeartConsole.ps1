@@ -1,5 +1,9 @@
 #requires -Version 7.7
-param([Parameter(Mandatory)][string] $Directory)
+param(
+    [Parameter(Mandatory)][string] $Directory,
+    # Adds the -Timing and -Silence choices. The package must hold the timing candidate.
+    [switch] $TimingCandidate
+)
 $ErrorActionPreference = 'Stop'
 $path = (Resolve-Path "$PSScriptRoot/../Kokoroku.ps1").Path
 $tokens = $null
@@ -54,6 +58,23 @@ $preview = $ast.EndBlock.Statements | Where-Object Name -CEQ Invoke-HeartPreview
 if (!$preview) { throw 'Heart preview operation is missing.' }
 $console = $console.Replace('# PREVIEW_OPERATION', $preview.Extent.Text)
 $console = $console.Replace('PREVIEW_SHA256', $hash)
+if ($TimingCandidate) {
+    $from = $frontend.IndexOf('# BEGIN TIMING CANDIDATE', [StringComparison]::Ordinal)
+    $to = $frontend.IndexOf('# Timing kernel.', [StringComparison]::Ordinal)
+    if ($from -lt 0 -or $to -lt $from) { throw 'Timing candidate boundary is missing.' }
+    $edits = @(
+        @('    [switch] $PreviewProcess', "    # Shipping is the released clock. Composition and Compact are the timing candidate.`n    [ValidateSet('Shipping', 'Composition', 'Compact')][string] `$Timing = 'Shipping',`n    # Also write the candidate's stated silence into N.`n    [switch] `$Silence,`n    [switch] `$PreviewProcess"),
+        @('    if ($Text) { $arguments', "    `$arguments += @('-Timing', `$Timing)`n    if (`$Silence) { `$arguments += '-Silence' }`n    if (`$Text) { `$arguments"),
+        @('$packagePath = Join-Path', ($frontend.Substring($from, $to - $from).ReplaceLineEndings("`n") + '$packagePath = Join-Path')),
+        @('$assembly = [Reflection.Assembly]::Load((Read-HeartResource $package ''Kokoro.OfflineRender.dll''))', "if (`$Silence -and `$Timing -ceq 'Shipping') { throw 'Silence needs the timing candidate.' }`nif (`$Timing -cne 'Shipping') {`n    `$timingKernel = [Reflection.Assembly]::Load((Read-HeartResource `$package 'StudentTiming.dll')).GetType('StudentTiming', `$true)`n    `$timingTable = Read-StudentTimingTable (Read-HeartResource `$package `"Timing`$Timing`")`n}`n`$assembly = [Reflection.Assembly]::Load((Read-HeartResource `$package 'Kokoro.OfflineRender.dll'))"),
+        @('    $prediction = ConvertTo-StudentHeartInput $previewKernel $previewModel $previewFrontend $Sentence', "    if (`$Timing -ceq 'Shipping') { `$prediction = ConvertTo-StudentHeartInput `$previewKernel `$previewModel `$previewFrontend `$Sentence }`n    else { `$prediction = Invoke-StudentTimingCandidate `$previewKernel `$timingKernel `$previewModel `$timingTable `$previewFrontend `$Sentence -Silence:`$Silence }")
+    )
+    foreach ($edit in $edits) {
+        $at = $console.IndexOf($edit[0], [StringComparison]::Ordinal)
+        if ($at -lt 0 -or $console.IndexOf($edit[0], $at + 1, [StringComparison]::Ordinal) -ge 0) { throw "Launcher anchor changed: $($edit[0])" }
+        $console = $console.Remove($at, $edit[0].Length).Insert($at, $edit[1])
+    }
+}
 $null = [Management.Automation.Language.Parser]::ParseInput($console, [ref]$tokens, [ref]$errors)
 if ($errors.Count) { throw $errors[0] }
 Set-Content -LiteralPath "$Directory/Kokoroku.ps1" -Value $console -Encoding utf8NoBOM

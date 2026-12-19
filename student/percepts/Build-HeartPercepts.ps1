@@ -12,6 +12,8 @@ param(
     [Parameter(Mandatory)][string] $StudentAssembly,
     [Parameter(Mandatory)][string] $OutputDirectory,
     [string] $CalibrationPath,
+    # Adds the timing candidate (HeartTiming.psd1) to the package. Without it the package is the shipping one.
+    [string] $TimingAssembly,
     [switch] $Compress
 )
 $ErrorActionPreference = 'Stop'
@@ -31,6 +33,12 @@ if ($CalibrationPath) {
     if ($calibration.Length -ne 1024) { throw 'Expected 256 FP32 calibration knots' }
     $variant += [Convert]::ToHexString([SHA256]::HashData($calibration))
 }
+if ($TimingAssembly) {
+    $timingText = [IO.File]::ReadAllText("$PSScriptRoot/HeartTiming.psd1").ReplaceLineEndings("`n")
+    $timingManifest = Import-PowerShellDataFile -LiteralPath "$PSScriptRoot/HeartTiming.psd1"
+    $timingKernel = [IO.File]::ReadAllBytes((Resolve-Path $TimingAssembly).Path)
+    $variant += $timingText + [Convert]::ToHexString([SHA256]::HashData($timingKernel))
+}
 if ($Compress) { $variant += 'BrotliOptimal' }
 $manifestBytes = [Text.Encoding]::UTF8.GetBytes($text + $studentHash + $variant)
 $identity = [BlobContentId]::FromHash([SHA256]::HashData($manifestBytes))
@@ -47,7 +55,7 @@ $null = $metadata.AddTypeDefinition([TypeAttributes]::NotPublic, $nilString, $me
     $nilEntity, [MetadataTokens]::FieldDefinitionHandle(1), [MetadataTokens]::MethodDefinitionHandle(1))
 
 function Add-PerceptResource([string] $ResourceName, [byte[]] $Bytes) {
-    if ($Compress -and $Bytes.Length -ge 4096 -and $ResourceName -cne 'StudentProsody.dll') {
+    if ($Compress -and $Bytes.Length -ge 4096 -and $ResourceName -cnotin 'StudentProsody.dll', 'StudentTiming.dll') {
         $memory = [IO.MemoryStream]::new()
         $encoder = [IO.Compression.BrotliStream]::new($memory, [IO.Compression.CompressionLevel]::Optimal, $true)
         try { $encoder.Write($Bytes, 0, $Bytes.Length) } finally { $encoder.Dispose() }
@@ -66,6 +74,14 @@ function Add-PerceptResource([string] $ResourceName, [byte[]] $Bytes) {
 
 Add-PerceptResource 'StudentProsody.dll' $studentBytes
 if ($CalibrationPath) { Add-PerceptResource 'HeartCalibration.f32' $calibration }
+if ($TimingAssembly) {
+    Add-PerceptResource 'StudentTiming.dll' $timingKernel
+    foreach ($table in $timingManifest.Tables) {
+        $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/$($table.Path)")
+        if ([Convert]::ToHexString([SHA256]::HashData($bytes)) -cne $table.SHA256) { throw "SHA-256 mismatch for $($table.Name)" }
+        Add-PerceptResource $table.Name $bytes
+    }
+}
 $prior = Join-Path $Baseline 'Native-Prosody/prior'
 $indexed = Join-Path $prior 'indexed/Kokoroku-Heart-Indexed'
 $files = [ordered]@{
