@@ -14,7 +14,7 @@ The spectral gain came from replacing sign-mask XOR and subtraction on the shift
 
 ## Heart pronunciation and timing candidates — 2026-12-19
 
-Two independent choices at the launcher, `-Pronunciation Readings` and `-Timing Context`. Shipping is still the default for both and rebuilds to its pins. Pronunciation improves on every set measured, with named regressions. Timing no longer regresses on short openings and quotations on average, but does not qualify as the default. Nobody has listened. [Pronunciation](student/HeartPronunciationCandidate.md). [Timing](student/HeartTimingCandidate.md).
+Two independent choices at the launcher, `-Pronunciation Readings` and `-Timing Context`. Shipping is still the default for both and rebuilds to its pins. Pronunciation improves on every set measured, with named regressions. Timing no longer regresses on short openings and quotations on average, but does not qualify as the default. Scott has listened and calls the voice good but not yet Heart. 237 ordinary words are corrected from two agreeing dictionaries; their plurals and other endings are not. [Pronunciation](student/HeartPronunciationCandidate.md). [Timing](student/HeartTimingCandidate.md).
 
 ---
 

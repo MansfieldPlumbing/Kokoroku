@@ -6,6 +6,10 @@ carry notices for the exact components it contains.
 | Component | License | Role |
 | --- | --- | --- |
 | Kokoro-82M source, weights and voices (hexgrad) | Apache-2.0 | Pinned stock model. Emitted tensor and voice resources are derived from the weights and are not committed. |
+| Moby Pronunciator (Grady Ward) | Public domain | Readings in `student/percepts/pronunciation/readings.tsv`. |
+| Open English WordNet 2025, derived from Princeton WordNet | CC BY 4.0 and the WordNet License | Readings, senses and words of definitions in the same table. Changed: selected, converted to Kokoro phones and counted. |
+| Wikipedia Homograph Data (Google) | Apache-2.0 | Counts of neighbouring words in the same table. |
+| Misaki `us_gold` dictionary (hexgrad) | Apache-2.0 | Corrected pronunciations in the same table. |
 | Pwsh Android host (MansfieldPlumbing/Pwsh) | See `NOTICE` | Base APK and build functions, pinned by revision in `lib/manifest.json`. |
 | PSLowering (MansfieldPlumbing) | Pinned by commit in `lib/manifest.json` | Lowers the encoder and numeric kernels to IL at build time. |
 | Hexagon SDK toolchain (Qualcomm) | Qualcomm terms | Optional independent assembly check of emitted instructions during development. Not a build or runtime dependency. |
