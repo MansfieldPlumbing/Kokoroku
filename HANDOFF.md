@@ -1,3 +1,7 @@
+# Heart acoustic-field recovery
+
+The [field investigation](student/HeartFieldInvestigation.md) records fresh fixed-clock probes, a PSC-compiled compact correction, recovered stock decoder execution with Student controls, and matched listening. The shipping FP32 path remains the baseline.
+
 # Heart intermediate substitution
 
 The [substitution receipt](student/HeartSubstitution.md) links four matched listening playlists and the fixed-clock, curve, excitation and acoustic-field comparisons. The accepted renderer and Windows Student remain the references.

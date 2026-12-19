@@ -11,3 +11,6 @@
 /student/SpeakerObservation.psm1 text eol=lf
 /student/Start-SpeakerAcquisition.ps1 text eol=lf
 /student/Invoke-HeartSubstitution.ps1 text eol=lf
+/student/HeartFieldQualification.csv -text whitespace=cr-at-eol
+/student/HeartFieldCandidate.ps1 text eol=lf
+/student/Invoke-HeartFieldInvestigation.ps1 text eol=lf
