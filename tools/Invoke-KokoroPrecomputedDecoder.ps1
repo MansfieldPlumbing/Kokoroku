@@ -3180,9 +3180,9 @@ if ($Mode -eq 'Speech') {
         [void][IO.Directory]::CreateDirectory($output)
     }
     $speechWatch = [Diagnostics.Stopwatch]::StartNew()
-    $driverDirectory = Join-Path $root 'build/phonemizer/english/driver/D7B06FD52B900130E8702544D14BE2F662EC2E009EFCE6B33E3FC92BE8B70AD1-library-dll'
+    $driverDirectory = Join-Path $root 'build/phonemizer/english/driver/5DF96F16D24C38A03AFFE6E0DA9AD69062D51D6E930A3FFA044C97BBCF1261AE-library-dll'
     if (-not [IO.Directory]::Exists($driverDirectory)) { $driverDirectory = Join-Path $InputRepository ([IO.Path]::GetRelativePath($root, $driverDirectory)) }
-    $driverPin = '112DC0B565042184DF74FA5176F09F6E8294857693B44F0BBED456A43B3FEEF1'
+    $driverPin = '0E42E746E5B076874CFD2BB1D79DC1BE694633901B39D12C8D393B46AFA6781B'
     if ($DriverReceiptPath) {
         $driverDirectory = Split-Path (Resolve-Path -LiteralPath $DriverReceiptPath).Path
         $driverReceipt = Import-PowerShellDataFile -LiteralPath $DriverReceiptPath
