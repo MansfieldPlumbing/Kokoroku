@@ -27,7 +27,7 @@ One selectable voice that joins what was acquired after the December 18 release:
 
 ## Not settled
 
-- Nobody has listened to the whole voice yet. Only the steadied pitch has been judged by ear, on two sentences, where the flutter was gone.
+- Scott heard flutter in this voice, as in shipping, on four sentences. The same controls through the original decoder had none and sounded closest to stock Heart. So the steadied pitch is not enough, and the flutter that remains comes from the field step.
 - The field step is the largest difference from stock Heart: on stock's own clock, pitch and N it leaves 68% of the field's movement. The compact text encoder in front of it changes that only to 67%, so it is not part of this voice. It belongs with the original decoder, which is a reference and not in the package.
 - Pitch is 3 to 6 semitones from stock's. Plurals and other endings of corrected words are not corrected.
 - The first sentence is slow: about 1.3 s in the front end before the code is warm.

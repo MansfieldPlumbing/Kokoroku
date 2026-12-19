@@ -32,7 +32,7 @@ Against PyTorch on six sentences the durations are the same, and F0, N and the g
 
 ## Heart baseline voice — 2026-12-19
 
-`-Voice Baseline` joins the readings, the Context timing, a steadied pitch and a field step that does each product as often as its inputs change. Shipping is still the default. Not yet judged by ear as a whole. The field step itself is the largest remaining difference from stock Heart. [Baseline](student/HeartBaseline.md).
+`-Voice Baseline` joins the readings, the Context timing, a steadied pitch and a field step that does each product as often as its inputs change. Shipping is still the default. By ear it still flutters, and the same controls through the original decoder do not. The field step itself is the largest remaining difference from stock Heart. [Baseline](student/HeartBaseline.md).
 
 ---
 
