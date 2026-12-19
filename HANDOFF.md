@@ -1,3 +1,7 @@
+# Heart intermediate substitution
+
+The [substitution receipt](student/HeartSubstitution.md) links four matched listening playlists and the fixed-clock, curve, excitation and acoustic-field comparisons. The accepted renderer and Windows Student remain the references.
+
 # Unattended speaker acquisition
 
 The [launch procedure and qualification receipts](student/UnattendedSpeakerAcquisition.md) cover deterministic objectives, independent CPU workers, storage and memory limits, pause, cancellation, and restart during capture or publication. The verified speaker evidence schema and shipping identities carry forward.

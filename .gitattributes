@@ -10,3 +10,4 @@
 /student/Invoke-SpeakerObservation.ps1 text eol=lf
 /student/SpeakerObservation.psm1 text eol=lf
 /student/Start-SpeakerAcquisition.ps1 text eol=lf
+/student/Invoke-HeartSubstitution.ps1 text eol=lf
