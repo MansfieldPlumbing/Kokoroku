@@ -67,6 +67,37 @@ What these leave out or assume:
 
 USB dropped in the middle of several runs and left the app's startup file replaced. It was put back from the backup and checked. Phone operations are now repeated after a drop. The scripts, logs and recordings are in `phone-20261220` in the assets.
 
+## Why the phone was loud and distorted, 2026-12-20
+
+The generator normalizes 48 places by levels it reads from a table. It cannot measure them as it goes, because it renders depth first. The table in use was made in October from eight 1.6 second stretches out of the middle of sentences, with no pauses. Real sentences have lower levels, so the sound came out about 4 dB loud, and 7 to 21 dB loud in pauses.
+
+The PC generator goes wrong in the same way when it is given the same table: 4.17 dB loud, against 4.08 on the phone, and the two then agree to 17.5 dB. So the defect is the table. It is not mainly the int8 weights or the rounding.
+
+A better fixed table fixes long passages and breaks short ones, because the right levels change with length. "Yes, of course" came out 30 dB too quiet with it. `-LevelsPath student/heart-levels.f32` works the levels out for each sentence from six numbers: one, the log of its length, its inverse length, the voiced share, and the mean and spread of the pitch. It was learned from 164 sentences in the Preferred voice and checked on ones it had not seen. It is 110,592 multiply-adds a sentence, done on the PC together with the voice row's coefficients, so the phone does no extra work.
+
+Phone against the PC generator using each sentence's true levels, Preferred:
+
+| Text | Levels | Loudness | Agreement |
+|---|---|---|---|
+| Alice, passage 41, unseen | October table | +3.64 dB | -2.9 dB |
+| Alice, passage 41, unseen | `heart-levels.f32` | +0.03 dB | 15.8 dB |
+| "Yes, of course." | October table | -4.32 dB | -0.5 dB |
+| "Yes, of course." | `heart-levels.f32` | -0.03 dB | 7.5 dB |
+| "Are you coming with us tonight?" | `heart-levels.f32` | +1.41 dB | 10.2 dB |
+| Alice, first minute | October table | +3.86 dB | -3.5 dB |
+| Alice, first minute | `heart-levels.f32` | +0.08 dB | 14.5 dB |
+
+What is left:
+
+- With the same levels on both sides, the phone agrees with the PC to 29.3 dB on passage 41. That is all of the number-precision error. Pauses have 1 to 8 dB extra above about 1 kHz from it, at a very low level.
+- Baseline was only tried on the PC. Four short sentences came within 1.3 dB of the right loudness. The levels were learned from Preferred.
+- The short sentences' agreement is limited by predicting the levels, not by the phone.
+- Nothing here has been judged by ear yet. `heart-levels.f32` is a candidate, and without `-LevelsPath` the old table is still used.
+
+A faster generator from November, the `section-rounded-high` variant, was rebuilt and works with the same levels. It takes 94 ms a call against 104, and agrees with the PC to 16.4 dB where the current one reaches 29.3. The first minute, Preferred, four workers ahead: 71x with the October table, 73x with the new levels, 77x with the faster generator. Chapter 1, 64 passages, four workers ahead: 92x with the October table earlier in the day, 90 and 91x with the new levels on a warmer phone, and 106x with the new levels and the faster generator. The phone stops a run after 180 s by default, and the warm chapter runs needed `-TimeoutSeconds 420`.
+
+The scripts and recordings are in `hexagon-sound` in the assets.
+
 ## Rebuild the resident program and package
 
 The historical experiment scripts at `de4e6ca03400abf573c2f301933376a5f3f87b8c` reconstruct the effective implementation from base `1ebca4f4160cce87b962ae9f62409d52b6405ac2` and the `section-hmx-group-loop` ancestry in `parents.json`. The export uses 56521 frames, four batch tiles and HVX threads, constant AdaIN, tail/front/whole/source stages, backward scheduling, span 120, seeded noise, one weight plane, resident source channels 128 and 256, async weights, host coefficients, vector packets and the HVX, core-max and HMX power votes. Use the resident adapter without PMU profiling. The exported ELF and layout matched the embedded resources byte-for-byte.

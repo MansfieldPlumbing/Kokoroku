@@ -11,6 +11,8 @@ param(
     [ValidateRange(0, 100)][int] $Document,
     [ValidateRange(1, 6)][int] $Workers = 1,
     [string] $ScalesPath = "$HeartDirectory/scales.bin",
+    # How the voice's signal levels follow a sentence's length, voicing and pitch, in place of the generator's fixed levels.
+    [string] $LevelsPath,
     [Parameter(Mandatory)][string] $GeneratorAssembly,
     [string] $PackingPath,
     [Parameter(Mandatory)][string] $OutputDirectory,
@@ -46,6 +48,38 @@ $check = ConvertTo-KokoroGeneratorStageCoefficients $tables $layout
 $original = [byte[]]::new($packing.KmBytes)
 [Buffer]::BlockCopy($tables,$packing.HostCoefficientsOffset,$original,0,$original.Length)
 if (![Linq.Enumerable]::SequenceEqual[byte]($check,$original)) { throw 'Base coefficient parity failed' }
+if ($LevelsPath) {
+    if (!$Composition) { throw 'Levels need -Composition' }
+    $raw = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $LevelsPath).Path)
+    $levels = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $levels, 0, $raw.Length)
+    if ($raw.Length -ne 3 * $packing.ConstantsBytes) { throw 'Unexpected levels' }
+}
+# Write each channel's inverse deviation and mean, in the generator's integer units, for one sentence's pitch. The six
+# totals weigh log variance and then the mean in deviations. Run after the style, because the ratio must leave the
+# 64-bit product with Ka in range.
+function Set-OfflineGeneratorLevels([byte[]] $Tables, $Packing, [float[]] $Levels, [float[]] $Pitch) {
+    $voiced = 0; $sum = 0.0; $squares = 0.0
+    foreach ($hertz in $Pitch) { if ($hertz -gt 10) { $voiced++; $sum += $hertz; $squares += [double]$hertz * $hertz } }
+    $mean = $voiced ? $sum / $voiced : 200.0
+    $spread = $voiced ? [Math]::Sqrt([Math]::Max(0, $squares / $voiced - $mean * $mean)) : 0.0
+    $totals = [double[]]@(1, [Math]::Log($Pitch.Length), (100.0 / $Pitch.Length), ($voiced / $Pitch.Length), ($mean / 200), ($spread / 50))
+    $channels = $Levels.Length / 12; $at = 0
+    foreach ($site in $Packing.MomentSites) {
+        for ($channel = 0; $channel -lt $site.Width; $channel++, $at++) {
+            $variance = 0.0; $shift = 0.0
+            for ($j = 0; $j -lt 6; $j++) { $variance += $totals[$j] * $Levels[2 * $j * $channels + $at]; $shift += $totals[$j] * $Levels[(2 * $j + 1) * $channels + $at] }
+            $deviation = [Math]::Exp($variance / 2); $average = [Math]::Round($shift * $deviation * 65535)
+            $ka = [Math]::Abs([double][BitConverter]::ToInt64($Tables, $site.RecordOffset + 32 * $channel)); $unit = 1073741824.0
+            while ($unit / $deviation -gt 2147483647 -or $ka * $unit / $deviation -gt 1.8e19) { $unit /= 2 }
+            if ($unit / $deviation -lt 1000 -or [Math]::Abs($average) -gt 2147483647) { throw "Level out of range: $($site.Module) $($site.Block) $channel" }
+            $ratio = $Packing.ConstantsTableOffset + $site.Offset + 16 * $channel
+            [BitConverter]::GetBytes([uint32][Math]::Round($unit / $deviation)).CopyTo($Tables, $ratio)
+            [BitConverter]::GetBytes([uint32]$unit).CopyTo($Tables, $ratio + 4)
+            [BitConverter]::GetBytes([int]$average).CopyTo($Tables, $ratio + 8)
+            [BitConverter]::GetBytes([uint32]65535).CopyTo($Tables, $ratio + 12)
+        }
+    }
+}
 $cpu = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $CpuPackage).Path))
 $checkpoint = @{ Tensors=@{} }
 foreach ($name in $cpu.GetManifestResourceNames()) { $checkpoint.Tensors[($name -creplace '\.br$','')] = $true }
@@ -56,12 +90,12 @@ function Read-OfflineWeight([string] $Name) {
     [Buffer]::BlockCopy($bytes,$offset,$values,0,$bytes.Length-$offset)
     return ,$values
 }
-$system = $Composition ? (Open-Kokoroku (Resolve-Path "$HeartDirectory/Kokoroku.ps1").Path '' $Composition) : $null
+$voice = $Composition ? (& (Resolve-Path "$HeartDirectory/Kokoroku.ps1").Path -Mode Api).With($Composition).Voices.Heart : $null
 $payloads = foreach ($Passage in $Text) {
 if ($Composition) {
-    $made = Invoke-KokorokuStages $system $Passage
-    if ($made.F0.Length -gt 942) { throw "The generator takes 942 ticks and this is $($made.F0.Length)." }
-    $style = $made.Style; Write-Host "Ticks=$($made.F0.Length) Seconds=$($made.F0.Length / 80.0)"
+    $made = $voice.Analyze($Passage)
+    if ($made.Pitch.Length -gt 942) { throw "The generator takes 942 ticks and this is $($made.Pitch.Length)." }
+    $style = $made.Style; Write-Host "Ticks=$($made.Pitch.Length) Seconds=$($made.Pitch.Length / 80.0)"
 } else {
 $heart = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path "$HeartDirectory/Kokoroku.dll").Path))
 $front = Open-StudentPronunciation $heart
@@ -74,6 +108,7 @@ $style = [float[]]::new(128)
 $styleBytes = [byte[]]::new(512)
 [Buffer]::BlockCopy($style,0,$styleBytes,0,512)
 Set-OfflineGeneratorStyle $tables $packing.MomentSites $style
+if ($LevelsPath) { Set-OfflineGeneratorLevels $tables $packing $levels $made.Pitch }
 $kms = ConvertTo-KokoroGeneratorStageCoefficients $tables $layout
 # One row is the generator's own, so a document may hold a passage that changes nothing.
 if (!$Document -and [Linq.Enumerable]::SequenceEqual[byte]($kms,$original)) { throw 'Style failed to change coefficients' }

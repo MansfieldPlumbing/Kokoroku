@@ -207,6 +207,9 @@
         LaughLong = @{ Pack = $true; In = 'Repository'; File = 'student/gestures/laugh-long.f32'; Kind = 'Voice'; SHA256 = '1C84AAB62F769B86F17C8C95189E1663A9EA02D68558DFCCCF1F6E978D21C084'
             Source = 'As LaughShort'
             Producer = 'Assets generator-reach/scripts/lol.py' }
+        HeartLevels = @{ In = 'Repository'; File = 'student/heart-levels.f32'; Kind = 'Relationship'; SHA256 = 'B65E317B62209B2B2B7297E82796EEB9B8E18B6B1357D0E925AF777F0FBD81AD'
+            Source = 'How each level inside the Hexagon generator follows a sentence''s length, voicing and pitch, from the CPU generator on 164 sentences in the Preferred voice'
+            Producer = 'Assets hexagon-sound, Learn.ps1, Short.ps1, Fit.ps1 and Pack.ps1' }
         HeartRecovered = @{ In = 'Assets'; File = 'consolidation/voices/Heart-recovered.f32'; Kind = 'Voice'; SHA256 = 'FC621683FCD968AEF72EFD641420AF9736E64145942D73CAEEEEA84CEBB93622'
             Source = '256 numbers found from 27 s of stock Heart, with the length of every sound given'
             Producer = 'Assets voice-acquisition/scripts/acquire.py' }

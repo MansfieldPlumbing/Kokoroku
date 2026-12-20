@@ -40,6 +40,8 @@ Pull request 4 merged branch `consolidation`, which starts at tag `consolidation
 
 Not done yet: the Hexagon generator is described but cannot be chosen from the entry point. The packed front end does run with it on the phone, through `student/Invoke-HeartUtterance.ps1 -Composition`: a chapter at 97 times real time with Baseline and 92 with Preferred. See `student/HeartOnDevice.md`. Known gaps from that text: dashes, brackets and the "zh" in "pleasure" fail with `FAIL_INSUFFICIENT_DATA`. `Export-HeartConsole.ps1` still makes the old launcher. `student/` is still where the checks and data live. The first 1.7 second sentence takes 5 to 10 seconds on Windows, and the same sentence again about 2.5. What the first one spends its extra time on has not been measured.
 
+The phone's loud, distorted sound came from a fixed table of levels inside the Hexagon generator. `-LevelsPath student/heart-levels.f32` works them out for each sentence and is a candidate until it is heard. See [the measurements](student/HeartOnDevice.md#why-the-phone-was-loud-and-distorted-2026-12-20).
+
 For PSC: it cannot compile standalone functions, so most of the pronunciation layers run interpreted. It cannot ask for full optimization on first use. It does not convert `System.Half`. It cannot put resources into an assembly, so `Build-Kokoroku.ps1` writes the metadata itself.
 
 # Heart decoder reductions
