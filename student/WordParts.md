@@ -14,12 +14,12 @@ The phonemizer already had ten pieces (re-, un-, -s twice, -er twice, -ly, -ness
 
 | Families kept apart | Words | Parts exact | Parts near | Spelling guess exact | Near |
 |---|---|---|---|---|---|
-| Put together with pieces | 1,832 | 54% | 72% | 24% | 33% |
-| Two words joined | 1,285 | 35% | 47% | 14% | 39% |
+| Put together with pieces | 2,244 | 54% | 70% | 24% | 34% |
+| Two words joined | 1,154 | 38% | 50% | 13% | 44% |
 
-- Of 1,196 misses: 775 change a vowel or the stress, 324 differ in consonants (usually the wrong parts: kosher is not kos + her), 97 only move the stress. Some are the dictionary's own errors.
+- Of 1,243 misses: 860 change a vowel or the stress, 275 differ in consonants (usually the wrong parts: kosher is not kos + her), 108 only move the stress. Some are the dictionary's own errors.
 - 27 pieces came later: kilo- to exa-, milli-, micro-, nano-, macro-, hyper-, cyber-, multi-, ultra-, auto-, bio-, pseudo-, co-, en-, up-, post-, trans-, -teenth, -ieth, -ionth, -ify, -some. On the 687 kept-apart words they touch, 353 come out right or nearly, against 31 before them and 165 for the spelling guess. The averages in the table fell a little because these words are harder and now count. Tele-, under-, -let, -ess and -ways were tried and left out: no gain on the half used to choose. Giga- is said with a hard g, where the dictionary's *gigawatt* has "jig".
-- Of 94,426 entries, 40% split into known parts. On 92,566 of them with an earlier draft of the pieces, 16,585 (18%) could go because the rest rebuilds their first reading exactly, or 22,243 (24%) counting near ones. Nothing was removed.
+- Of 94,426 entries, 44% split into known parts. On 92,566 of them with an earlier draft of the pieces, 16,585 (18%) could go because the rest rebuilds their first reading exactly, or 22,243 (24%) counting near ones. Nothing was removed.
 - Cost: a word built from nothing held is 0.05 ms on average and 0.2 ms for *unkillability*. Whole sentences took 1.3 to 2.4 ms, known words included.
 - Seven sentences with built words all reached the generator's inputs. Nobody has listened to them.
 
@@ -71,6 +71,31 @@ Even the right type does not help, so better parts would not either. The other w
 In lowercase the phonemizer guessed these from their spelling: *jfc* had no vowel at all and *btw* was three consonants. Now a guessed word with no vowel letter is said by its letters, and `short-forms.csv` holds what that rule cannot know: forms with a vowel (*idk*, *lmao*), forms said as words (*lol*, *pls*) and sounds to leave alone (*hmm*, *shh*). The rule covers *btw*, *jfc*, *ngl*, *brb* and the like without a row.
 
 In 1,611 sentences of ordinary prose it touches nine words, all abbreviations (*mpg*, *ft*, *sq*). *Irl* is a dictionary word and is said as letters instead.
+
+## The rules that move stress
+
+Measured over every dictionary word of three syllables or more with the ending (some are chance spellings, not the ending):
+
+| Ending | Where the main stress falls | Words | Keep to it |
+|---|---|---|---|
+| -ic | the vowel just before | 3,235 | 96% |
+| -ity | the vowel just before | 937 | 98% |
+| -ify | the vowel just before | 141 | 99% |
+| -logy, -graphy, -metry, -cracy | the vowel just before | 624 | 98 to 100% |
+| -ical | the vowel just before | 428 | 93% |
+| -ion | the vowel just before | 1,977 | 91% |
+| -ette, -esque, -ese | the ending itself | 173 | 78 to 96% |
+| -ness, -ly, -er, -ing, -able | where it was | | |
+
+Type moves it too. Of two-syllable words whose noun and verb readings differ in stress, the noun has it first and the verb second in all 34.
+
+A piece marked Pull puts the stress on the vowel just before it, and three more rules follow from that:
+
+- That vowel may have worn down to a schwa in the shorter word. Its letter says which it was: *atom* has "uh", *atomic* has "ah". This is why the rule needs the spelling as well as the sound.
+- The vowel that loses the stress wears down if it stands right beside the new one (*atomic*), and keeps a lighter stress if not (*telegraphic*).
+- A long vowel goes short (*divine*, *divinity*), except before -ian and -ial, where all but *i* go long (*editor*, *editorial*).
+
+On the 1,539 kept-apart words these endings touch, 785 come out right or nearly, against 59 before and 409 for the spelling guess. *Telegrapher* is now right. -tian was tried and left out.
 
 ## Where parts are not enough
 

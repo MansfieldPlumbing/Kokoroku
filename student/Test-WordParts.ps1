@@ -23,6 +23,7 @@ foreach ($word in 'kill', 'killed', 'killing', 'killer', 'killable', 'unkillable
     "{0,-15} was {1} ({2}), now {3} ({4}) {5}; build {6:n3} ms, sentence {7:n3} ms" -f $word, $was.Pron, $was.PronunciationSource, $token.Pron, $token.PronunciationSource, $(if ($parse) { Get-Parts $parse }), (Measure-Best { $words.Held.Clear(); $words.Compose($word, '01234', 0) }), (Measure-Best { $words.Held.Clear(); $front.Pronounce.Invoke($sentence) })
 }
 Assert-Case 'killable is kill and -able' ((Get-Parts $words.Compose('killable', '01234', 0)) -ceq '(kill -able)')
+foreach ($pair in ('atomic', 'ətˈɑmɪk'), ('historic', 'hɪstˈɔɹɪk'), ('telegrapher', 'təlˈɛɡɹəfəɹ'), ('divinity', 'dɪvˈɪnɪti'), ('editorial', 'ˌɛdɪtˈOɹiəl'), ('algorithmic', 'ˌælɡəɹˈɪðmɪk')) { $words.Held.Clear(); Assert-Case "$($pair[0]) pulls its stress" ($words.Compose($pair[0], '01234', 0).Sound -ceq $pair[1]) }
 Assert-Case 'unkillability keeps the sound of kill' (@($front.Pronounce.Invoke('They said unkillability again.').Tokens | Where-Object Word -EQ 'unkillability')[0].Pron.Contains('kˌɪl'))
 $same = 0; $plain = 'The photographer left the door open.', 'She said, "Put the onions in first and let them cook until they''re soft."', 'The storm knocked out the power last night.'; foreach ($s in $plain) { $same += $front.Pronounce.Invoke($s).KokoroPhones -ceq $readings.Pronounce.Invoke($s).KokoroPhones }
 # Chat's short forms: the table's, the rule's, and words that only look like them.

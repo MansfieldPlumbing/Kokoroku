@@ -1394,7 +1394,7 @@ class StudentWordPiece {
     [string] $Was        # spelling this piece took the place of, put back to find the shorter word
     [string] $Cut        # sound the shorter word must end with, which goes
     [string] $Sound      # S and D stand for the plural and past endings, which follow the last sound
-    [string] $Stress     # Keep the shorter word's, or Take it
+    [string] $Stress     # Keep the shorter word's, Take it, or Pull it to the vowel just before the piece
     [string] $Of         # kinds of word it goes on: 0 noun, 1 verb, 2 adjective, 3 past, 4 adverb
     [string] $Gives      # kinds of word it makes
 }
@@ -1472,6 +1472,54 @@ class StudentWordParts {
         return $true
     }
 
+    # -ic, -ity, -graphy and their like put the stress on the vowel just before them: atom, atomic. That vowel may have
+    # been worn down to a schwa, and only its letter still says which it was. The vowel that loses the stress keeps a
+    # lighter one, or wears down itself when it stands right beside the new one.
+    # Before -ian and -ial the vowel is long unless it is an i: Canadian, editorial, but Brazilian.
+    static [string] Pull([string] $s, [string] $letters, [bool] $long) {
+        # A last m with a beat of its own loses it: algorithm, algorithmic.
+        if ($letters.EndsWith('thm', [System.StringComparison]::Ordinal) -and $s.EndsWith('əm', [System.StringComparison]::Ordinal)) { $s = $s.Substring(0, $s.Length - 2) + 'm' }
+        [int] $old = -1
+        [int] $new = -1
+        [int] $between = 0
+        for ([int] $i = 0; $i -lt $s.Length; $i++) {
+            if (![StudentWordParts]::IsVowel($s[$i])) { continue }
+            if ($i -gt 0 -and $s[$i - 1] -ceq [char]712) { $old = $i; $between = 0 } else { $between++ }
+            $new = $i
+        }
+        if ($new -lt 0) { return $s }
+        [string] $v = $s.Substring($new, 1)
+        [string] $tail = $s.Substring($new + 1)
+        if ('əɪᵻʌ'.Contains($v)) {
+            [int] $at = $letters.Length - 1
+            while ($at -ge 0 -and 'aeiouy'.IndexOf($letters[$at]) -lt 0) { $at-- }
+            if ($at -ge 0) {
+                [char] $c = $letters[$at]
+                [bool] $r = $tail.StartsWith('ɹ', [System.StringComparison]::Ordinal)
+                if ($c -ceq [char]97) { $v = 'æ'; if ($long) { $v = 'A'; if ($r) { $v = 'ɛ' } } }
+                elseif ($c -ceq [char]101) { $v = 'ɛ'; if ($long) { $v = 'i'; if ($r) { $v = 'ɪ' } } }
+                elseif ($c -ceq [char]111) { $v = 'ɑ'; if ($r) { $v = 'ɔ' }; if ($long) { $v = 'O' } }
+                elseif ($c -ceq [char]117) { $v = 'ʌ'; if ($long) { $v = 'u' } }
+                else { $v = 'ɪ' }
+            }
+        }
+        elseif ($tail.Length -gt 0 -and !$long) {
+            # A long vowel goes short: divine, divinity; cone, conic.
+            if ($v -ceq 'I') { $v = 'ɪ' } elseif ($v -ceq 'A') { $v = 'æ' } elseif ($v -ceq 'O') { $v = 'ɑ' } elseif ($v -ceq 'i') { $v = 'ɛ' }
+        }
+        [string] $head = $s.Substring(0, $new)
+        if ($head.EndsWith('ˌ', [System.StringComparison]::Ordinal) -or $head.EndsWith('ˈ', [System.StringComparison]::Ordinal)) { $head = $head.Substring(0, $head.Length - 1) }
+        if ($old -ge 0 -and $old -lt $new) {
+            if ($between -gt 1) { $head = $head.Replace('ˈ', 'ˌ') }
+            else {
+                [string] $was = $s.Substring($old, 1)
+                if ('æɑʌɛ'.Contains($was)) { $was = 'ə' }
+                $head = $s.Substring(0, $old - 1) + $was + $head.Substring($old + 1)
+            }
+        }
+        return $head + 'ˈ' + $v + $tail
+    }
+
     static [StudentWord] Put([StudentWordPiece] $p, [string] $text, [StudentWord] $inner) {
         [string] $s = $inner.Sound
         # A little l between consonants loses its own beat before a vowel: wrestle, wrestling.
@@ -1481,6 +1529,7 @@ class StudentWordParts {
             $s = $s.Substring(0, $s.Length - $p.Cut.Length)
         }
         if ($p.Stress -ceq 'Take') { $s = $s.Replace('ˈ', 'ˌ') }
+        if ($p.Stress -ceq 'Pull') { $s = [StudentWordParts]::Pull($s, $text.Substring(0, $text.Length - $p.Spelling.Length), $p.Sound.StartsWith('iə', [System.StringComparison]::Ordinal)) }
         if ($p.Sound -ceq 'S' -or $p.Sound -ceq 'D') { $s = [StudentWordParts]::Ending($s, $p.Sound) }
         elseif ($p.Before) { $s = $p.Sound + $s }
         else { $s = $s + $p.Sound }
