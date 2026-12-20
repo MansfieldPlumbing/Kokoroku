@@ -15,6 +15,7 @@ $names = [ordered]@{ 'F' = 'French'; 'OF' = 'French'; 'L' = 'Latin'; 'LL' = 'Lat
 $first = [regex]::new('(?<!Cf\. ?)(?<![A-Za-z.])(' + (($names.Keys | Sort-Object Length -Descending) -join '|') + ')\.(?=[\s,\]:;]|$)')
 $plus = [regex]::new('(?:Pref\. )?([A-Za-z]+-?) \+ (?:E\. )?(-?[A-Za-z]+)(?: \+ (-?[A-Za-z]+))?')
 
+# 837 words carry two main marks, as In*flex"i*bil"i*ty and Back"bone". Our dictionary sides with the first 191 times and the last 145, so their stress is 0.
 # Webster: a headword in capitals on its own line, then the word respelled. " follows the stressed syllable, ` a lighter one, * and - part the rest.
 $lines = [IO.File]::ReadAllLines($Webster); $head = [regex]::new("^[A-Z][A-Z'-]{2,}$")
 for ($i = 0; $i -lt $lines.Count - 1; $i++) {
@@ -23,7 +24,7 @@ for ($i = 0; $i -lt $lines.Count - 1; $i++) {
     $word = $lines[$i].ToLowerInvariant(); $said = $said.Substring(0, $cut).Trim()
     if (($said -replace '[^A-Za-z]', '').ToLowerInvariant() -cne ($word -replace '[^a-z]', '')) { continue }
     $syllables = @([regex]::Split($said.TrimEnd('"', '`', '*', '-'), '["`*-]+')).Count; $mark = $said.IndexOf('"')
-    $stress = $mark -lt 0 ? ($syllables -eq 1 ? 1 : 0) : $syllables - @([regex]::Split($said.Substring(0, $mark), '["`*-]+')).Count + 1
+    $stress = $mark -ne $said.LastIndexOf('"') ? 0 : $mark -lt 0 ? ($syllables -eq 1 ? 1 : 0) : $syllables - @([regex]::Split($said.Substring(0, $mark), '["`*-]+')).Count + 1
     $text = [Text.StringBuilder]::new(); for ($j = $i + 1; $j -lt $lines.Count -and $j -lt $i + 12 -and $lines[$j]; $j++) { $null = $text.Append($lines[$j]).Append(' ') }
     $text = $text.ToString(); $at = $text.IndexOf('Etym: ['); $at = $at -ge 0 ? $at + 7 : [regex]::Match($text, '(?<=\.) \[(?=[A-Z][A-Za-z]{0,4}\.)').Index + 2
     $origin = ''; $parts = ''
