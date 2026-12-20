@@ -149,3 +149,21 @@ Swinton gave only 114 rows in a form this reader takes, so it added little. Moby
 - Nouns and verbs with different stress depend on the dictionary's word kinds, which have gaps.
 - A joined word is only slightly better than a guess, and can split in the wrong place.
 - A word is built without its sentence, so *unlockable* has one reading.
+
+## What the passage said earlier
+
+`Open-StudentPassage` reads a passage a sentence at a time. A word with two sounds that its own sentence does not settle takes the one an earlier sentence pointed to, at any distance, and the decision names the word that decided and its sentence. `Test-Passage.ps1` puts 500 words between "fishing for trout" and "The bass was huge."
+
+It knows three words: bass, bow and lead. These have the same part of speech either way and have labelled sentences for both sounds. The 87 clues in `passage-clues.txt` come from those sentences and WordNet's definitions, weighed against 14,206 ordinary sentences. `Learn-PassageClues.ps1` made them.
+
+- **One sentence, not a sum.** Added up over 500 words, weak clues swamp the real one. Only the strongest single sentence is kept.
+- **Only where the sentence is silent.** Memory first overruled the sentence it was in. Now it counts for less the more that sentence says.
+
+| Sentences read right | Alone | After ordinary text | After a true clue | After a misleading clue |
+|---|---|---|---|---|
+| 31 sealed | 26 | 26 | 30 | 16 |
+| 138 others, used to make the clues | 135 | 135 | 137 | 126 |
+
+The sealed sentences chose none of the clues, but the second rule was added after seeing them, so that row is no longer independent. The misleading clue is the worst case: a clear sentence about the other meaning, then one whose own words are not enough.
+
+Clues are sparse. With the word itself taken out of a sealed sentence and about 500 ordinary words after it, the right sound was remembered in 41 of 155 tries (31 sentences, five fillers each), the wrong one in 2, and nothing in 112. "Tear", "row", "sewer" and "wind" are not covered.

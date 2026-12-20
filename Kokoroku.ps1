@@ -1299,6 +1299,12 @@ function Select-StudentReading($Table, [type] $Lexicon, $Words, [int] $At, [doub
         # A name row speaks only for a capital, and a capital speaks for a name row where one is kept apart.
         if ($names -and $names -lt $readings.Count) { if ($roles.Count -eq 1 -and $roles[0] -ceq 'name') { $scores[$k] += $name ? 3 : -6 } elseif ($roles -ccontains 'name' -and $name) { $scores[$k] += 2 } }
     }
+    # What the passage said earlier, when someone is keeping it. It stands in for evidence this sentence lacks, so it counts
+    # for less the more the sentence itself says, how common each reading is left out.
+    $recalled = $null; if ($Table.PSObject.Properties['Recall'] -and $Table.Recall.TryGetValue($word, [ref]$recalled)) {
+        $here = [double[]]$scores.Clone(); if ($measured) { for ($k = 0; $k -lt $here.Length; $k++) { $here[$k] -= $PriorShare * $prior[$k] } }; [Array]::Sort($here)
+        $room = [Math]::Max(0, 1 - ($here[-1] - $here[-2]) / $recalled.Hold); if ($room) { $scores[$recalled.Reading] += $recalled.Hold * $room; $basis.Add('recall') }
+    }
     $best = 0; for ($k = 1; $k -lt $scores.Length; $k++) { if ($scores[$k] -gt $scores[$best]) { $best = $k } }
     $margin = [double]::PositiveInfinity; for ($k = 0; $k -lt $scores.Length; $k++) { if ($k -ne $best) { $margin = [Math]::Min($margin, $scores[$best] - $scores[$k]) } }
     [pscustomobject]@{ Word = $Words[$At].Text; At = $Words[$At].At; Phones = $readings[$best].Phones; Source = $readings[$best].Source; Basis = $basis -join '+'; Margin = $margin
@@ -1379,6 +1385,49 @@ function Open-StudentReadings($Frontend, $Table, [string] $Unvoiced = 'ʒ', [dou
     & $pronounce.Module { param($Held) $script:ErrorActionPreference = 'Stop'; foreach ($name in $Held.Keys) { Set-Item "function:script:$name" $Held[$name] } } $held
     $pronounce = [Func[string, object]] $pronounce
     [pscustomobject]@{ Pronounce = $pronounce; Vocab = $Frontend.Vocab; Styles = $Frontend.Styles }
+}
+
+# Reads a passage a sentence at a time and remembers what may decide a later word: which earlier sentence pointed most
+# strongly to one meaning of it, or the last place the word itself was clear. A clue is a row of word, reading, term, weight;
+# the weight is the log of how much more often the term stands with that meaning than in ordinary sentences. Clues are added
+# within one sentence only, because over a long passage weak ones pile up by chance. Evidence beside the word still counts,
+# so a later sentence can overrule what is remembered. Because and Sentence say what decided and where it was said.
+function Open-StudentPassage($Readings, $Table, [string] $Clues, [double] $Least = 5, [double] $Hold = 3) {
+    $terms = [Collections.Generic.Dictionary[string, Collections.Generic.List[object]]]::new([StringComparer]::Ordinal); $count = @{}
+    foreach ($line in $Clues.Split("`n", [StringSplitOptions]::RemoveEmptyEntries)) {
+        $f = $line.TrimEnd("`r").Split("`t"); $at = -1; $known = $Table.Words[$f[0]]
+        for ($i = 0; $i -lt $known.Count; $i++) { if ($known[$i].Phones -ceq $f[1]) { $at = $i } }; if ($at -lt 0) { throw "No reading $($f[1]) of $($f[0])." }
+        $count[$f[0]] = $known.Count; $list = $null; if (!$terms.TryGetValue($f[2], [ref]$list)) { $list = [Collections.Generic.List[object]]::new(); $terms[$f[2]] = $list }
+        $list.Add([pscustomobject]@{ Word = $f[0]; Reading = $at; Weight = [double]::Parse($f[3], [cultureinfo]::InvariantCulture) })
+    }
+    $Table | Add-Member -NotePropertyName Recall -NotePropertyValue ([Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)) -Force
+    $read = {
+        param([string[]] $Sentences)
+        $Table.Recall.Clear()
+        $keep = { param($word, $reading, $strength, $because, $n) $Table.Recall[$word] = [pscustomobject]@{ Reading = $reading; Hold = $Hold; Strength = $strength; Because = $because; Sentence = $n } }
+        try {
+            for ($n = 0; $n -lt $Sentences.Count; $n++) {
+                $result = $Readings.Pronounce.Invoke($Sentences[$n]); $old = $null; $list = $null
+                foreach ($d in $result.Decisions) {
+                    $word = $d.Word.ToLowerInvariant(); if (!$count.ContainsKey($word)) { continue }
+                    if ($d.Basis.Contains('recall') -and $Table.Recall.TryGetValue($word, [ref]$old)) { $d | Add-Member -NotePropertyMembers @{ Because = $old.Because; Sentence = $old.Sentence } }
+                }
+                $sums = @{}; $why = @{}; $seen = [Collections.Generic.HashSet[string]]::new(); $said = Split-StudentWords $Sentences[$n]
+                foreach ($w in $said) {
+                    $term = Get-StudentStem $w.Lower; if ($w.Mark -or !$seen.Add($term) -or !$terms.TryGetValue($term, [ref]$list)) { continue }
+                    foreach ($x in $list) { if (!$sums[$x.Word]) { $sums[$x.Word] = [double[]]::new($count[$x.Word]); $why[$x.Word] = @{} }; $sums[$x.Word][$x.Reading] += $x.Weight; $why[$x.Word][$x.Reading] = @($why[$x.Word][$x.Reading]) + $w.Text }
+                }
+                foreach ($word in $sums.Keys) {
+                    $s = $sums[$word]; $best = [Array]::IndexOf($s, [Linq.Enumerable]::Max($s)); $next = 0.0; for ($i = 0; $i -lt $s.Length; $i++) { if ($i -ne $best) { $next = [Math]::Max($next, $s[$i]) } }
+                    $strength = $s[$best] - $next; if ($strength -lt $Least) { continue }
+                    # A sentence that also holds the word settles it, whatever was remembered.
+                    if ($said.Lower -ccontains $word -or !$Table.Recall.TryGetValue($word, [ref]$old) -or $strength -gt $old.Strength) { & $keep $word $best $strength ((@($why[$word][$best]) -ne $null) -join ', ') $n }
+                }
+                $result
+            }
+        } finally { $Table.Recall.Clear() }
+    }.GetNewClosure()
+    [pscustomobject]@{ Read = $read; Pronounce = $Readings.Pronounce; Vocab = $Readings.Vocab; Styles = $Readings.Styles }
 }
 # END PRONUNCIATION CANDIDATE
 
