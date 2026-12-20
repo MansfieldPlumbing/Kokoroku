@@ -1,10 +1,30 @@
 # Kokoroku
 
-## Heart preview for Windows x64
+## Build it and hear it
 
-Place the matching Kokoroku.ps1 and Kokoroku.dll release files in a writable folder. In PowerShell 7.7, run `./Kokoroku.ps1` and type a sentence at `Kokoro>`. Use `/exit` to quit. To save a WAV without playback, run `./Kokoroku.ps1 -Text "The little bird flew home." -NoPlayback`.
+You need Windows x64 and [PowerShell 7.7](https://github.com/PowerShell/PowerShell/releases). Everything else is in this repository. The large files are kept under `assets/` in parts under 45 MiB; joining them gives the original bytes, and each is checked against its SHA-256 in `Kokoroku.psd1`.
 
-The preview predicts duration, pitch, signed N and a 512-channel field from phonetic context. It uses the existing CPU generator. A provisional message reports weakly supported contexts. Missing central phoneme evidence stops synthesis. See the [Student handoff](student/PSC-HANDOFF.md) for the exact numerical checks, acquisition history and remaining work.
+```powershell
+git clone https://github.com/MansfieldPlumbing/Kokoroku.git
+Set-Location Kokoroku
+./Restore-KokorokuAssets.ps1                                  # joins the parts into ../Kokoroku-Heart-release-assets
+./Build-Kokoroku.ps1 -OutputDirectory ../Kokoroku-pair         # writes Kokoroku.ps1 and Kokoroku.dll
+./Test-Kokoroku.ps1 -Package ../Kokoroku-pair                  # every check should pass
+../Kokoroku-pair/Kokoroku.ps1 -Mode Speak -Text 'The little bird flew home.' -Out ../hello.wav
+```
+
+The two files in `../Kokoroku-pair` are the whole PC release: copy them together into any writable folder. `-Composition Preferred` selects the preferred voice timing and pitch; `Shipping` is the default.
+
+To speak on a phone, follow [Speak on the phone from a fresh clone](student/HeartOnDevice.md#speak-on-the-phone-from-a-fresh-clone). The phone must have the debug build of the `dev.mansfieldplumbing.kokoro` app, be attached over USB, and be unlocked. The PC still prepares each passage's coefficients; the phone runs every stage from the text analysis through the generator.
+
+### Which phones work
+
+| Chip | Hexagon | VTCM | Status |
+| --- | --- | ---: | --- |
+| Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified. About 106x real time on a whole chapter with the faster generator, sound matched to the PC by ear and by measurement. |
+| Snapdragon 8s Gen 3 (SM8635), e.g. moto razr 2024+ | v75 | 4 MiB | **Not supported yet.** The app and DSP program load, but the generator needs 7.6 MiB of VTCM. The smallest layout the existing settings produce is 5.4 MiB. |
+
+The generator must stay the same depth-first generator on every phone. Supporting 4 MiB VTCM phones is open work: it needs a layout of that same generator that fits in 4 MiB, with the same arithmetic and the same audio, qualified against the PC.
 
 **It's Kokoro. It's Hexagon. It's Pwsh.**
 
