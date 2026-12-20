@@ -1506,6 +1506,22 @@ function Open-StudentNames($Frontend) {
     $forget = { $people.Clear(); $state.Sentence = -1; $state.Last = $null; $state.Near = -2 }.GetNewClosure(); & $forget
     [pscustomobject]@{ Pronounce = [Func[string, object]]$pronounce; People = $people; Forget = $forget; Vocab = $Frontend.Vocab; Styles = $Frontend.Styles }
 }
+
+# A story's people as text, so a later process can go on without the passage. Every statement is kept, replaced ones too.
+# The first line is the digest of the rest: a file that was cut short or altered is refused, not partly believed.
+function Save-StudentStory($Names, [string] $Path) {
+    $people = @(foreach ($p in $Names.People) { [ordered]@{ Names = $p.Names; Surname = $p.Surname; Statements = @(foreach ($s in $p.Statements) { [ordered]@{ Sound = $s.Sound; Like = $s.Like; Text = $s.Text; Sentence = $s.Sentence; Replaced = $s.Replaced } }) } })
+    $body = ConvertTo-Json -InputObject $people -Depth 5 -Compress; $bytes = [Text.Encoding]::UTF8.GetBytes($body)
+    [IO.File]::WriteAllText("$Path.new", [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) + "`n" + $body); [IO.File]::Move("$Path.new", $Path, $true)
+}
+function Read-StudentStory($Names, [string] $Path) {
+    $digest, $body = [IO.File]::ReadAllText($Path).Split("`n", 2)
+    if (!$body -or $digest -cne [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($body)))) { throw "FAIL_STORY_ALTERED $Path" }
+    $read = @(foreach ($p in @(ConvertFrom-Json $body)) {
+        $person = [StudentPerson]@{ Names = [string[]]@($p.Names); Surname = $p.Surname }
+        $person.Statements = @(foreach ($s in $p.Statements) { [StudentStatement]@{ Spelling = $p.Surname; Sound = $s.Sound; Like = $s.Like; Text = $s.Text; Sentence = $s.Sentence; Replaced = $s.Replaced; Person = $person } }); $person })
+    & $Names.Forget; foreach ($person in $read) { $Names.People.Add($person) }
+}
 # END PRONUNCIATION CANDIDATE
 
 # Words from their parts: a known word, pieces put before or after it, and words joined to words.

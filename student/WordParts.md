@@ -174,6 +174,8 @@ Clues are sparse. With the word itself taken out of a sealed sentence and about 
 
 The statements it understands are a few written patterns, so this is a rule I wrote and not one that was found. "Rhymes with" and spelled-out sounds are not understood.
 
+`Save-StudentStory` writes the people and every statement about them, replaced ones too, and `Read-StudentStory` opens them in a later process, which then reads the last line without the passage. An altered file is refused and leaves the open story as it was. It covers names only, not the bass, bow and lead memory, and one story is open at a time.
+
 **In Providence.** The same objects were put to it as questions, with no change to it. One match is Resolved, two people are Ambiguous and no statement is Blocked, and the answer names the path it came by. Three things are missing for this use:
 
 - It does not know that a correction is later. Two statements about one person are Ambiguous until one is released.
