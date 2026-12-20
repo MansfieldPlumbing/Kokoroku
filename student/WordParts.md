@@ -100,7 +100,7 @@ On the 1,539 kept-apart words these endings touch, 785 come out right or nearly,
 ## Where parts are not enough
 
 - The same letters can end two kinds of word. -age is "ij" in leakage and storage but "ahzh" in *sabotage*, which is also not sabot + -age in sound. Its entry stays, and *sabotaged* is built from it. *Hostage* is not host + -age either.
-- Stress that moves with the ending: telegraph, telegrapher; academe, academism. -ion and -ation on a bare verb lost to the spelling guess on the shaping half and are left out.
+- Stress that some endings move only sometimes: academe, academism. -ian on a word as it stands gets a third right (61 of 186).
 - Nouns and verbs with different stress depend on the dictionary's word kinds, which have gaps.
 - A joined word is only slightly better than a guess, and can split in the wrong place.
 - A word is built without its sentence, so *unlockable* has one reading.
