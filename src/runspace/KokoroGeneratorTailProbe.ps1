@@ -584,7 +584,7 @@ try {
         $t0 = [BitConverter]::ToUInt64($out, 0); $t1 = [BitConverter]::ToUInt64($out, 8); $dt = [long]($t1 - $t0)
         if ($resident) {
             $entryTick = [BitConverter]::ToUInt64($out,64); $returnTick = [BitConverter]::ToUInt64($out,72)
-            if ($entryTick -gt $t0 -or $returnTick -lt $t1) { throw 'Skel timing order is invalid.' }
+            if ($entryTick -gt $t0 -or $returnTick -lt $t1) { throw "Skel timing order is invalid. InvokeRc=$rc Stage=$stage Done=$done Start=$t0 End=$t1 Entry=$entryTick Return=$returnTick" }
             $lines.Add("Run=$run SkelEntryTicks=$entryTick RegionStartTicks=$t0 RegionEndTicks=$t1 SkelReturnTicks=$returnTick EntryToRegionMs=$((($t0-$entryTick)/19200.0).ToString('F3',$inv)) RegionToReturnMs=$((($returnTick-$t1)/19200.0).ToString('F3',$inv))")
             if ($run -eq 0) { $lines.Add("FirstCallIncludingMappingMs=$(($mappingMs+$sw.Elapsed.TotalMilliseconds+($invokeEntry-$setupEntry)*1000.0/[Diagnostics.Stopwatch]::Frequency).ToString('F3',$inv))") }
         }
