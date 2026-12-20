@@ -107,7 +107,7 @@ class Inquiry {
         return @(foreach ($x in $bad.Keys) { if ($bad[$x] -ge 8 -and $bad[$x] / $nb -ge 5 * ([int]$good[$x] + 1) / ($ng + 1)) { $x } })
     }
 
-    [int] Doubt([string] $fact) { $n = 0; for ($i = 0; $i -lt $this.Key.Count; $i++) { if (!$this.Undecided[$i] -and $this.Reading[$i] -ccontains $fact) { $this.Undecided[$i] = $true; $n++ } }; return $n }
+    [int] Withhold([string] $fact) { $n = 0; for ($i = 0; $i -lt $this.Key.Count; $i++) { if (!$this.Undecided[$i] -and $this.Reading[$i] -ccontains $fact) { $this.Undecided[$i] = $true; $n++ } }; return $n }
 }
 
 $watch = [Diagnostics.Stopwatch]::StartNew(); $Journal = [IO.Path]::GetFullPath($Journal)
@@ -128,7 +128,7 @@ if ([IO.File]::Exists($Journal)) {
         switch ($f[0]) {
             'admit' { $rules.Add((ConvertFrom-Name $f[1])); $null = $closed.Add($f[1]) }
             'reject' { $null = $closed.Add($f[1]) }
-            'doubt' { $null = $q.Doubt($f[1]); $rules.Clear(); $closed.Clear(); $narrowed.Clear() }
+            'InsufficientEvidence' { $null = $q.Withhold($f[1]); $rules.Clear(); $closed.Clear(); $narrowed.Clear() }
             'drop' { $null = $rules.RemoveAll([Predicate[Relationship]] { param($r) $r.Name() -ceq $f[1] }) }
             'end' { $done = $true }
         }
@@ -137,7 +137,7 @@ if ([IO.File]::Exists($Journal)) {
 } else { [IO.File]::WriteAllText($Journal, "$pin`n") }
 
 function Get-Conditions {
-    # Single facts that hold often enough and agree enough. Fixed until an observation is doubted.
+    # Single facts that hold often enough and agree enough. Fixed until an observation is withheld.
     foreach ($fact in $q.Rows[0].Keys) { if ($q.Rows[0][$fact].Count -lt $Support) { continue }; $where = $q.Where(@($fact), 0); if ($where.Count -lt $Support) { continue }; $v = $q.Usual($where, $Share); if ($v) { $r = [Relationship]::new(); $r.When = @($fact); $r.Gives = $v; $r } }
 }
 function Get-Narrower([Relationship] $Rule) {
@@ -182,7 +182,7 @@ while (!$done) {
     # Nothing left to propose. First question the reading, then each rule.
     $suspect = @($q.Suspects($rules) | Sort-Object)
     if ($suspect) {
-        foreach ($x in $suspect) { $n = $q.Doubt($x); Write-Verdict doubt $x $null $null "$n observations read this way contradict the rules far more than the rest" }
+        foreach ($x in $suspect) { $n = $q.Withhold($x); Write-Verdict InsufficientEvidence $x $null $null "$n observations read this way contradict the rules far more than the rest" }
         $rules.Clear(); $closed.Clear(); $q.Replay($rules); Open-Pool; $deepened = $false; continue
     }
     if ($Deeper -and !$deepened) { $deepened = $true; $before = $pool.Count; foreach ($x in Get-Deeper) { $pool[$x.Name()] = $x }; if ($pool.Count -gt $before) { continue } }
@@ -197,7 +197,7 @@ while (!$done) {
 foreach ($r in $rules) { $m = $q.Measure($r.When, $r.Gives, 0); $t = $q.Measure($r.When, $r.Gives, 1); [pscustomobject]@{ Rule = $r.Name(); Proposed = "$($m.Right) of $($m.Covered)"; Tested = "$($t.Right) of $($t.Covered)" } }
 foreach ($p in $OpenSealed ? @(0, 1, 2) : @(0, 1)) { $s = $q.Score($p); '{0}: {1} observations, agreed {2:p1}, now {3:p1}, {4} left over' -f ('proposed on', 'tested on', 'sealed')[$p], $s[0], ($s[1] / $s[0]), ($s[2] / $s[0]), ($s[0] - $s[2]) }
 $verdicts = [IO.File]::ReadAllLines($Journal) | ForEach-Object { $_.Split("`t")[0] } | Group-Object -AsHashTable
-"verdicts: $(('admit', 'reject', 'doubt', 'drop' | ForEach-Object { "$_ $(@($verdicts[$_]).Where({ $_ }).Count)" }) -join ', '); {0:n0} s" -f $watch.Elapsed.TotalSeconds
+"verdicts: $(('admit', 'reject', 'InsufficientEvidence', 'drop' | ForEach-Object { "$_ $(@($verdicts[$_]).Where({ $_ }).Count)" }) -join ', '); {0:n0} s" -f $watch.Elapsed.TotalSeconds
 if ($OpenSealed) { [IO.File]::AppendAllText($Journal, "opened`t$([datetime]::UtcNow.ToString('o'))`n") }
 $left = for ($i = 0; $i -lt $q.Key.Count; $i++) { if ($q.Part[$i] -lt 2 -and !$q.Undecided[$i] -and $q.Now[$i] -cne $q.Observed[$i]) { "$($q.Key[$i])`t$($q.Observed[$i])`t$($q.Now[$i])`t$($q.About[$i] -join ' ')" } }
 [IO.File]::WriteAllLines("$Journal.left", @($left))

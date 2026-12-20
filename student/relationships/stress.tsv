@@ -14,7 +14,7 @@ admit	end=cious => 2	20	19	15	1	11	10	9	0
 admit	end=ity => 3	385	375	12	2	165	159	4	0	
 admit	end=rian => 3	54	52	8	0	29	28	5	0	
 admit	end=osis => 2	23	21	8	0	10	9	5	0	
-doubt	main=2									334 observations read this way contradict the rules far more than the rest
+InsufficientEvidence	main=2									334 observations read this way contradict the rules far more than the rest
 admit	end=cally => 4	90	90	57	0	43	42	33	1	
 admit	end=ion => 2	937	915	55	0	436	421	26	0	
 admit	end=ic => 2	682	673	42	2	346	341	14	0	
