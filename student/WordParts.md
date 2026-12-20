@@ -142,6 +142,8 @@ French came in twice. Early loans (courage, chain) sound English; late ones (gar
 
 Swinton gave only 114 rows in a form this reader takes, so it added little. Moby's syllables have no stress and were not needed.
 
+**An s that is an ending.** The shipping phonemizer spells out a word it does not know when it has *'s*: *Shakespeare's* and *Sony's* were read letter by letter, and *dm's* as D-M-S. In 1,811 ordinary sentences that was 46 words. Now the word is said as it is alone, with the ending after it. An apostrophe or a small *s* after capitals (*DVDs*) shows the ending; *IRS* has neither and keeps its S. In lowercase *cds* and *gps* look alike, so the plurals are in the table. A name it has to guess can still be wrong: *Sony's* now rhymes with *funny's*.
+
 ## Where parts are not enough
 
 - The same letters can end two kinds of word. -age is "ij" in leakage and storage but "ahzh" in *sabotage*, which is also not sabot + -age in sound. Its entry stays, and *sabotaged* is built from it. *Hostage* is not host + -age either.

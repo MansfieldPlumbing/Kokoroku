@@ -29,6 +29,9 @@ $same = 0; $plain = 'The photographer left the door open.', 'She said, "Put the 
 # Chat's short forms: the table's, the rule's, and words that only look like them.
 foreach ($pair in ('lol', 'lˈɑl'), ('LOL', 'ˌɛlˌOˈɛl'), ('Lol', 'lˈɑl'), ('jfc', 'ʤˌAˌɛfsˈi'), ('hmu', 'ˌAʧˌɛmjˈu'), ('bffs', 'bˌiˌɛfˈɛfs'), ('dms', 'dˌiˈɛmz'), ('hmm', 'hmm'), ('killable', 'kˈɪləbəl')) { Assert-Case "$($pair[0]) is said $($pair[1])" (@($front.Pronounce.Invoke("Yeah $($pair[0]) okay.").Tokens | Where-Object Word -CEQ $pair[0])[0].Pron -ceq $pair[1]) }
 foreach ($pair in ('aberrate', 3), ('abnodation', 2), ('caravaneer', 1), ('abasement', 2)) { $t = @($front.Pronounce.Invoke("They said $($pair[0]) again.").Tokens | Where-Object Word -EQ $pair[0])[0]; Assert-Case "$($pair[0]) is stressed as Webster has it: $($t.Pron)" ((Measure-StudentStress $t.Pron)[0] -eq $pair[1]) }
+# An s that is an ending, and one that is a letter.
+foreach ($pair in ("dm's", 'dˌiˈɛmz'), ('DMs', 'dˌiˈɛmz'), ('cds', 'sˌidˈiz'), ("Shakespeare's", 'ʃˈAkspɛɛɹz'), ("NKVD's", 'ˌɛnkˌAvˌidˈiz'), ('IRS', 'ˌIˌɑɹˈɛs'), ('SMS', 'ˌɛsˌɛmˈɛs'), ("it's", 'ɪts')) { Assert-Case "$($pair[0]) is said $($pair[1])" (@($front.Pronounce.Invoke("Yeah $($pair[0]) okay.").Tokens | Where-Object Word -CEQ $pair[0])[0].Pron -ceq $pair[1]) }
+Assert-Case 'a sentence the phonemizer cannot finish is returned as it is' (!$front.Pronounce.Invoke('They paid £10m for it.').Complete)
 Assert-Case 'Btw may open a sentence' (@($front.Pronounce.Invoke('Btw it works.').Tokens)[0].PronunciationSource -ceq 'ShortForm')
 Assert-Case 'sentences of known words are untouched' ($same -eq $plain.Count)
 

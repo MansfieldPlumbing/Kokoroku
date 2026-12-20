@@ -1811,19 +1811,33 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
     $short = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
     foreach ($row in $ShortForms) { if ($row -and $row[0] -cne '#') { $f = $row.Split(','); $short.Add($f[0], $f[1]) } }
     $spell = $Lexicon.Assembly.GetType('CorePolish', $true).GetMethod('Spell').CreateDelegate([Func[string, string]])
-    $inner = $Frontend.Pronounce
+    $inner = $Frontend.Pronounce; $same = { param($x) ([string]$x).Replace('ˈ', '').Replace('ˌ', '') }
     $made = $Kernel::new((@($Pieces | Where-Object { $_ -and $_[0] -cne '#' }) -join ';'), $Lexicon.GetMethod('Find').CreateDelegate([Func[string, int]]), $Lexicon.GetMethod('Capabilities').CreateDelegate([Func[int, int]]), $Lexicon.GetMethod('Phones').CreateDelegate([Func[int, int, string]]))
     $pronounce = {
         param([string] $Sentence)
         $result = $inner.Invoke($Sentence); $built = [Collections.Generic.List[object]]::new(); $edits = [Collections.Generic.List[object]]::new()
         $result | Add-Member -NotePropertyName WordParts -NotePropertyValue $built -Force
+        if (!$result.Complete -or !$result.KokoroPhones) { return $result }
         foreach ($token in $result.Tokens) {
             if ($null -eq $token.EmissionStart) { continue }
             $was = [string]$token.Pron; $way = ''; $word = $null; $known = $false; $law = 0; $lower = $token.Word.ToLowerInvariant()
             $guessed = $token.PronunciationSource -ceq 'Phonics'
             # Chat's short forms: the few in the table, and by rule any guessed word with no vowel letter, such as btw.
             $listed = ($short.TryGetValue($token.Word, [ref]$way) -or $short.TryGetValue($lower, [ref]$way)) -and $way -cne 'Keep'
-            if ($listed -or ($guessed -and !$way -and ($token.Identity ? $token.Word : $lower) -cmatch '^[b-df-hj-np-tv-z]{2,6}$')) {
+            # A word with an ending that came out as a row of letters, its s among them: Sony's, dm's, DVDs. It is what the word
+            # is said as alone, and then the ending. An apostrophe, or a small s after capitals, shows the s is an ending; IRS and
+            # gps have neither.
+            $ended = ''
+            if ($token.Word -cmatch "^(?<bare>[A-Za-z]{2,})['\u2019][sS]$|^(?<bare>[B-DF-HJ-NP-TV-Z]{2,5})s$") {
+                $bare = $Matches['bare']; $dumb = $bare -match '^[b-df-hj-np-tv-z]{2,5}$'
+                if ((& $same $was) -ceq (& $same $spell.Invoke($bare.ToUpperInvariant() + 'S')) -or ($guessed -and $dumb)) {
+                    $said = ''; $null = $short.TryGetValue($bare.ToLowerInvariant(), [ref]$said); $alone = @($inner.Invoke("$bare.").Tokens.Where({ $_.Word -ceq $bare }))[0]
+                    if ($said -ceq 'Letters' -or (!$said -and $dumb -and (!$alone -or $alone.PronunciationSource -ceq 'Phonics'))) { $said = $spell.Invoke($bare.ToUpperInvariant()) } elseif (!$said -or $said -cin 'Plural', 'Keep') { $said = $alone ? [string]$alone.Pron : '' }
+                    if ($said) { $ended = $Kernel::Ending($said, 'S') }
+                }
+            }
+            if ($ended) { $spoken = $ended; if ($spoken -ceq $was) { continue } }
+            elseif ($listed -or ($guessed -and !$way -and ($token.Identity ? $token.Word : $lower) -cmatch '^[b-df-hj-np-tv-z]{2,6}$')) {
                 $spoken = switch ($listed ? $way : 'Letters') { 'Letters' { $spell.Invoke($lower.ToUpperInvariant()) } 'Plural' { $Kernel::Ending($spell.Invoke($lower.Substring(0, $lower.Length - 1).ToUpperInvariant()), 'S') } default { $way } }
             } else {
                 if (!$guessed) { continue }
