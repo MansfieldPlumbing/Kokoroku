@@ -92,7 +92,7 @@ What is left:
 - With the same levels on both sides, the phone agrees with the PC to 29.3 dB on passage 41. That is all of the number-precision error. Pauses have 1 to 8 dB extra above about 1 kHz from it, at a very low level.
 - Baseline was only tried on the PC. Four short sentences came within 1.3 dB of the right loudness. The levels were learned from Preferred.
 - The short sentences' agreement is limited by predicting the levels, not by the phone.
-- Nothing here has been judged by ear yet. `heart-levels.f32` is a candidate, and without `-LevelsPath` the old table is still used.
+- Scott listened on 2026-12-20 to the minute and to "Yes, of course.": "the hexagon generator sounds just like the pc generator". `heart-levels.f32` is now the phone script's default. `-LevelsPath ''` gives the October table back, for comparison.
 
 A faster generator from November, the `section-rounded-high` variant, was rebuilt and works with the same levels. It takes 94 ms a call against 104, and agrees with the PC to 16.4 dB where the current one reaches 29.3. The first minute, Preferred, four workers ahead: 71x with the October table, 73x with the new levels, 77x with the faster generator. Chapter 1, 64 passages, four workers ahead: 92x with the October table earlier in the day, 90 and 91x with the new levels on a warmer phone, and 106x with the new levels and the faster generator. The phone stops a run after 180 s by default, and the warm chapter runs needed `-TimeoutSeconds 420`.
 

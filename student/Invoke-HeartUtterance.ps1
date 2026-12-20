@@ -12,7 +12,7 @@ param(
     [ValidateRange(1, 6)][int] $Workers = 1,
     [string] $ScalesPath = "$HeartDirectory/scales.bin",
     # How the voice's signal levels follow a sentence's length, voicing and pitch, in place of the generator's fixed levels.
-    [string] $LevelsPath,
+    [string] $LevelsPath = "$PSScriptRoot/heart-levels.f32",
     [Parameter(Mandatory)][string] $GeneratorAssembly,
     [string] $PackingPath,
     [Parameter(Mandatory)][string] $OutputDirectory,
@@ -48,6 +48,7 @@ $check = ConvertTo-KokoroGeneratorStageCoefficients $tables $layout
 $original = [byte[]]::new($packing.KmBytes)
 [Buffer]::BlockCopy($tables,$packing.HostCoefficientsOffset,$original,0,$original.Length)
 if (![Linq.Enumerable]::SequenceEqual[byte]($check,$original)) { throw 'Base coefficient parity failed' }
+if ($LevelsPath -and !$Composition) { $LevelsPath = '' }
 if ($LevelsPath) {
     if (!$Composition) { throw 'Levels need -Composition' }
     $raw = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $LevelsPath).Path)
