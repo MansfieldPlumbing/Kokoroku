@@ -14,10 +14,11 @@ The phonemizer already had ten pieces (re-, un-, -s twice, -er twice, -ly, -ness
 
 | Families kept apart | Words | Parts exact | Parts near | Spelling guess exact | Near |
 |---|---|---|---|---|---|
-| Put together with pieces | 1,738 | 57% | 73% | 26% | 36% |
-| Two words joined | 1,305 | 38% | 49% | 12% | 39% |
+| Put together with pieces | 1,832 | 54% | 72% | 24% | 33% |
+| Two words joined | 1,285 | 35% | 47% | 14% | 39% |
 
-- Of 1,130 misses: 739 change a vowel or the stress, 292 differ in consonants (usually the wrong parts: kosher is not kos + her), 99 only move the stress. Some are the dictionary's own errors.
+- Of 1,196 misses: 775 change a vowel or the stress, 324 differ in consonants (usually the wrong parts: kosher is not kos + her), 97 only move the stress. Some are the dictionary's own errors.
+- 27 pieces came later: kilo- to exa-, milli-, micro-, nano-, macro-, hyper-, cyber-, multi-, ultra-, auto-, bio-, pseudo-, co-, en-, up-, post-, trans-, -teenth, -ieth, -illionth, -ify, -some. On the 687 kept-apart words they touch, 353 come out right or nearly, against 31 before them and 165 for the spelling guess. The averages in the table fell a little because these words are harder and now count. Tele-, under-, -let, -ess and -ways were tried and left out: no gain on the half used to choose. Giga- is said with a hard g, where the dictionary's *gigawatt* has "jig".
 - Of 94,426 entries, 40% split into known parts. On 92,566 of them with an earlier draft of the pieces, 16,585 (18%) could go because the rest rebuilds their first reading exactly, or 22,243 (24%) counting near ones. Nothing was removed.
 - Cost: a word built from nothing held is 0.05 ms on average and 0.2 ms for *unkillability*. Whole sentences took 1.3 to 2.4 ms, known words included.
 - Seven sentences with built words all reached the generator's inputs. Nobody has listened to them.
