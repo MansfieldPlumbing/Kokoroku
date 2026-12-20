@@ -28,13 +28,17 @@ Resources are read from `Kokoroku-Heart-release-assets` beside the checkout, or 
 
 `Kokoroku.ps1` uses the checkout when `Kokoroku.psd1` is beside it, and otherwise the manifest and resources inside `Kokoroku.dll`. The assembly holds the released package byte for byte, the parts marked `Pack`, and the manifest: 135,659,520 bytes against 125,840,384 for the baseline package. Two builds are the same bytes. Voice packs are separate: put `am_michael.pt` beside the pair and it is a voice. The 127 MB reference decoder and the two decoder sizes the ear did not choose are not packed. This is the Windows pair. Android still has its own package.
 
+# The original Kokoro, a stage at a time
+
+`$kokoroku.With('Stock')` speaks with the original model's timing, pitch and decoder, whole, in PowerShell. Each can also be swapped in alone, such as `With(@{ Timing = 'Stock' })`, and then works from whatever the other stages made. Given the same sounds as PyTorch, its timing is the same, its pitch and energy agree to 129 and 131 dB, and its field to 118 dB, on one sentence. Pronunciation is the released reader, not the original's. These are references. They are slow, need a checkout and the 327 MB of original weights under `stock-kokoro` in the assets, and are never packed.
+
 Shipping is still the default. Nothing packed is promoted by being packed.
 
 # Where this came from
 
 Pull request 4 merged branch `consolidation`, which starts at tag `consolidation-start-20261220`, into `main`. Eight older histories that were never merged are tags under `archive/`. The manifest's `Elsewhere` says what they are. The merged launcher had two parameters named `Voice`. The voice pack is now `-VoicePack`, and it works with the timing candidates too.
 
-Not done yet: the stock model and the Hexagon generator are described but cannot be chosen from the entry point. `Export-HeartConsole.ps1` still makes the old launcher. `student/` is still where the checks and data live. The first 1.7 second sentence takes 5 to 10 seconds on Windows, and the same sentence again about 2.5. What the first one spends its extra time on has not been measured.
+Not done yet: the Hexagon generator is described but cannot be chosen from the entry point. `Export-HeartConsole.ps1` still makes the old launcher. `student/` is still where the checks and data live. The first 1.7 second sentence takes 5 to 10 seconds on Windows, and the same sentence again about 2.5. What the first one spends its extra time on has not been measured.
 
 For PSC: it cannot compile standalone functions, so most of the pronunciation layers run interpreted. It cannot ask for full optimization on first use. It does not convert `System.Half`. It cannot put resources into an assembly, so `Build-Kokoroku.ps1` writes the metadata itself.
 

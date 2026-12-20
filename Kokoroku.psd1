@@ -10,6 +10,7 @@
     Compositions = @{
         Shipping = @{ Pronunciation = 'Shipping'; Timing = 'Shipping'; Pitch = 'Shipping'; Field = 'Shipping'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
         Baseline = @{ Pronunciation = 'Readings'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Split'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
+        Stock = @{ Pronunciation = 'Shipping'; Timing = 'Stock'; Pitch = 'Stock'; Field = 'Stock'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
         Preferred = @{ Pronunciation = 'Objects'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Balanced'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
     }
 
@@ -38,6 +39,9 @@
             Compact = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'Composition in fewer numbers.'
                 Open = 'As Composition' }
+            Stock = @{ Status = 'Reference'; Needs = @('StockCheckpoint', 'StockConfig', 'StockList', 'StockKernel')
+                About = 'Durations of the original model, whole, in PowerShell.'
+                Open = 'Slow. Follows the chosen pack, and Heart for any other voice' }
         }
         Pitch = @{
             Shipping = @{ Status = 'Production'; Needs = @('Package')
@@ -46,6 +50,9 @@
             Steady = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'The same curve without its tick-to-tick jitter. The ear heard no flutter in two blind clips.'
                 Open = '3 to 6 semitones from stock on six sentences' }
+            Stock = @{ Status = 'Reference'; Needs = @('StockCheckpoint', 'StockConfig', 'StockList', 'StockKernel')
+                About = 'Pitch and energy of the original model for whatever timing it is given.'
+                Open = 'As Timing Stock' }
         }
         Field = @{
             Shipping = @{ Status = 'Production'; Needs = @('Package')
@@ -66,6 +73,9 @@
             Reference = @{ Status = 'Reference'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderReference')
                 About = 'Every weight of the original decoder, to compare against. 127 MB.'
                 Open = 'Its text encoder is the compact one' }
+            Stock = @{ Status = 'Reference'; Needs = @('StockCheckpoint', 'StockConfig', 'StockList', 'StockKernel')
+                About = 'The original text encoder and decoder for whatever timing, pitch and energy they are given.'
+                Open = 'As Timing Stock' }
         }
         Generator = @{
             Cpu = @{ Status = 'Production'; Needs = @('Package')
@@ -203,11 +213,34 @@
         MichaelRecovered = @{ In = 'Assets'; File = 'consolidation/voices/Michael-recovered.f32'; Kind = 'Voice'; SHA256 = '2812E50AC0A53DB15D2AB90BF3DC997A17E0224C7E8641C7EEC11B52BC3B700B'
             Source = '256 numbers found from 31 s of stock Michael, with the length of every sound given'
             Producer = 'Assets voice-acquisition/scripts/acquire.py' }
+        StockCheckpoint = @{ In = 'Assets'; File = 'stock-kokoro/build/inputs/kokoro/f3ff3571791e39611d31c381e3a41a3af07b4987/kokoro-v1_0.pth'; Kind = 'Machinery'; SHA256 = '496DBA118D1A58F5F3DB2EFC88DBDC216E0483FC89FE6E47EE1F2C53F18AD1E4'
+            Source = 'Kokoro 82M v1.0 weights, revision f3ff3571791e39611d31c381e3a41a3af07b4987 (Apache-2.0)'
+            Producer = 'hexgrad' }
+        StockConfig = @{ In = 'Assets'; File = 'stock-kokoro/build/inputs/kokoro/f3ff3571791e39611d31c381e3a41a3af07b4987/config.json'; Kind = 'Machinery'; SHA256 = '5ABB01E2403B072BF03D04FDE160443E209D7A0DAD49A423BE15196B9B43C17F'
+            Source = 'As StockCheckpoint'
+            Producer = 'hexgrad' }
+        StockList = @{ In = 'Assets'; File = 'stock-kokoro/lib/manifest.json'; Kind = 'Machinery'; SHA256 = 'C75A9D1E75189D502333C42EBE159EA9F003D9BB0A4843962B3D8945CEA39DC0'
+            Source = 'The digests this repository pins for the original files'
+            Producer = 'lib/manifest.json' }
+        StockKernel = @{ In = 'Assets'; File = 'renderer-provenance/Kokoro.OfflineRender.dll'; Kind = 'Realization'; SHA256 = 'BBEC406C4BF75ABA9CDFDE90FA7DF64037C5A3AF9192C2F79ED92DF8FF2688AD'
+            Source = 'The arithmetic of tools/Invoke-KokoroPrecomputedDecoder.ps1, compiled by PSC'
+            Producer = 'tools/Invoke-KokoroPrecomputedDecoder.ps1' }
+        PytorchDurations = @{ In = 'Assets'; File = 'stock-kokoro/reference/photo.d.txt'; Kind = 'Observation'; SHA256 = '8577E3E79D22D32B6753353D054513470920A98BE6ADCC2C0275FCB446F72320'
+            Source = 'The original model in PyTorch, af_heart, "The photographer left her camera by the door."'
+            Producer = 'Assets heart-baseline/scripts' }
+        PytorchF0 = @{ In = 'Assets'; File = 'stock-kokoro/reference/photo.f0.f32'; Kind = 'Observation'; SHA256 = 'FC521BCD92B33023BF30B8CF68568ACD3D09C7A22D93AEDFF99C3EABB8BD5553'
+            Source = 'The original model in PyTorch, af_heart, "The photographer left her camera by the door."'
+            Producer = 'Assets heart-baseline/scripts' }
+        PytorchN = @{ In = 'Assets'; File = 'stock-kokoro/reference/photo.n.f32'; Kind = 'Observation'; SHA256 = '29FD681DF406AC57888426D4594B9C5A93292BC31CEC0544AE39099CBF94FAA7'
+            Source = 'The original model in PyTorch, af_heart, "The photographer left her camera by the door."'
+            Producer = 'Assets heart-baseline/scripts' }
+        PytorchField = @{ In = 'Assets'; File = 'stock-kokoro/reference/photo.field.f32'; Kind = 'Observation'; SHA256 = 'DCB31A83106DD7A6ABABA08A8D2F6B2180AD1F18F2CBB8FC90B75E101FCB45AC'
+            Source = 'The original model in PyTorch, af_heart, "The photographer left her camera by the door."'
+            Producer = 'Assets heart-baseline/scripts' }
     }
 
     # Preserved, and not selectable from the entry point yet.
     Elsewhere = @{
-        StockKokoro = @{ Status = 'Reference'; Where = 'tools/Invoke-KokoroPrecomputedDecoder.ps1 -Mode Speech'; Open = 'Whole original model in PowerShell. Needs the checkpoint from another checkout. -Mode Gate lacks its captures' }
         HexagonGenerator = @{ Status = 'Production'; Where = 'Invoke-HexagonDevelopment.ps1 and src/; assets android-reference'; Open = 'Depth-first generator for SM8550, over 100 times real time on the DSP alone. Needs the phone' }
         AndroidHost = @{ Status = 'Candidate'; Where = 'student/HeartOnDevice.md'; Open = 'Needs the phone' }
         DecoderReductions = @{ Status = 'Candidate'; Where = 'student/HeartDecoderReduction.md'; Open = 'Exact and approximate reductions measured by Sol. Not joined to the small decoder' }

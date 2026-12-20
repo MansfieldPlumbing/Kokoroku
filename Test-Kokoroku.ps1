@@ -29,6 +29,18 @@ $c = $base.Compare('Timing', 'Context', 'Shipping', $text); Assert-Case 'Timing 
 if ($here.Name -ccontains 'am_michael') { $c = $base.Compare('Voice', 'Heart', 'am_michael', $text); Assert-Case 'Voice leaves the field alone' $c.SameField } else { Assert-Case 'a voice pack that is not here is refused' ((Get-Refusal { $System.Voices['am_michael'].Speak($text) }) -clike 'FAIL_VOICE_PACK*') }
 $c = $base.Compare('Gestures', 'None', 'Laughs', $text); Assert-Case 'Gestures leave a sentence without one alone' $c.SameField
 
+# The original model against its own PyTorch output, each stage given what PyTorch gave it.
+if ($here.Where({ $_.Stage -ceq 'Timing' -and $_.Name -ceq 'Stock' })) {
+    $floats = { param($b) $v = [float[]]::new($b.Length / 4); [Buffer]::BlockCopy($b, 0, $v, 0, $b.Length); , $v }
+    $near = { param([float[]] $x, [float[]] $y) if ($x.Length -ne $y.Length) { return -1 }; $signal = 0.0; $noise = 0.0; for ($i = 0; $i -lt $y.Length; $i++) { $d = [double]$x[$i] - $y[$i]; $signal += [double]$y[$i] * $y[$i]; $noise += $d * $d }; $noise ? 10 * [Math]::Log10($signal / $noise) : 999 }
+    $phones = "`u{F0}`u{259} f`u{259}t`u{2C8}`u{251}`u{261}`u{279}`u{259}f`u{259}`u{279} l`u{2C8}`u{25B}ft h`u{25C}`u{279} k`u{2C8}`u{E6}m`u{259}`u{279}`u{259} bI `u{F0}`u{259} d`u{2C8}`u{254}`u{279} ."
+    $style = [float[]]$null
+    $d = [int[]][Text.Encoding]::ASCII.GetString($System.Open('PytorchDurations')).Trim().Split(' '); $f = & $floats $System.Open('PytorchF0'); $n = & $floats $System.Open('PytorchN'); $x = & $floats $System.Open('PytorchField')
+    Assert-Case 'Timing Stock is PyTorch''s timing' (($System.Stock($phones, $style, $null, $null, $null).Durations -join ' ') -ceq ($d -join ' '))
+    $s = $System.Stock($phones, $style, $d, $null, $null); $a = & $near $s.F0 $f; $b = & $near $s.N $n; Assert-Case 'Pitch Stock is PyTorch''s pitch and energy' ($a -gt 60 -and $b -gt 60) ('{0:n0} and {1:n0} dB' -f $a, $b)
+    $a = & $near $System.Stock($phones, $style, $d, $f, $n).Features $x; Assert-Case 'Field Stock is PyTorch''s field' ($a -gt 60) ('{0:n0} dB' -f $a)
+}
+
 Assert-Case 'an unknown stage is refused' ((Get-Refusal { $System.With(@{ Colour = 'Red' }) }) -clike 'No stage Colour*')
 Assert-Case 'an unknown realization is refused' ((Get-Refusal { $System.With(@{ Field = 'Bigger' }) }) -clike 'Field has no Bigger*')
 $about = $manifest.Resources['WordStress']; $was = $about.SHA256; $null = $System.Cache.Remove('WordStress'); $null = $System.Cache.Remove('Pronunciation:Objects'); $about.SHA256 = '0' * 64
@@ -44,7 +56,7 @@ if (!$Quick) {
         $more = @(foreach ($a in $check.Arguments.Keys) { "-$a"; ($check.Arguments[$a] -ceq 'Package' ? $System : $repository).Where($check.Arguments[$a]) })
         $out = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot $check.File) @more 2>&1); Assert-Case "$($check.Name) ($($check.Covers))" ($LASTEXITCODE -eq 0) "$($out[-1])"
     }
-    foreach ($name in 'Shipping', 'Baseline', 'Preferred') {
+    foreach ($name in @('Shipping', 'Baseline', 'Preferred') + @($here.Where({ $_.Stage -ceq 'Timing' -and $_.Name -ceq 'Stock' }).Name)) {
         $c = $System.With($name).Voices['Heart']; $null = $c.Speak($text); $m = foreach ($i in 1..3) { $s = $c.Speak('The photographer left her camera by the door.'); $front = 0.0; foreach ($n in 'Pronunciation', 'Timing', 'Pitch', 'Field') { $front += $s.Milliseconds[$n] }; [pscustomobject]@{ Front = $front; All = $front + $s.Milliseconds.Generator } }
         $f = ($m.Front | Sort-Object)[1]; $a = ($m.All | Sort-Object)[1]; '{0}: {1:n2} s of speech, front end {2:n0} ms, text to sound {3:n0} ms, {4:n2} times real time on this processor, warm' -f $name, $s.Seconds, $f, $a, (1000 * $s.Seconds / $a)
     }

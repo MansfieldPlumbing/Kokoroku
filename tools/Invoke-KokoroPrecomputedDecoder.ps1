@@ -1673,7 +1673,7 @@ function Invoke-OfflineDecoder {
     $previousDecoderSink=$script:OfflineDecoderObservationSink
     $script:OfflineDecoderObservationSink=$ObservationSink
     try {
-    $levelContext = [OfflineLevelContext]@{ Part = 'Decoder'; Mode = $LevelMode; Durations = $TokenDurations; Supplied = $SuppliedLevels; Exported = [Collections.Generic.List[OfflineLevelRecord]]::new() }
+    $levelContext = New-OfflineLevelContext 'Decoder' $LevelMode $TokenDurations $SuppliedLevels
     $frames = [int]($AsrValues.Length / 512)
     if ($AsrValues.Length -ne 512 * $frames -or $PitchCurve.Length -ne 2 * $frames -or $EnergyCurve.Length -ne $PitchCurve.Length -or $AcousticStyle.Length -ne 128) { throw 'Decoder input shape mismatch.' }
     $pitch = Invoke-OfflineConv $PitchCurve $PitchCurve.Length 'F0_conv' -Stride 2 -Padding 1
@@ -1688,7 +1688,7 @@ function Invoke-OfflineDecoder {
         $x = Invoke-OfflineDecoderBlock $x $frames $AcousticStyle "decode.$block" -Upsample:($block -eq 3) -Reduction $Reduction
         Test-OfflineNode ("dec.decode$block") $x
     }
-    $result = [OfflineDecoderResult]::new(); $result.Features = $x; $result.Levels = $levelContext.Exported.ToArray()
+    $result = New-OfflineDecoderResult $x $levelContext
     if ($null -ne $script:OfflineTensorSink) { $script:OfflineTensorSink.Invoke('decoder.generator_input', 'channel,frame', $PitchCurve.Length, $x) }
     return $result
     } finally { $script:OfflineDecoderObservationSink=$previousDecoderSink }
