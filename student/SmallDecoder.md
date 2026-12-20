@@ -3,7 +3,7 @@
 An option that makes the 512 by 80 Hz field with a narrow copy of Kokoro's original decoder instead of the shipping field step. The shipping and baseline voices do not use it. The original decoder stays available through `tools/Invoke-KokoroPrecomputedDecoder.ps1`.
 
 ```powershell
-$decoder = Open-StudentSmallDecoder $smallKernel $textKernel ([IO.File]::ReadAllBytes('HeartDecoder45.bin'))
+$decoder = Open-StudentSmallDecoder $smallKernel $textKernel ([IO.File]::ReadAllBytes('HeartDecoderBalanced.bin'))
 Invoke-StudentTimingCandidate $kernel $clock $model $table $frontend 'Typed text.' -Split $split -Decoder $decoder
 ```
 
@@ -22,20 +22,48 @@ Timing, pitch and N are the baseline voice's own. The decoder needs a text encod
 
 | File | Numbers in the decoder | Off the original's field | Before step 3 | Decoder | With text encoder | Mel distance |
 |---|---|---|---|---|---|---|
-| Original | 31.1 M | 0 | | 44.5 ms | | 0 |
-| HeartDecoder150, 14.8 MB | 3.4 M | 22.5% | 30.3% | 5.7 ms | 5.6 ms | 16.6 dB |
-| HeartDecoder80, 8.9 MB | 1.8 M | 35.3% | 51.5% | 3.3 ms | 3.9 ms | 27.0 dB |
-| HeartDecoder45, 5.8 MB | 1.0 M | 50.3% | 73.6% | 2.3 ms | 3.1 ms | 42.4 dB |
+| Reference, 127 MB | 31.1 M | 0 | | 44.5 ms | | 0 |
+| Fidelity, 14.8 MB | 3.4 M | 22.5% | 30.3% | 5.7 ms | 5.6 ms | 16.6 dB |
+| **Balanced**, 8.9 MB | 1.8 M | 35.3% | 51.5% | 3.3 ms | 3.9 ms | 27.0 dB |
+| Economy, 5.8 MB | 1.0 M | 50.3% | 73.6% | 2.3 ms | 3.1 ms | 42.4 dB |
+
+All four files open with the same call. Reference holds every weight of the original decoder, but the file's text encoder is the small one in all four. Balanced is the preferred candidate by ear.
 
 The columns come from separate runs, so they do not add up exactly. The baseline's own field step is 67.7% off and 51.1 dB away by the same measures. Typed text to finished field took 7.2, 7.7 and 10.5 ms in the last, slower run, where the baseline voice took 2.4 to 2.8.
 
 - **Words.** Whisper hears all six test sentences at every size, except that "came back on" becomes "came back in" at each small size and not with the original.
 - **Cold code.** .NET compiles new code slowly first. The first utterances take about 80 ms for 2.4 s of speech, and the times above need a few seconds of use. PSC has no way to ask for full compilation at once.
-- **Other voices.** Worked out from Heart alone, on Heart's timing and pitch. Off their own originals at the three sizes, largest first: Bella 27, 40, 54%; Adam 32, 43, 56%; Michael 34, 45, 64%; Emma 34, 46, 58%; George 38, 48, 61%; Nicole 39, 51, 65%; Siwis 42, 51, 60%; Alpha 49, 59, 67%. Sentences from those voices in step 3 would likely lower these. Nobody has listened to them.
+- **That "on".** It is one long sentence where the vowel lasts 75 ms. Five short sentences ending in "on" come out right with Fidelity and Balanced, and field error there is no larger than elsewhere.
+
+## Other voices
+
+The decoder was worked out from Heart alone. Each voice then spoke six sentences with its own stock timing and pitch, through the original decoder and the small ones.
+
+| Voice | Economy off | Balanced off | Fidelity off | Balanced mel distance |
+|---|---|---|---|---|
+| Heart | 54% | 38% | 24% | 26 dB |
+| Bella | 57% | 42% | 28% | 28 dB |
+| Adam | 58% | 44% | 32% | 31 dB |
+| Emma | 61% | 47% | 34% | 39 dB |
+| Michael | 66% | 49% | 36% | 32 dB |
+| George | 67% | 49% | 38% | 37 dB |
+| Nicole | 67% | 54% | 40% | 34 dB |
+
+Whisper hears the same words from Balanced as from the original in five sentences for Bella, Michael, Adam, Emma and George, with two kinds of exception: "her camera" as "a camera" for Emma, and "died on the way", which it hears as "in" from the original too.
+
+Step 3 over again from Heart, Bella, Michael, Adam, Emma and Sarah, Balanced size, on kept-apart sentences with Heart's timing and pitch:
+
+| Voice | From Heart alone | From six voices |
+|---|---|---|
+| Heart | 35.3% | 36.2% |
+| Bella, Michael, Adam, Emma, Sarah | 39.8, 45.3, 42.9, 46.0, 40.8% | 38.2, 40.0, 37.9, 42.0, 38.4% |
+| Never used: Nicole, George, Fenrir, Isabella, Puck, Sky | 51.2, 48.4, 39.1, 46.6, 40.5, 39.3% | 49.0, 43.4, 37.2, 43.9, 38.7, 38.7% |
+
+All six voices it never saw improve, and Heart loses 0.9 points. Balanced is still the file worked out from Heart alone, because that is the one that was heard.
 
 ## Not settled
 
-Whether any size keeps Heart's sound without flutter is for an ear to say. The distances above do not decide it.
+The ear has judged Heart only: no pronounced flutter in Fidelity or Balanced, weaker articulation in Economy. Nobody has judged the other voices or the six-voice version.
 
 ## Run
 
@@ -45,4 +73,4 @@ Whether any size keeps Heart's sound without flutter is for an ear to say. The d
 ./student/Test-SmallDecoder.ps1 -PackagePath $package -KernelDirectory $out -DecoderPath $file -EvidencePath $unseen
 ```
 
-The three files, the scripts that made them and every measurement are in the release assets folder under `small-decoder`. They are not in the package or the repository.
+The files, the scripts that made them and every measurement are in the release assets folder under `small-decoder`. They are not in the package or the repository.
