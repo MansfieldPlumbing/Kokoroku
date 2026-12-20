@@ -22,6 +22,35 @@ The phonemizer already had ten pieces (re-, un-, -s twice, -er twice, -ly, -ness
 - Cost: a word built from nothing held is 0.05 ms on average and 0.2 ms for *unkillability*. Whole sentences took 1.3 to 2.4 ms, known words included.
 - Seven sentences with built words all reached the generator's inputs. Nobody has listened to them.
 
+## Where a new word fails
+
+344 forms the dictionary lacks, made from 61 kept-apart verbs with -able, un- -able, -ability, re-, -er and -ingly, each said in one sentence. All fail the dictionary lookup by construction. Each is put in the first class it reaches after that.
+
+| Class | Words |
+|---|---|
+| Not split into known parts | 0 |
+| Split two equally good ways that sound different | 1 |
+| Refused, because the voice has no evidence for a sound | 0 |
+| Said, but some sound stands in a sequence the voice never measured | 343 |
+| Said, every sequence measured | 0 |
+
+No pronunciation exists to judge these words by, so wrong sounds are counted only on the withheld dictionary words above. The forms are built from known verbs, so the first row says nothing about names or foreign words.
+
+The last gap belongs to the voice more than to the words: 60.6% of the new words' sounds stand in an unmeasured sequence (the sound before, itself, the sound after), and so do 48.0% of the sounds in the dictionary verbs they came from. The voice then falls back on shorter sequences.
+
+| Step, median | ms |
+|---|---|
+| Find in the dictionary | 0.03 |
+| Build from parts, nothing held | 0.08 |
+| Guess from spelling | 0.22 |
+| Whole sentence to phones | 1.6 |
+| Its timing | 1.1 |
+| All the way to the generator's inputs, with the shipping field step | 38 |
+
+So a new word is not slow. Reductions that stand alone: parts are kept as objects and reused, where the phonemizer splits its rule text again at every step; and 18% of entries could be dropped.
+
+Columns and Providence were not used. Nothing here needed acquisition: the dictionary already held the evidence.
+
 ## Where parts are not enough
 
 - Stress that moves with the ending: telegraph, telegrapher; academe, academism. -ion and -ation on a bare verb lost to the spelling guess on the shaping half and are left out.

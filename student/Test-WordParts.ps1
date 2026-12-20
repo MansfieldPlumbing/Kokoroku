@@ -54,4 +54,27 @@ $kernelA = [Reflection.Assembly]::Load((Read-HeartResource $package 'StudentPros
 $said = 0; $tries = 'That rumor is unkillable, and so is its unkillability.', 'The plan was unworkably vague.', 'Is this file downloadable?', 'She is an overthinker.', 'We relabeled the misfiled folders.', 'His rewatchability score was low.', 'It was a jawdroppingly slow download.'
 foreach ($s in $tries) { $r = $front.Pronounce.Invoke($s); $built = @($r.WordParts | ForEach-Object { "$($_.Word) was $($_.Was) now $($_.Spoken)" }) -join ', '; try { $null = Invoke-StudentTimingCandidate $kernelA $clockA $model $table $front $s; $said++; "SAID $s [$built]" } catch { "REFUSED $s [$built] $($_.Exception.Message)" } }
 "$said of $($tries.Count) sentences reached the generator's inputs"
+
+# New words: forms of kept-apart verbs that the dictionary lacks, said in one sentence. Each is put in the first class it fails.
+# No pronunciation exists to judge these by, so a wrong sound can only be counted on the withheld words above.
+function Get-Median($Values) { $s = @($Values | Sort-Object); $s[[int][Math]::Floor($s.Count / 2)] }
+$verbs = @(for ($id = 0; $id -lt $lexicon::Count(); $id++) { $w = $lexicon::Form($id); if ($w -cmatch '^[a-z]{4,7}$' -and ($lexicon::Capabilities($id) -band 31) -band 2 -and (Get-Side $w) -eq 1) { $w } })
+$new = [Collections.Generic.List[object]]::new(); $step = [Math]::Max(1, [int][Math]::Floor($verbs.Count / 60)); $bare = { param($v) $v -cmatch '[^e]e$' ? $v.Substring(0, $v.Length - 1) : $v }
+for ($i = 0; $i -lt $verbs.Count; $i += $step) { $v = $verbs[$i]; $s = & $bare $v; foreach ($f in "${s}able", "un${s}able", "${s}ability", "re$v", "${s}er", "${s}ingly") { if ($lexicon::Find($f) -lt 0) { $new.Add([pscustomobject]@{ Word = $f; Root = $v }) } } }
+$class = [ordered]@{ 'not split into known parts' = 0; 'split two ways that sound different' = 0; 'refused: no evidence for a sound' = 0; 'said, but a sound sequence was never measured' = 0; 'said, every sequence measured' = 0 }; $thinNew = 0; $soundsNew = 0; $thinOld = 0; $soundsOld = 0; $time = @{}; foreach ($n in 'find', 'build', 'guess', 'sentence', 'timing', 'rest') { $time[$n] = [Collections.Generic.List[double]]::new() }
+function Add-Time([string] $Name, [scriptblock] $Act) { $w = [Diagnostics.Stopwatch]::StartNew(); $r = & $Act; $time[$Name].Add($w.Elapsed.TotalMilliseconds); , $r }
+# How many of a word's own sounds stand in a sequence (the sound before, itself, the sound after) the voice never measured.
+function Get-Thin([string] $Word) { $r = $front.Pronounce.Invoke("They said $Word again."); $t = @($r.Tokens | Where-Object Word -EQ $Word)[0]; $o = Invoke-StudentTimingCandidate $kernelA $clockA $model $table $front "They said $Word again."; $from = $t.EmissionStart + 1; $to = $from + ([string]$t.Pron).Length; @(@($o.Unsupported | Where-Object { $_ -ge $from -and $_ -lt $to }).Count, ($to - $from)) }
+$null = foreach ($n in $new | Select-Object -First 40) { $words.Held.Clear(); $words.Compose($n.Word, '01234', 0); $driver::SoundOut($n.Word, -1); $lexicon::Find($n.Word); $front.Pronounce.Invoke("They said $($n.Word) again.") }
+foreach ($n in $new) {
+    $null = Add-Time find { $lexicon::Find($n.Word) }; $words.Held.Clear(); $b = Add-Time build { $words.Compose($n.Word, '01234', 0) }; $null = Add-Time guess { $driver::SoundOut($n.Word, -1) }
+    if ($null -eq $b -or $b -isnot $kernel.Assembly.GetType('StudentWord')) { $class['not split into known parts']++; continue }; if ($b.Rivals) { $class['split two ways that sound different']++; continue }
+    $words.Held.Clear(); $r = Add-Time sentence { $front.Pronounce.Invoke("They said $($n.Word) again.") }; $null = Add-Time timing { Get-StudentTiming $clockA $table ([string]$r.KokoroPhones) }
+    try { $q = Get-Thin $n.Word; $null = Add-Time rest { Invoke-StudentTimingCandidate $kernelA $clockA $model $table $front "They said $($n.Word) again." }; $o = Get-Thin $n.Root } catch { $class['refused: no evidence for a sound']++; continue }
+    $thinNew += $q[0]; $soundsNew += $q[1]; $thinOld += $o[0]; $soundsOld += $o[1]; $class[$q[0] ? 'said, but a sound sequence was never measured' : 'said, every sequence measured']++
+}
+"$($new.Count) new words from $([Math]::Ceiling($verbs.Count / $step)) verbs: $(($class.GetEnumerator() | ForEach-Object { "$($_.Name) $($_.Value)" }) -join '; ')"
+"sounds in a sequence never measured: new words {0:p1} of {1}, the dictionary verbs they came from {2:p1} of {3}" -f ($thinNew / $soundsNew), $soundsNew, ($thinOld / $soundsOld), $soundsOld
+"median ms: find in the dictionary {0:n4}; build from parts {1:n3}; guess from spelling {2:n3}; whole sentence to phones {3:n2}; its timing {4:n2}; all the way to the generator's inputs {5:n2}" -f (Get-Median $time.find), (Get-Median $time.build), (Get-Median $time.guess), (Get-Median $time.sentence), (Get-Median $time.timing), (Get-Median $time.rest)
+Assert-Case 'building a word costs less than guessing it' ((Get-Median $time.build) -lt (Get-Median $time.guess))
 "$script:failed failed"; if ($script:failed) { exit 1 }
