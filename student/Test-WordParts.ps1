@@ -26,7 +26,7 @@ Assert-Case 'killable is kill and -able' ((Get-Parts $words.Compose('killable', 
 Assert-Case 'unkillability keeps the sound of kill' (@($front.Pronounce.Invoke('They said unkillability again.').Tokens | Where-Object Word -EQ 'unkillability')[0].Pron.Contains('kˌɪl'))
 $same = 0; $plain = 'The photographer left the door open.', 'She said, "Put the onions in first and let them cook until they''re soft."', 'The storm knocked out the power last night.'; foreach ($s in $plain) { $same += $front.Pronounce.Invoke($s).KokoroPhones -ceq $readings.Pronounce.Invoke($s).KokoroPhones }
 # Chat's short forms: the table's, the rule's, and words that only look like them.
-foreach ($pair in ('lol', 'lˈɑl'), ('jfc', 'ʤˌAˌɛfsˈi'), ('hmu', 'ˌAʧˌɛmjˈu'), ('bffs', 'bˌiˌɛfˈɛfs'), ('dms', 'dˌiˈɛmz'), ('hmm', 'hmm'), ('killable', 'kˈɪləbəl')) { Assert-Case "$($pair[0]) is said $($pair[1])" (@($front.Pronounce.Invoke("Yeah $($pair[0]) okay.").Tokens | Where-Object Word -CEQ $pair[0])[0].Pron -ceq $pair[1]) }
+foreach ($pair in ('lol', 'lˈɑl'), ('LOL', 'ˌɛlˌOˈɛl'), ('Lol', 'lˈɑl'), ('jfc', 'ʤˌAˌɛfsˈi'), ('hmu', 'ˌAʧˌɛmjˈu'), ('bffs', 'bˌiˌɛfˈɛfs'), ('dms', 'dˌiˈɛmz'), ('hmm', 'hmm'), ('killable', 'kˈɪləbəl')) { Assert-Case "$($pair[0]) is said $($pair[1])" (@($front.Pronounce.Invoke("Yeah $($pair[0]) okay.").Tokens | Where-Object Word -CEQ $pair[0])[0].Pron -ceq $pair[1]) }
 Assert-Case 'Btw may open a sentence' (@($front.Pronounce.Invoke('Btw it works.').Tokens)[0].PronunciationSource -ceq 'ShortForm')
 Assert-Case 'sentences of known words are untouched' ($same -eq $plain.Count)
 

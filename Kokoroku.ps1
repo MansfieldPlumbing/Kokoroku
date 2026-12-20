@@ -1611,7 +1611,7 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
             $was = [string]$token.Pron; $way = ''; $word = $null; $lower = $token.Word.ToLowerInvariant()
             $guessed = $token.PronunciationSource -ceq 'Phonics'
             # Chat's short forms: the few in the table, and by rule any guessed word with no vowel letter, such as btw.
-            $listed = $short.TryGetValue($lower, [ref]$way) -and $way -cne 'Keep'
+            $listed = ($short.TryGetValue($token.Word, [ref]$way) -or $short.TryGetValue($lower, [ref]$way)) -and $way -cne 'Keep'
             if ($listed -or ($guessed -and !$way -and ($token.Identity ? $token.Word : $lower) -cmatch '^[b-df-hj-np-tv-z]{2,6}$')) {
                 $spoken = switch ($listed ? $way : 'Letters') { 'Letters' { $spell.Invoke($lower.ToUpperInvariant()) } 'Plural' { $Kernel::Ending($spell.Invoke($lower.Substring(0, $lower.Length - 1).ToUpperInvariant()), 'S') } default { $way } }
             } else {

@@ -1,5 +1,6 @@
 # Short forms from typed chat. A lowercase word with no vowel letter is said by its letters, so only these need a row.
 # form,way: Letters says each letter, Plural says the letters of the form without its s, Keep leaves it alone, anything else is the sound.
+# A row in capitals is for the word typed in capitals; otherwise one row serves every case.
 lmao,Letters
 lmfao,Letters
 omg,Letters
@@ -31,6 +32,7 @@ gfs,Plural
 bfs,Plural
 bffs,Plural
 lol,lˈɑl
+LOL,Letters
 rofl,ɹˈɑfəl
 yolo,jˈOlO
 fomo,fˈOmO
