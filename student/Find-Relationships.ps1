@@ -7,14 +7,18 @@ Knows nothing about English. Each input row is one observation, tab separated wi
   key       what was observed                     family    rows that must stay on one side of the division
   observed  what the source gives                 said      what the system gives
   about     space-separated facts about the thing reading   space-separated facts about how the source was read
+  otherwise what else the source could be read to give, separated by |. It may be left out.
 The families are divided three ways. Rules are proposed on one half, tested on a quarter, and the last quarter is
 sealed until -OpenSealed. A rule is a condition (one fact, or two) and the value it gives. Rules apply in the order
 they were admitted and a later one wins, so an exception is a rule admitted after the one it corrects.
 
 Round by round: set agreements aside; take the condition that mends the most of what is left; test it; admit or
 reject it, and write down why. The cases that contradict an admitted rule propose the next, narrower conditions.
-If those cases share a fact about the reading far more often than the rest, the reading is suspect: its observations
-become undecided and everything is reconsidered. At the end each rule must still earn its place without the others.
+If those cases share a fact about the reading far more often than the rest, the reading is suspect. That does not discredit
+the observations: their interpretation is InsufficientEvidence, every candidate is kept, and the rules are found again without
+them. At the end those rules judge each withheld observation by itself. One is Resolved when a rule covers it and gives exactly
+one of its candidates. The rest stay undecided. A resolved one is never counted as evidence for the rule that resolved it.
+Each rule must also still earn its place without the others.
 
 Every verdict is appended to the journal. A stopped run carries on from it. This is acquisition, outside deployment.
 .PARAMETER Price
@@ -39,7 +43,7 @@ class Relationship {
 
 class Inquiry {
     [string[]] $Key; [string[]] $Observed; [string[]] $Said; [string[]] $Now; [int[]] $Part
-    [object[]] $About; [object[]] $Reading; [bool[]] $Undecided
+    [object[]] $About; [object[]] $Reading; [object[]] $Otherwise; [bool[]] $Undecided
     # fact -> the rows it holds for, by part: 0 proposes, 1 tests, 2 is sealed
     [Collections.Generic.Dictionary[string, Collections.Generic.List[int]][]] $Rows
 
@@ -51,11 +55,12 @@ class Inquiry {
     Inquiry([string[]] $lines, [bool] $shuffle) {
         $n = $lines.Count - 1
         $this.Key = [string[]]::new($n); $this.Observed = [string[]]::new($n); $this.Said = [string[]]::new($n); $this.Part = [int[]]::new($n)
-        $this.About = [object[]]::new($n); $this.Reading = [object[]]::new($n); $this.Undecided = [bool[]]::new($n)
+        $this.About = [object[]]::new($n); $this.Reading = [object[]]::new($n); $this.Otherwise = [object[]]::new($n); $this.Undecided = [bool[]]::new($n)
         $this.Rows = @(1..3 | ForEach-Object { [Collections.Generic.Dictionary[string, Collections.Generic.List[int]]]::new([StringComparer]::Ordinal) })
         for ($i = 0; $i -lt $n; $i++) {
             $f = $lines[$i + 1].Split("`t"); $this.Key[$i] = $f[0]; $this.Observed[$i] = $f[2]; $this.Said[$i] = $f[3]; $this.Part[$i] = [Inquiry]::PartOf($f[1])
             $this.About[$i] = $f[4].Split(' ', [StringSplitOptions]::RemoveEmptyEntries); $this.Reading[$i] = $f[5].Split(' ', [StringSplitOptions]::RemoveEmptyEntries)
+            $this.Otherwise[$i] = $f.Count -gt 6 ? $f[6].Split('|', [StringSplitOptions]::RemoveEmptyEntries) : [string[]]@()
             $index = $this.Rows[$this.Part[$i]]
             foreach ($fact in $this.About[$i]) { $list = $null; if (!$index.TryGetValue($fact, [ref]$list)) { $list = [Collections.Generic.List[int]]::new(); $index[$fact] = $list }; $list.Add($i) }
         }
@@ -107,6 +112,8 @@ class Inquiry {
         return @(foreach ($x in $bad.Keys) { if ($bad[$x] -ge 8 -and $bad[$x] / $nb -ge 5 * ([int]$good[$x] + 1) / ($ng + 1)) { $x } })
     }
 
+    # What the rules give a row, withheld or not; nothing when no rule covers it.
+    [string] Judge([int] $i, [Relationship[]] $rules) { $v = ''; foreach ($r in $rules) { if ($this.About[$i] -ccontains $r.When[0] -and ($r.When.Count -eq 1 -or $this.About[$i] -ccontains $r.When[1])) { $v = $r.Gives } }; return $v }
     [int] Withhold([string] $fact) { $n = 0; for ($i = 0; $i -lt $this.Key.Count; $i++) { if (!$this.Undecided[$i] -and $this.Reading[$i] -ccontains $fact) { $this.Undecided[$i] = $true; $n++ } }; return $n }
 }
 
@@ -201,3 +208,5 @@ $verdicts = [IO.File]::ReadAllLines($Journal) | ForEach-Object { $_.Split("`t")[
 if ($OpenSealed) { [IO.File]::AppendAllText($Journal, "opened`t$([datetime]::UtcNow.ToString('o'))`n") }
 $left = for ($i = 0; $i -lt $q.Key.Count; $i++) { if ($q.Part[$i] -lt 2 -and !$q.Undecided[$i] -and $q.Now[$i] -cne $q.Observed[$i]) { "$($q.Key[$i])`t$($q.Observed[$i])`t$($q.Now[$i])`t$($q.About[$i] -join ' ')" } }
 [IO.File]::WriteAllLines("$Journal.left", @($left))
+$open = for ($i = 0; $i -lt $q.Key.Count; $i++) { if ($q.Part[$i] -lt 2 -and $q.Undecided[$i]) { $all = @($q.Observed[$i]) + $q.Otherwise[$i]; $v = $q.Judge($i, $rules); $fits = @($all.Where({ $_ -ceq $v })).Count -eq 1; "$($q.Key[$i])`t$($all -join '|')`t$($fits ? 'Resolved' : 'InsufficientEvidence')`t$($fits ? $v : '')`t$($q.Reading[$i] -join ' ')" } }
+if ($open) { [IO.File]::WriteAllLines("$Journal.undecided", @($open)); "undecided readings kept with their candidates: $(@($open).Count), of which the rules settle $(@($open -cmatch "`tResolved`t").Count)" }

@@ -6,7 +6,8 @@
 2. Set the agreements aside.
 3. Take the condition that mends most of what is left, on the first half. Test it on the second part. Admit or reject it, and write down why.
 4. Let the cases that contradict an admitted rule propose narrower ones.
-5. When those cases share a fact about the reading far more often than the rest, the reading is InsufficientEvidence: those observations become undecided and everything starts again.
+5. When those cases share a fact about the reading far more often than the rest, the reading is InsufficientEvidence: those observations become undecided, with every candidate kept, and everything starts again without them.
+   At the end a rule may resolve one of them, if it covers it and gives exactly one of its candidates.
 6. At the end, drop any rule the others can do without.
 
 The journal is the state. A stopped run carries on from it: four interrupted runs and a fifth gave the same journal as one run, byte for byte. On answers dealt out at random it admitted nothing.
@@ -54,3 +55,16 @@ So the next dependence to remove is the choice of facts.
 ## What is not about English
 
 All of `Find-Relationships.ps1`: it compares strings. Dividing by family, setting agreements aside, counting, testing, narrowing by counterexample, setting a reading aside, dropping and resuming could move to PSC. Reading the books and lining up letters with sounds is English and stays here. Providence already keeps evidence, open questions and withdrawn conclusions, and is where the journal and the cases left over belong. That connection is not made.
+
+## Judging each observation, not its group
+
+The 334 words with two main marks are 334 observations with two candidate readings, the first mark and the second. 253 are outside the sealed part. The rules, found without them, resolve 65: 64 to the second mark, 1 to the first. The other 188 stay InsufficientEvidence with both candidates (`<journal>.undecided`).
+
+An earlier version let the rules settle the whole group. Where a rule spoke, the second mark won 42 to 1 where proposed and 22 to 0 where tested, so all 332 took it. That was wrong. 345 other two-mark words are in the voice's own dictionary:
+
+| | First mark | Second mark | Both or neither |
+|---|---|---|---|
+| A rule covers the word and picks the second | 2 | 65 | 2 |
+| No rule covers the word | 179 | 64 | 28 |
+
+The covered words are not a fair sample of the group: they are the ones whose endings move the stress late. Held-back families did not show it, because they were covered in the same way. Only evidence from outside did.
