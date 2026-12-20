@@ -211,9 +211,9 @@
         AndroidHost = @{ Status = 'Candidate'; Where = 'student/HeartOnDevice.md'; Open = 'Needs the phone' }
         DecoderReductions = @{ Status = 'Candidate'; Where = 'student/HeartDecoderReduction.md'; Open = 'Exact and approximate reductions measured by Sol. Not joined to the small decoder' }
         SpeakerObservations = @{ Status = 'Investigation'; Where = 'student/SpeakerObservations.md'; Open = 'Resumable recordings of three stock speakers' }
-        MusicalBass = @{ Status = 'Superseded'; Where = 'commit f56e3a6 on codex/speaker-observation-acquisition'; Open = 'A rule for one word. Readings and PassageClues settle the same cases' }
+        MusicalBass = @{ Status = 'Superseded'; Where = 'tag archive/codex/speaker-observation-acquisition'; Open = 'A rule for one word. Readings and PassageClues settle the same cases' }
         GestureScore = @{ Status = 'Investigation'; Where = 'branch codex/kokoroku-supplied-prosody'; Open = 'Not merged: supplied prosody and scored phonetic gestures' }
-        AcousticObserver = @{ Status = 'Investigation'; Where = 'branch antigravity/heart-acoustic-observer'; Open = 'Not merged: 24 kHz observer and terminal release study' }
+        AcousticObserver = @{ Status = 'Investigation'; Where = 'tag archive/antigravity/heart-acoustic-observer'; Open = 'Not merged: 24 kHz observer and terminal release study' }
         GeneratorSearch = @{ Status = 'Investigation'; Where = 'assets generator-reach'; Open = 'Finds generator inputs for a recorded sound. PyTorch, not in the shipping path' }
         VoiceAcquisition = @{ Status = 'Investigation'; Where = 'assets voice-acquisition'; Open = 'Finds a voice row from recordings. PyTorch, not in the shipping path' }
         RuleFinder = @{ Status = 'Candidate'; Where = 'student/Find-Relationships.ps1'; Open = 'Not language specific. Not connected to Providence' }

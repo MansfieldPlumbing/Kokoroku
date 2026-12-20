@@ -2207,17 +2207,24 @@ function Open-StudentNames($Frontend) {
 
 # A story's people as text, so a later process can go on without the passage. Every statement is kept, replaced ones too.
 # The first line is the digest of the rest: a file that was cut short or altered is refused, not partly believed.
+# One line for each person (P, surname, names) with a line for each of their statements (S) under it, tab separated.
 function Save-StudentStory($Names, [string] $Path) {
-    $people = @(foreach ($p in $Names.People) { [ordered]@{ Names = $p.Names; Surname = $p.Surname; Statements = @(foreach ($s in $p.Statements) { [ordered]@{ Sound = $s.Sound; Like = $s.Like; Text = $s.Text; Sentence = $s.Sentence; Replaced = $s.Replaced } }) } })
-    $body = ConvertTo-Json -InputObject $people -Depth 5 -Compress; $bytes = [Text.Encoding]::UTF8.GetBytes($body)
-    [IO.File]::WriteAllText("$Path.new", [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes)) + "`n" + $body); [IO.File]::Move("$Path.new", $Path, $true)
+    $cell = { param($v) ([string]$v).Replace('\', '\\').Replace("`t", '\t').Replace("`r", '\r').Replace("`n", '\n') }
+    $body = @(foreach ($p in $Names.People) {
+        (@('P', $p.Surname) + @($p.Names)).ForEach({ & $cell $_ }) -join "`t"
+        foreach ($s in $p.Statements) { @('S', $s.Sound, $s.Like, $s.Text, $s.Sentence, $s.Replaced).ForEach({ & $cell $_ }) -join "`t" }
+    }) -join "`n"
+    [IO.File]::WriteAllText("$Path.new", [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($body))) + "`n" + $body); [IO.File]::Move("$Path.new", $Path, $true)
 }
 function Read-StudentStory($Names, [string] $Path) {
     $digest, $body = [IO.File]::ReadAllText($Path).Split("`n", 2)
     if (!$body -or $digest -cne [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([Text.Encoding]::UTF8.GetBytes($body)))) { throw "FAIL_STORY_ALTERED $Path" }
-    $read = @(foreach ($p in @(ConvertFrom-Json $body)) {
-        $person = [StudentPerson]@{ Names = [string[]]@($p.Names); Surname = $p.Surname }
-        $person.Statements = @(foreach ($s in $p.Statements) { [StudentStatement]@{ Spelling = $p.Surname; Sound = $s.Sound; Like = $s.Like; Text = $s.Text; Sentence = $s.Sentence; Replaced = $s.Replaced; Person = $person } }); $person })
+    $read = [Collections.Generic.List[object]]::new()
+    foreach ($line in $body.Split("`n")) {
+        $f = @($line.Split("`t").ForEach({ [regex]::Unescape($_) }))
+        if ($f[0] -ceq 'P') { $person = [StudentPerson]@{ Surname = $f[1]; Names = [string[]]@($f | Select-Object -Skip 2) }; $read.Add($person) }
+        else { $person.Statements += [StudentStatement]@{ Spelling = $person.Surname; Sound = $f[1]; Like = $f[2]; Text = $f[3]; Sentence = [int]$f[4]; Replaced = $f[5] -ceq 'True'; Person = $person } }
+    }
     & $Names.Forget; foreach ($person in $read) { $Names.People.Add($person) }
 }
 
@@ -3555,20 +3562,20 @@ function Select-Kokoroku($System, $Change) {
 }
 
 function New-KokorokuSystem($Manifest, [string] $Root, [string] $Assets, [string] $Source, [string] $SourceSHA256, $Composition, $Cache) {
-    $system = [pscustomobject]@{ PSTypeName = 'Kokoroku.System'; Composition = $Composition; Manifest = $Manifest; Root = $Root; Assets = $Assets; Source = $Source; SourceSHA256 = $SourceSHA256; Cache = $Cache; Voices = [ordered]@{} }
+    $made = [pscustomobject]@{ PSTypeName = 'Kokoroku.System'; Composition = $Composition; Manifest = $Manifest; Root = $Root; Assets = $Assets; Source = $Source; SourceSHA256 = $SourceSHA256; Cache = $Cache; Voices = [ordered]@{} }
     foreach ($name in $Manifest.Voices.Keys | Sort-Object) {
-        $voice = [pscustomobject]@{ PSTypeName = 'Kokoroku.Voice'; Name = $name; Status = $Manifest.Voices[$name].Status; About = $Manifest.Voices[$name].About; System = $system }
+        $voice = [pscustomobject]@{ PSTypeName = 'Kokoroku.Voice'; Name = $name; Status = $Manifest.Voices[$name].Status; About = $Manifest.Voices[$name].About; System = $made }
         $voice | Add-Member ScriptMethod Speak { param([string] $Text) Invoke-KokorokuSpeech (Select-Kokoroku $this.System @{ Voice = $this.Name }) $Text $true }
-        $voice | Add-Member ScriptMethod Analyze { param([string] $Text) Invoke-KokorokuSpeech (Select-Kokoroku $this.System @{ Voice = $this.Name }) $Text $false }; $system.Voices[$name] = $voice
+        $voice | Add-Member ScriptMethod Analyze { param([string] $Text) Invoke-KokorokuSpeech (Select-Kokoroku $this.System @{ Voice = $this.Name }) $Text $false }; $made.Voices[$name] = $voice
     }
-    $system | Add-Member ScriptMethod With { param($Change) if ($Change -is [string]) { $Change = $this.Manifest.Compositions[$Change] ?? $(throw "No composition $Change.") }; Select-Kokoroku $this $Change }
-    $system | Add-Member ScriptMethod Compare { param([string] $Stage, [string] $Left, [string] $Right, [string] $Text, [bool] $Sound = $false) Compare-KokorokuStage $this $Stage $Left $Right $Text $Sound }
-    $system | Add-Member ScriptMethod Explain { param($Speech, [string] $Word) $Speech.Pronunciations.Where({ $_.Word -ceq $Word }); $Speech.Words.Where({ $_.Text -ceq $Word }) | Select-Object Text, Types, Pronunciations, Evidence, Status; $Speech.Numbers.Where({ $_.Written -ceq $Word }) | Select-Object Written, Role, Said, Evidence }
-    $system | Add-Member ScriptMethod Read { param([string[]] $Sentences) & (Open-KokorokuPronunciation $this 'Objects').Passage.Read $Sentences }
-    $system | Add-Member ScriptMethod Save { param($Speech, [string] $Path) & (Open-KokorokuGenerator $this) { param($p, $a) Write-OfflineWave $p $a } $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) $Speech.Audio }
-    $system | Add-Member ScriptMethod Replay { param($Provenance) $made = Invoke-KokorokuSpeech (Select-Kokoroku $this $Provenance.Composition) $Provenance.Text ($null -ne $Provenance.Audio); [pscustomobject]@{ SameField = $made.Provenance.Field -ceq $Provenance.Field; SameAudio = $made.Provenance.Audio -ceq $Provenance.Audio; SameSource = $made.Provenance.Source -ceq $Provenance.Source; Speech = $made } }
-    $system | Add-Member ScriptMethod Parts { Get-KokorokuParts $this }
-    $system
+    $made | Add-Member ScriptMethod With { param($Change) if ($Change -is [string]) { $Change = $this.Manifest.Compositions[$Change] ?? $(throw "No composition $Change.") }; Select-Kokoroku $this $Change }
+    $made | Add-Member ScriptMethod Compare { param([string] $Stage, [string] $Left, [string] $Right, [string] $Text, [bool] $Sound = $false) Compare-KokorokuStage $this $Stage $Left $Right $Text $Sound }
+    $made | Add-Member ScriptMethod Explain { param($Speech, [string] $Word) $Speech.Pronunciations.Where({ $_.Word -ceq $Word }); $Speech.Words.Where({ $_.Text -ceq $Word }) | Select-Object Text, Types, Pronunciations, Evidence, Status; $Speech.Numbers.Where({ $_.Written -ceq $Word }) | Select-Object Written, Role, Said, Evidence }
+    $made | Add-Member ScriptMethod Read { param([string[]] $Sentences) & (Open-KokorokuPronunciation $this 'Objects').Passage.Read $Sentences }
+    $made | Add-Member ScriptMethod Save { param($Speech, [string] $Path) & (Open-KokorokuGenerator $this) { param($p, $a) Write-OfflineWave $p $a } $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) $Speech.Audio }
+    $made | Add-Member ScriptMethod Replay { param($Provenance) $again = Invoke-KokorokuSpeech (Select-Kokoroku $this $Provenance.Composition) $Provenance.Text ($null -ne $Provenance.Audio); [pscustomobject]@{ SameField = $again.Provenance.Field -ceq $Provenance.Field; SameAudio = $again.Provenance.Audio -ceq $Provenance.Audio; SameSource = $again.Provenance.Source -ceq $Provenance.Source; Speech = $again } }
+    $made | Add-Member ScriptMethod Parts { Get-KokorokuParts $this }
+    $made
 }
 
 # Every realization of every stage, what is known about it, and whether its resources are here.
@@ -3589,11 +3596,11 @@ function Open-Kokoroku([string] $Source, [string] $Assets, [string] $Composition
 
 if ($KokorokuMode -cne 'Library') {
     # A module of its own holds everything, so the objects keep working after this script returns.
-    $module = New-Module -ArgumentList $PSCommandPath -ScriptBlock { param($Source) . $Source; $ErrorActionPreference = 'Stop' }
-    $system = & $module { param($s, $a, $c) Open-Kokoroku $s $a $c } $PSCommandPath $KokorokuAssets $KokorokuComposition
+    $holder = New-Module -ArgumentList $PSCommandPath -ScriptBlock { param($Source) . $Source; $ErrorActionPreference = 'Stop' }
+    $kokoroku = & $holder { param($s, $a, $c) Open-Kokoroku $s $a $c } $PSCommandPath $KokorokuAssets $KokorokuComposition
     switch ($KokorokuMode) {
-        'Api' { $system }
-        'Speak' { if (!$KokorokuText) { throw 'Speak needs -Text.' }; $speech = $system.Voices[$system.Composition.Voice].Speak($KokorokuText); if ($KokorokuOut) { $system.Save($speech, $KokorokuOut) }; $speech }
-        'Qualify' { & "$PSScriptRoot/Test-Kokoroku.ps1" -System $system }
+        'Api' { $kokoroku }
+        'Speak' { if (!$KokorokuText) { throw 'Speak needs -Text.' }; $speech = $kokoroku.Voices[$kokoroku.Composition.Voice].Speak($KokorokuText); if ($KokorokuOut) { $kokoroku.Save($speech, $KokorokuOut) }; $speech }
+        'Qualify' { & "$PSScriptRoot/Test-Kokoroku.ps1" -System $kokoroku }
     }
 }
