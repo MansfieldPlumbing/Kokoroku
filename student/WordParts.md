@@ -101,13 +101,27 @@ On the 1,539 kept-apart words these endings touch, 785 come out right or nearly,
 
 `Read-WordSources.ps1` reads Project Gutenberg's Webster's Unabridged (1913), Swinton's New Word-Analysis (1879) and Moby Hyphenator into one row a statement: word, syllables, stress, origin, parts, and the line it came from. It is acquisition, outside deployment. The texts stay in the evidence folder. Nothing here needs attribution or share-alike terms.
 
-**Stress.** Webster marks it for nearly every word. Where our dictionary has the word with as many syllables (37,474 words), the stress agrees for 95.8%. 41,301 words the dictionary lacks are in `word-stress.txt`, as facts only: the word, its syllables, its stress. An unknown word is now said with the first of its candidate sounds whose stress is the book's, or with its stress moved there.
+**Stress.** Webster marks it for nearly every word. Where our dictionary has the word with as many syllables (37,474 words), the stress agrees for 95.8%. It lists 41,301 words the dictionary lacks. `word-stress.txt` holds only what the rules cannot already do (below), as facts only: the word, its syllables, its stress. An unknown word is now said with the first of its candidate sounds whose stress is the book's, or with its stress moved there.
 
 | | Before | Parts | Parts and the book |
 |---|---|---|---|
 | 1,117 real words the dictionary lacks, stress right | 75% | 77% | 96% |
 
 The book decides the stress, so that last figure shows only that it was followed. Whether the words sound better was scored on dictionary words with their own entries hidden, 1,825 from the kept-apart half: right or nearly, 45.4% before and 49.2% after. The vowels are still the larger error.
+
+**Rules before lists.** The full list took 425 KB, and three quarters of it said what the word parts and the guess already did. Seven endings carry a rule of their own, nominated on half of the words and scored on the other half:
+
+| Ending | Stress from the end | Kept words | Right before | Right after |
+|---|---|---|---|---|
+| -ion | 2 | 960 | 861 | 920 |
+| -ic | 2 | 726 | 680 | 710 |
+| -cally | 4 | 105 | 38 | 105 |
+| -ia | 3 | 190 | 142 | 176 |
+| -ogy | 3 | 76 | 53 | 74 |
+| -ity | 3 | 375 | 355 | 364 |
+| -meter | 3 | 60 | 47 | 57 |
+
+They broke 7 words (mismeter, unpity). With them, 32,484 words need no entry, 7,095 stay listed, and 1,722 are right neither way and are left out. The file is 73 KB and the score on the 1,117 words is the same 96%. The rules also reach words no book lists; that was not scored.
 
 **False splits.** When a split puts the stress somewhere Webster does not, it is nearly always wrong: 9 of 10 or more are for joined words, against 79% right where the stress agrees and Webster gives no other origin.
 

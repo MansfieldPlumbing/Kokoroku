@@ -1661,10 +1661,11 @@ function Select-StudentStressed([string[]] $Sounds, [int] $Syllables, [int] $Str
     for ($i = $s.Length - 1; $i -ge 0; $i--) { if ('AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($s[$i]) -ge 0 -and ++$n -eq $Stress) { return $s.Insert($i, 'ˈ') } }
 }
 
-# Stressed holds the words whose stress a book gives, a line for each syllable count and stressed syllable from the end.
+# Stressed holds where words are stressed, counted from the end. '-ic 2' is a rule for an ending. The other lines are the
+# words the rules get wrong, a line for each syllable count and stressed syllable.
 function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [string[]] $Pieces, [string[]] $ShortForms, [string[]] $Stressed) {
-    $stress = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
-    foreach ($row in $Stressed) { if ($row -and $row[0] -cne '#') { $f = $row.Split(' '); for ($i = 1; $i -lt $f.Count; $i++) { $stress[$f[$i]] = $f[0] } } }
+    $stress = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal); $laws = @{}
+    foreach ($row in $Stressed) { if ($row -and $row[0] -cne '#') { $f = $row.Split(' '); if ($f[0][0] -ceq '-') { $laws[$f[0].Substring(1)] = [int]$f[1]; continue }; for ($i = 1; $i -lt $f.Count; $i++) { $stress[$f[$i]] = $f[0] } } }
     $short = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
     foreach ($row in $ShortForms) { if ($row -and $row[0] -cne '#') { $f = $row.Split(','); $short.Add($f[0], $f[1]) } }
     $spell = $Lexicon.Assembly.GetType('CorePolish', $true).GetMethod('Spell').CreateDelegate([Func[string, string]])
@@ -1676,7 +1677,7 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
         $result | Add-Member -NotePropertyName WordParts -NotePropertyValue $built -Force
         foreach ($token in $result.Tokens) {
             if ($null -eq $token.EmissionStart) { continue }
-            $was = [string]$token.Pron; $way = ''; $word = $null; $known = $false; $lower = $token.Word.ToLowerInvariant()
+            $was = [string]$token.Pron; $way = ''; $word = $null; $known = $false; $law = 0; $lower = $token.Word.ToLowerInvariant()
             $guessed = $token.PronunciationSource -ceq 'Phonics'
             # Chat's short forms: the few in the table, and by rule any guessed word with no vowel letter, such as btw.
             $listed = ($short.TryGetValue($token.Word, [ref]$way) -or $short.TryGetValue($lower, [ref]$way)) -and $way -cne 'Keep'
@@ -1685,14 +1686,16 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
             } else {
                 if (!$guessed) { continue }
                 $word = $made.Compose($lower, '01234', 0); $book = ''; $known = $stress.TryGetValue($lower, [ref]$book)
-                if (!$word -and !$known) { continue }
+                $law = 0; if (!$known) { foreach ($n in 5..2) { if ($lower.Length -ge $n + 2 -and ($law = [int]$laws[$lower.Substring($lower.Length - $n)])) { break } } }
+                if (!$word -and !$known -and !$law) { continue }
                 $sound = $word ? $word.Sound : $was
                 if ($known) { $sound = Select-StudentStressed (@($sound) + @($was) + @($token.Alternatives)) ([int]$book.Substring(0, 1)) ([int]$book.Substring(1)) }
+                elseif ($law) { $sound = Select-StudentStressed (@($sound) + @($was) + @($token.Alternatives)) (Measure-StudentStress $sound)[1] $law }
                 $spoken = ConvertTo-StudentSpoken $sound $was; if (!$word -and $spoken -ceq $was) { continue }
             }
             if (([string]$result.KokoroPhones).Substring($token.EmissionStart, $was.Length) -cne $was) { continue }
             $built.Add([pscustomobject]@{ Word = $token.Word; Was = $was; Spoken = $spoken; Parts = $word })
-            $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = $word ? 'Parts' : $known ? 'Stress' : 'ShortForm'
+            $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = $word ? 'Parts' : ($known -or $law) ? 'Stress' : 'ShortForm'
         }
         if ($edits.Count) { Edit-StudentPhones $result $edits }
         $result
