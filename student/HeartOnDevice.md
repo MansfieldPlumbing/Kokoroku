@@ -49,6 +49,8 @@ Warm, text to PCM in memory, SM8550, stock resident generator (942 ticks, 11.775
 | One sentence | Baseline | one call | 11.45 s | 140.3 ms | 82x |
 | One sentence | Preferred | one call | 11.45 s | 277.4 ms | 41x |
 | One short sentence | Baseline | one call | 3.13 s | 123.5 ms | 25x |
+| Alice, first 6 passages | Baseline | 1 worker ahead | 65.7 s | 666 ms | 99x |
+| Alice, first 6 passages | Preferred | 4 workers ahead | 65.7 s | 920 ms | 71x |
 | Alice, chapter 1, 64 passages | Baseline | taking turns | 661.4 s | 9.0 s | 73x |
 | Alice, chapter 1, 64 passages | Baseline | 1 worker ahead | 661.4 s | 6.82 s | **97x** |
 | Alice, chapter 1, 64 passages | Preferred | taking turns | 661.6 s | 17.5 s | 38x |
