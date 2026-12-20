@@ -60,26 +60,26 @@ if ($LevelsPath) {
 # Write each channel's inverse deviation and mean, in the generator's integer units, for one sentence's pitch. The six
 # totals weigh log variance and then the mean in deviations. Run after the style, because the ratio must leave the
 # 64-bit product with Ka in range.
-function Set-OfflineGeneratorLevels([byte[]] $Tables, $Packing, [float[]] $Levels, [float[]] $Pitch) {
+function Set-OfflineGeneratorLevels([byte[]] $Image, $Constants, [float[]] $Weights, [float[]] $Pitch) {
     $voiced = 0; $sum = 0.0; $squares = 0.0
     foreach ($hertz in $Pitch) { if ($hertz -gt 10) { $voiced++; $sum += $hertz; $squares += [double]$hertz * $hertz } }
     $mean = $voiced ? $sum / $voiced : 200.0
     $spread = $voiced ? [Math]::Sqrt([Math]::Max(0, $squares / $voiced - $mean * $mean)) : 0.0
     $totals = [double[]]@(1, [Math]::Log($Pitch.Length), (100.0 / $Pitch.Length), ($voiced / $Pitch.Length), ($mean / 200), ($spread / 50))
-    $channels = $Levels.Length / 12; $at = 0
-    foreach ($site in $Packing.MomentSites) {
+    $channels = $Weights.Length / 12; $at = 0
+    foreach ($site in $Constants.MomentSites) {
         for ($channel = 0; $channel -lt $site.Width; $channel++, $at++) {
             $variance = 0.0; $shift = 0.0
-            for ($j = 0; $j -lt 6; $j++) { $variance += $totals[$j] * $Levels[2 * $j * $channels + $at]; $shift += $totals[$j] * $Levels[(2 * $j + 1) * $channels + $at] }
+            for ($j = 0; $j -lt 6; $j++) { $variance += $totals[$j] * $Weights[2 * $j * $channels + $at]; $shift += $totals[$j] * $Weights[(2 * $j + 1) * $channels + $at] }
             $deviation = [Math]::Exp($variance / 2); $average = [Math]::Round($shift * $deviation * 65535)
-            $ka = [Math]::Abs([double][BitConverter]::ToInt64($Tables, $site.RecordOffset + 32 * $channel)); $unit = 1073741824.0
+            $ka = [Math]::Abs([double][BitConverter]::ToInt64($Image, $site.RecordOffset + 32 * $channel)); $unit = 1073741824.0
             while ($unit / $deviation -gt 2147483647 -or $ka * $unit / $deviation -gt 1.8e19) { $unit /= 2 }
             if ($unit / $deviation -lt 1000 -or [Math]::Abs($average) -gt 2147483647) { throw "Level out of range: $($site.Module) $($site.Block) $channel" }
-            $ratio = $Packing.ConstantsTableOffset + $site.Offset + 16 * $channel
-            [BitConverter]::GetBytes([uint32][Math]::Round($unit / $deviation)).CopyTo($Tables, $ratio)
-            [BitConverter]::GetBytes([uint32]$unit).CopyTo($Tables, $ratio + 4)
-            [BitConverter]::GetBytes([int]$average).CopyTo($Tables, $ratio + 8)
-            [BitConverter]::GetBytes([uint32]65535).CopyTo($Tables, $ratio + 12)
+            $ratio = $Constants.ConstantsTableOffset + $site.Offset + 16 * $channel
+            [BitConverter]::GetBytes([uint32][Math]::Round($unit / $deviation)).CopyTo($Image, $ratio)
+            [BitConverter]::GetBytes([uint32]$unit).CopyTo($Image, $ratio + 4)
+            [BitConverter]::GetBytes([int]$average).CopyTo($Image, $ratio + 8)
+            [BitConverter]::GetBytes([uint32]65535).CopyTo($Image, $ratio + 12)
         }
     }
 }

@@ -5109,7 +5109,8 @@ switch ($Command) {
                 if ($LASTEXITCODE -ne 0) { throw 'git ls-files failed.' }
                 $oversized = foreach ($file in $files) {
                     $length = (Get-Item -LiteralPath (Join-Path $Root $file)).Length
-                    if ($length -gt 1MB -and $script:KokoroLargeFiles[$file] -ne $length) { "${file}: $length bytes" }
+                    # Parts under assets/ are joined and checked against Kokoroku.psd1 by Restore-KokorokuAssets.ps1.
+                    if ($length -gt 1MB -and $script:KokoroLargeFiles[$file] -ne $length -and !($file -clike 'assets/*' -and $length -le 45MB)) { "${file}: $length bytes" }
                 }
                 if ($oversized) { throw ($oversized -join '; ') }
             }
