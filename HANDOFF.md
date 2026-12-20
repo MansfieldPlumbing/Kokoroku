@@ -1,3 +1,27 @@
+# Start here: one entry point
+
+`Kokoroku.psd1` says what Kokoroku is made of: every stage, every realization of it, every voice and resource, with source, producer, digest, status and what is still unqualified. `Kokoroku.ps1` is the one way in.
+
+```powershell
+$kokoroku = & ./Kokoroku.ps1 -Mode Api
+$kokoroku.Parts()                                                     # what there is, and whether its resources are here
+$speech = $kokoroku.Voices['Heart'].Speak('Major Read read the report.')
+$speech.Words; $speech.Pronunciations; $speech.Timing; $speech.Pitch; $speech.Field; $speech.Audio; $speech.Provenance
+$kokoroku.Explain($speech, 'read')                                    # why a word sounds as it does
+$kokoroku.With('Preferred'); $kokoroku.With(@{ Field = 'Balanced' })  # a composition by name, or one stage changed
+$kokoroku.Compare('Field', 'Split', 'Balanced', 'Yes, I think so.')   # two realizations with everything else alike
+$kokoroku.Save($speech, 'out.wav'); $kokoroku.Replay($speech.Provenance)
+./Kokoroku.ps1 -Mode Qualify                                          # every check, then what is still open
+```
+
+Resources are read from `Kokoroku-Heart-release-assets` beside the checkout, or from `-Assets` or `KOKOROKU_ASSETS`. Dot-sourcing `Kokoroku.ps1` still gives the library, as the kernel builds, the launcher export and the older tests expect.
+
+`Shipping` is the default and is unchanged. `Baseline` is the earlier `-Voice Baseline`. `Preferred` joins the parts the ear has preferred and is a candidate. Both of the first two match the old launcher byte for byte on the pinned sentences in `References`.
+
+This is local branch `consolidation`, from tag `consolidation-start-20261220`. It merges `object-dictionary`, `small-decoder` and `codex/heart-decoder-reductions`. Branches left out, and why, are under `Elsewhere` in the manifest. Before anything was merged every ref was saved to `consolidation/kokoroku-all-refs-20261220.bundle` in the assets, and the uncommitted work of two other checkouts beside it. The merged launcher had two parameters named `Voice`. The voice pack is now `-VoicePack`, and it works with the timing candidates too.
+
+Not done yet: the deployed pair of one script and one assembly per target still comes from `Build-HeartPercepts.ps1` and `Export-HeartConsole.ps1`, and holds only the released parts. The stock model and the Hexagon generator are described but cannot be chosen from the entry point. `student/` is still where the checks and data live.
+
 # Heart decoder reductions
 
 The [decoder reduction receipt](student/HeartDecoderReduction.md) compares the recovered decoder, shipping Student, and an allocation-reduced exact replay. It records which substitutions survive on reserved short and long inputs and the cost of the smallest tested composition that clears the field fidelity gate.

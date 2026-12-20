@@ -3,7 +3,7 @@ param(
     [string] $Text,
     [switch] $NoPlayback,
     [switch] $PreviewProcess,
-    [string] $Voice
+    [string] $VoicePack
 )
 $ErrorActionPreference = 'Stop'
 if (!$PreviewProcess) {
@@ -11,7 +11,7 @@ if (!$PreviewProcess) {
     $arguments = @('-NoProfile', '-File', $PSCommandPath, '-PreviewProcess')
     if ($NoPlayback) { $arguments += '-NoPlayback' }
     if ($Text) { $arguments += @('-Text', $Text) }
-    if ($Voice) { $arguments += @('-Voice', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Voice)) }
+    if ($VoicePack) { $arguments += @('-VoicePack', $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($VoicePack)) }
     & (Join-Path $PSHOME 'pwsh.exe') @arguments
     if ($LASTEXITCODE) { throw "Heart preview exited with code $LASTEXITCODE" }
     return
@@ -19,8 +19,8 @@ if (!$PreviewProcess) {
 # PREVIEW_DECLARATIONS
 $externalVoiceNotice = 'External acoustic style active. Pronunciation, timing, pitch, signed N, and the acoustic field use the Heart Student.'
 $voiceStyle = $null
-if ($Voice) {
-    $voiceStyle = Read-KokoroVoicePack $Voice
+if ($VoicePack) {
+    $voiceStyle = Read-KokoroVoicePack $VoicePack
     Write-Warning $externalVoiceNotice
 }
 $packagePath = Join-Path $PSScriptRoot 'Kokoroku.dll'

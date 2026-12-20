@@ -17,3 +17,10 @@
 /student/HeartFieldQualification.csv -text whitespace=cr-at-eol
 /student/HeartFieldCandidate.ps1 text eol=lf
 /student/Invoke-HeartFieldInvestigation.ps1 text eol=lf
+# Kokoroku.psd1 records their digests.
+/student/names.txt -text
+/student/passage-clues.txt -text
+/student/word-pieces.csv -text
+/student/word-stress.txt -text
+/student/short-forms.csv -text
+/student/gestures/*.f32 binary

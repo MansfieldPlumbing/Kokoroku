@@ -53,7 +53,9 @@ if ($declarations.Count -ne $names.Count -or $assignments.Count -ne $bindings.Co
 $frontend = Get-Content "$PSScriptRoot/../Kokoroku.ps1" -Raw
 $kernelStart = $frontend.IndexOf('# FP32 Heart field, FSP1.', [StringComparison]::Ordinal)
 if ($kernelStart -lt 0) { throw 'Student kernel boundary is missing.' }
-$declarations.Add($frontend.Substring(0, $kernelStart))
+# The help, the entry parameters and everything after the library belong to the whole script, not to the launcher.
+$first = $frontend.IndexOf('function New-HeartGeneratorInput', [StringComparison]::Ordinal)
+$declarations.Add($frontend.Substring($first, $kernelStart - $first))
 $hash = (Get-FileHash "$Directory/Kokoroku.dll").Hash
 $console = Get-Content "$PSScriptRoot/HeartConsole.ps1" -Raw
 $console = $console.Replace('# PREVIEW_DECLARATIONS', ($declarations -join [Environment]::NewLine))
@@ -72,7 +74,7 @@ if ($TimingCandidate) {
         @('    if ($Text) { $arguments', "    `$arguments += @('-Timing', `$Timing)`n    if (`$Silence) { `$arguments += '-Silence' }`n    if (`$Text) { `$arguments"),
         @('$packagePath = Join-Path', ($frontend.Substring($from, $to - $from).ReplaceLineEndings("`n") + '$packagePath = Join-Path')),
         @('$assembly = [Reflection.Assembly]::Load((Read-HeartResource $package ''Kokoro.OfflineRender.dll''))', "if (`$Silence -and `$Timing -ceq 'Shipping') { throw 'Silence needs the timing candidate.' }`nif (`$Timing -cne 'Shipping') {`n    `$timingKernel = [Reflection.Assembly]::Load((Read-HeartResource `$package 'StudentTiming.dll')).GetType('StudentTiming', `$true)`n    `$timingTable = Read-StudentTimingTable (Read-HeartResource `$package `"Timing`$Timing`")`n}`n`$assembly = [Reflection.Assembly]::Load((Read-HeartResource `$package 'Kokoro.OfflineRender.dll'))"),
-        @('    $prediction = ConvertTo-StudentHeartInput $previewKernel $previewModel $previewFrontend $Sentence', "    if (`$Timing -ceq 'Shipping') { `$prediction = ConvertTo-StudentHeartInput `$previewKernel `$previewModel `$previewFrontend `$Sentence }`n    else { `$prediction = Invoke-StudentTimingCandidate `$previewKernel `$timingKernel `$previewModel `$timingTable `$previewFrontend `$Sentence -Silence:`$Silence }")
+        @('    $prediction = ConvertTo-StudentHeartInput $previewKernel $previewModel $previewFrontend $Sentence -VoiceStyle $VoiceStyle', "    if (`$Timing -ceq 'Shipping') { `$prediction = ConvertTo-StudentHeartInput `$previewKernel `$previewModel `$previewFrontend `$Sentence -VoiceStyle `$VoiceStyle }`n    else { `$prediction = Invoke-StudentTimingCandidate `$previewKernel `$timingKernel `$previewModel `$timingTable `$previewFrontend `$Sentence -VoiceStyle `$VoiceStyle -Silence:`$Silence }")
     )
 }
 if ($PronunciationCandidate) {
@@ -93,7 +95,7 @@ if ($BaselineCandidate) {
         @('    if ($Text) { $arguments', "    `$arguments += @('-Voice', `$Voice)`n    if (`$Text) { `$arguments"),
         @('$packagePath = Join-Path', "if (`$Voice -ceq 'Baseline') { `$Pronunciation = 'Readings'; `$Timing = 'Context' }`n`$packagePath = Join-Path"),
         @('if ($Silence -and $Timing', "if (`$Voice -ceq 'Baseline') { `$fieldSplit = Open-StudentFieldSplit ([Reflection.Assembly]::Load((Read-HeartResource `$package 'StudentFieldSplit.dll')).GetType('StudentFieldSplit', `$true)) `$previewModel }`nif (`$Silence -and `$Timing"),
-        @('$previewFrontend $Sentence -Silence:$Silence', '$previewFrontend $Sentence -Silence:$Silence -Split $fieldSplit')
+        @('$previewFrontend $Sentence -VoiceStyle $VoiceStyle -Silence:$Silence', '$previewFrontend $Sentence -VoiceStyle $VoiceStyle -Silence:$Silence -Split $fieldSplit')
     )
 }
 foreach ($edit in $edits) {
