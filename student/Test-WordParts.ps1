@@ -12,7 +12,7 @@ $ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]
 $package = [Reflection.Assembly]::LoadFrom((Resolve-Path $PackagePath).Path); $kernel = [Reflection.Assembly]::LoadFrom((Resolve-Path $KernelPath).Path).GetType('StudentWordParts', $true)
 $shipping = Open-StudentPronunciation $package; $driver = $shipping.Pronounce.Method.DeclaringType; $lexicon = $driver.Assembly.GetType('Lexicon', $true)
 $readings = Open-StudentReadings $shipping (Read-StudentReadings ([Text.Encoding]::UTF8.GetString((Read-HeartResource $package 'HeartReadings.tsv'))))
-$front = Open-StudentWordParts $readings $lexicon $kernel ([IO.File]::ReadAllLines("$PSScriptRoot/word-pieces.csv")); $words = $front.Words
+$front = Open-StudentWordParts $readings $lexicon $kernel ([IO.File]::ReadAllLines("$PSScriptRoot/word-pieces.csv")) ([IO.File]::ReadAllLines("$PSScriptRoot/short-forms.csv")); $words = $front.Words
 $script:failed = 0; function Assert-Case([string] $Name, [bool] $Pass) { if (!$Pass) { $script:failed++ }; "$($Pass ? 'PASS' : 'FAIL') $Name" }
 function Get-Parts($Word) { if (!$Word.Inner) { return $Word.Text }; $inner = Get-Parts $Word.Inner; if (!$Word.Piece) { return "($inner + $(Get-Parts $Word.Second))" }; $Word.Piece.Before ? "($($Word.Piece.Spelling)- $inner)" : "($inner -$($Word.Piece.Spelling))" }
 function Measure-Best([scriptblock] $Act) { $best = 1e9; foreach ($i in 1..15) { $w = [Diagnostics.Stopwatch]::StartNew(); $null = & $Act; $best = [Math]::Min($best, $w.Elapsed.TotalMilliseconds) }; $best }
@@ -25,6 +25,9 @@ foreach ($word in 'kill', 'killed', 'killing', 'killer', 'killable', 'unkillable
 Assert-Case 'killable is kill and -able' ((Get-Parts $words.Compose('killable', '01234', 0)) -ceq '(kill -able)')
 Assert-Case 'unkillability keeps the sound of kill' (@($front.Pronounce.Invoke('They said unkillability again.').Tokens | Where-Object Word -EQ 'unkillability')[0].Pron.Contains('kˌɪl'))
 $same = 0; $plain = 'The photographer left the door open.', 'She said, "Put the onions in first and let them cook until they''re soft."', 'The storm knocked out the power last night.'; foreach ($s in $plain) { $same += $front.Pronounce.Invoke($s).KokoroPhones -ceq $readings.Pronounce.Invoke($s).KokoroPhones }
+# Chat's short forms: the table's, the rule's, and words that only look like them.
+foreach ($pair in ('lol', 'lˈɑl'), ('jfc', 'ʤˌAˌɛfsˈi'), ('hmu', 'ˌAʧˌɛmjˈu'), ('bffs', 'bˌiˌɛfˈɛfs'), ('dms', 'dˌiˈɛmz'), ('hmm', 'hmm'), ('killable', 'kˈɪləbəl')) { Assert-Case "$($pair[0]) is said $($pair[1])" (@($front.Pronounce.Invoke("Yeah $($pair[0]) okay.").Tokens | Where-Object Word -CEQ $pair[0])[0].Pron -ceq $pair[1]) }
+Assert-Case 'Btw may open a sentence' (@($front.Pronounce.Invoke('Btw it works.').Tokens)[0].PronunciationSource -ceq 'ShortForm')
 Assert-Case 'sentences of known words are untouched' ($same -eq $plain.Count)
 
 # Every dictionary word, its own entry withheld.

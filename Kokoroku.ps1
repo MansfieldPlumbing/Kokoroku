@@ -1596,7 +1596,10 @@ class StudentWordParts {
 
 # The frontend with words it would have guessed from their spelling built from known parts instead. Nothing else in it changes.
 # A sentence's WordParts names each word built this way, with the parts kept as objects and the guess it replaced.
-function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [string[]] $Pieces) {
+function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [string[]] $Pieces, [string[]] $ShortForms) {
+    $short = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    foreach ($row in $ShortForms) { if ($row -and $row[0] -cne '#') { $f = $row.Split(','); $short.Add($f[0], $f[1]) } }
+    $spell = $Lexicon.Assembly.GetType('CorePolish', $true).GetMethod('Spell').CreateDelegate([Func[string, string]])
     $inner = $Frontend.Pronounce
     $made = $Kernel::new((@($Pieces | Where-Object { $_ -and $_[0] -cne '#' }) -join ';'), $Lexicon.GetMethod('Find').CreateDelegate([Func[string, int]]), $Lexicon.GetMethod('Capabilities').CreateDelegate([Func[int, int]]), $Lexicon.GetMethod('Phones').CreateDelegate([Func[int, int, string]]))
     $pronounce = {
@@ -1604,12 +1607,20 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
         $result = $inner.Invoke($Sentence); $built = [Collections.Generic.List[object]]::new(); $edits = [Collections.Generic.List[object]]::new()
         $result | Add-Member -NotePropertyName WordParts -NotePropertyValue $built -Force
         foreach ($token in $result.Tokens) {
-            if ($token.PronunciationSource -cne 'Phonics' -or $null -eq $token.EmissionStart) { continue }
-            $word = $made.Compose($token.Word.ToLowerInvariant(), '01234', 0); if (!$word) { continue }
-            $was = [string]$token.Pron; $spoken = ConvertTo-StudentSpoken $word.Sound $was
+            if ($null -eq $token.EmissionStart) { continue }
+            $was = [string]$token.Pron; $way = ''; $word = $null; $lower = $token.Word.ToLowerInvariant()
+            $guessed = $token.PronunciationSource -ceq 'Phonics'
+            # Chat's short forms: the few in the table, and by rule any guessed word with no vowel letter, such as btw.
+            $listed = $short.TryGetValue($lower, [ref]$way) -and $way -cne 'Keep'
+            if ($listed -or ($guessed -and !$way -and ($token.Identity ? $token.Word : $lower) -cmatch '^[b-df-hj-np-tv-z]{2,6}$')) {
+                $spoken = switch ($listed ? $way : 'Letters') { 'Letters' { $spell.Invoke($lower.ToUpperInvariant()) } 'Plural' { $Kernel::Ending($spell.Invoke($lower.Substring(0, $lower.Length - 1).ToUpperInvariant()), 'S') } default { $way } }
+            } else {
+                if (!$guessed -or !($word = $made.Compose($lower, '01234', 0))) { continue }
+                $spoken = ConvertTo-StudentSpoken $word.Sound $was
+            }
             if (([string]$result.KokoroPhones).Substring($token.EmissionStart, $was.Length) -cne $was) { continue }
             $built.Add([pscustomobject]@{ Word = $token.Word; Was = $was; Spoken = $spoken; Parts = $word })
-            $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = 'Parts'
+            $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = $word ? 'Parts' : 'ShortForm'
         }
         if ($edits.Count) { Edit-StudentPhones $result $edits }
         $result

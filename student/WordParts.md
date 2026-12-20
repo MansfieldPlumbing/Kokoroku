@@ -65,6 +65,12 @@ Telling the neighbouring words that type was tried and left out, because it does
 
 Even the right type does not help, so better parts would not either. The other words in the sentence already settle nearly all of these.
 
+## Short forms from chat
+
+In lowercase the phonemizer guessed these from their spelling: *jfc* had no vowel at all and *btw* was three consonants. Now a guessed word with no vowel letter is said by its letters, and `short-forms.csv` holds what that rule cannot know: forms with a vowel (*idk*, *lmao*), forms said as words (*lol*, *pls*) and sounds to leave alone (*hmm*, *shh*). The rule covers *btw*, *jfc*, *ngl*, *brb* and the like without a row.
+
+In 1,611 sentences of ordinary prose it touches nine words, all abbreviations (*mpg*, *ft*, *sq*). *Irl* is a dictionary word and is said as letters instead.
+
 ## Where parts are not enough
 
 - The same letters can end two kinds of word. -age is "ij" in leakage and storage but "ahzh" in *sabotage*, which is also not sabot + -age in sound. Its entry stays, and *sabotaged* is built from it. *Hostage* is not host + -age either.
