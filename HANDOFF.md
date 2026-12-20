@@ -80,3 +80,14 @@ A four-pair HMX burst straddled the control across two trials. An exact 64 KiB S
 Branch object-dictionary: `Open-StudentOccurrences` gives each word as an object with its types, person, sounds and evidence. Run `student/Test-Occurrences.ps1`.
 
 Branch object-dictionary: `Open-StudentNumbers` gives each number its role and reading. Run `student/Test-Numbers.ps1`.
+
+---
+
+## Small decoder, and words from their parts — 2026-12-19
+
+Two options on two local branches, neither used by the shipping or baseline voice and neither judged by ear yet.
+
+- Branch `small-decoder`: `-Decoder` makes the field with a narrow copy of the original decoder, 2.3 ms at best for a second of speech at 50% off the original's field, 5.7 ms at 22%. See [student/SmallDecoder.md](student/SmallDecoder.md).
+- Branch `word-parts`: a word the dictionary lacks is built from known parts instead of guessed from its spelling. See student/WordParts.md there.
+
+Both come from `heart-baseline` and touch different parts of Kokoroku.ps1, except the compile script's list of classes.
