@@ -215,7 +215,7 @@
         MusicalBass = @{ Status = 'Superseded'; Where = 'tag archive/codex/speaker-observation-acquisition'; Open = 'A rule for one word. Readings and PassageClues settle the same cases' }
         GestureScore = @{ Status = 'Investigation'; Where = 'branch codex/kokoroku-supplied-prosody'; Open = 'Not merged: supplied prosody and scored phonetic gestures' }
         AcousticObserver = @{ Status = 'Investigation'; Where = 'tag archive/antigravity/heart-acoustic-observer'; Open = 'Not merged: 24 kHz observer and terminal release study' }
-        GeneratorSearch = @{ Status = 'Investigation'; Where = 'assets generator-reach'; Open = 'Finds generator inputs for a recorded sound. PyTorch, not in the shipping path' }
+        GeneratorSearch = @{ Status = 'Investigation'; Where = 'assets generator-reach'; Open = 'Finds generator inputs for a recorded sound. Laughs work. Music was ruled out by ear on 2026-12-20: notes follow, tone does not. PyTorch, not in the shipping path' }
         VoiceAcquisition = @{ Status = 'Investigation'; Where = 'assets voice-acquisition'; Open = 'Finds a voice row from recordings. PyTorch, not in the shipping path' }
         RuleFinder = @{ Status = 'Candidate'; Where = 'student/Find-Relationships.ps1'; Open = 'Not language specific. Not connected to Providence' }
     }
