@@ -97,6 +97,35 @@ A piece marked Pull puts the stress on the vowel just before it, and three more 
 
 On the 1,539 kept-apart words these endings touch, 785 come out right or nearly, against 59 before and 409 for the spelling guess. *Telegrapher* is now right. -tian was tried and left out.
 
+## What public-domain books add
+
+`Read-WordSources.ps1` reads Project Gutenberg's Webster's Unabridged (1913), Swinton's New Word-Analysis (1879) and Moby Hyphenator into one row a statement: word, syllables, stress, origin, parts, and the line it came from. It is acquisition, outside deployment. The texts stay in the evidence folder. Nothing here needs attribution or share-alike terms.
+
+**Stress.** Webster marks it for nearly every word. Where our dictionary has the word with as many syllables (37,474 words), the stress agrees for 95.8%. 41,301 words the dictionary lacks are in `word-stress.txt`, as facts only: the word, its syllables, its stress. An unknown word is now said with the first of its candidate sounds whose stress is the book's, or with its stress moved there.
+
+| | Before | Parts | Parts and the book |
+|---|---|---|---|
+| 1,117 real words the dictionary lacks, stress right | 75% | 77% | 96% |
+
+The book decides the stress, so that last figure shows only that it was followed. Whether the words sound better was scored on dictionary words with their own entries hidden, 1,825 from the kept-apart half: right or nearly, 45.4% before and 49.2% after. The vowels are still the larger error.
+
+**False splits.** When a split puts the stress somewhere Webster does not, it is nearly always wrong: 9 of 10 or more are for joined words, against 79% right where the stress agrees and Webster gives no other origin.
+
+**Origin as a type.** It separates some sounds well and others not:
+
+| Spelling | Origin | Said |
+|---|---|---|
+| ch | Greek | k in 188 of 190 |
+| ch | Latin | k in 193 of 208 |
+| ch | English | ch in 127 of 142 |
+| ch | French | ch in 117, sh in 101, k in 28 of 247 |
+| -age | French, stressed earlier | "ij" in 72 of 77 |
+| -age | French, stressed on -age | "ahzh" in 8 of 15 |
+
+French came in twice. Early loans (courage, chain) sound English; late ones (garage, chef) keep French sounds. The label French cannot tell them apart, but for -age the stress partly can. Origin is not used yet.
+
+Swinton gave only 114 rows in a form this reader takes, so it added little. Moby's syllables have no stress and were not needed.
+
 ## Where parts are not enough
 
 - The same letters can end two kinds of word. -age is "ij" in leakage and storage but "ahzh" in *sabotage*, which is also not sabot + -age in sound. Its entry stays, and *sabotaged* is built from it. *Hostage* is not host + -age either.

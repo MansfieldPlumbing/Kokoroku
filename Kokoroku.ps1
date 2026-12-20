@@ -1645,7 +1645,26 @@ class StudentWordParts {
 
 # The frontend with words it would have guessed from their spelling built from known parts instead. Nothing else in it changes.
 # A sentence's WordParts names each word built this way, with the parts kept as objects and the guess it replaced.
-function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [string[]] $Pieces, [string[]] $ShortForms) {
+# Which vowel has the main stress, counted from the end, and how many there are.
+function Measure-StudentStress([string] $Sound) {
+    $at = 0; $count = 0
+    for ($i = $Sound.Length - 1; $i -ge 0; $i--) { if ('AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($Sound[$i]) -ge 0) { $count++; if ($i -and $Sound[$i - 1] -ceq [char]'ˈ') { $at = $count } } }
+    $at, $count
+}
+
+# The first of a word's possible sounds whose stress is where a dictionary that gives only the stress says it is.
+# When none is, and the syllables match, the first with its stress moved there. Otherwise nothing changes.
+function Select-StudentStressed([string[]] $Sounds, [int] $Syllables, [int] $Stress) {
+    foreach ($s in $Sounds) { if ((Measure-StudentStress $s)[0] -eq $Stress) { return $s } }
+    $s = $Sounds[0]; if ((Measure-StudentStress $s)[1] -ne $Syllables) { return $s }
+    $s = $s.Replace('ˈ', '').Replace('ˌ', ''); $n = 0
+    for ($i = $s.Length - 1; $i -ge 0; $i--) { if ('AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($s[$i]) -ge 0 -and ++$n -eq $Stress) { return $s.Insert($i, 'ˈ') } }
+}
+
+# Stressed holds the words whose stress a book gives, a line for each syllable count and stressed syllable from the end.
+function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [string[]] $Pieces, [string[]] $ShortForms, [string[]] $Stressed) {
+    $stress = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    foreach ($row in $Stressed) { if ($row -and $row[0] -cne '#') { $f = $row.Split(' '); for ($i = 1; $i -lt $f.Count; $i++) { $stress[$f[$i]] = $f[0] } } }
     $short = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
     foreach ($row in $ShortForms) { if ($row -and $row[0] -cne '#') { $f = $row.Split(','); $short.Add($f[0], $f[1]) } }
     $spell = $Lexicon.Assembly.GetType('CorePolish', $true).GetMethod('Spell').CreateDelegate([Func[string, string]])
@@ -1657,24 +1676,28 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
         $result | Add-Member -NotePropertyName WordParts -NotePropertyValue $built -Force
         foreach ($token in $result.Tokens) {
             if ($null -eq $token.EmissionStart) { continue }
-            $was = [string]$token.Pron; $way = ''; $word = $null; $lower = $token.Word.ToLowerInvariant()
+            $was = [string]$token.Pron; $way = ''; $word = $null; $known = $false; $lower = $token.Word.ToLowerInvariant()
             $guessed = $token.PronunciationSource -ceq 'Phonics'
             # Chat's short forms: the few in the table, and by rule any guessed word with no vowel letter, such as btw.
             $listed = ($short.TryGetValue($token.Word, [ref]$way) -or $short.TryGetValue($lower, [ref]$way)) -and $way -cne 'Keep'
             if ($listed -or ($guessed -and !$way -and ($token.Identity ? $token.Word : $lower) -cmatch '^[b-df-hj-np-tv-z]{2,6}$')) {
                 $spoken = switch ($listed ? $way : 'Letters') { 'Letters' { $spell.Invoke($lower.ToUpperInvariant()) } 'Plural' { $Kernel::Ending($spell.Invoke($lower.Substring(0, $lower.Length - 1).ToUpperInvariant()), 'S') } default { $way } }
             } else {
-                if (!$guessed -or !($word = $made.Compose($lower, '01234', 0))) { continue }
-                $spoken = ConvertTo-StudentSpoken $word.Sound $was
+                if (!$guessed) { continue }
+                $word = $made.Compose($lower, '01234', 0); $book = ''; $known = $stress.TryGetValue($lower, [ref]$book)
+                if (!$word -and !$known) { continue }
+                $sound = $word ? $word.Sound : $was
+                if ($known) { $sound = Select-StudentStressed (@($sound) + @($was) + @($token.Alternatives)) ([int]$book.Substring(0, 1)) ([int]$book.Substring(1)) }
+                $spoken = ConvertTo-StudentSpoken $sound $was; if (!$word -and $spoken -ceq $was) { continue }
             }
             if (([string]$result.KokoroPhones).Substring($token.EmissionStart, $was.Length) -cne $was) { continue }
             $built.Add([pscustomobject]@{ Word = $token.Word; Was = $was; Spoken = $spoken; Parts = $word })
-            $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = $word ? 'Parts' : 'ShortForm'
+            $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = $word ? 'Parts' : $known ? 'Stress' : 'ShortForm'
         }
         if ($edits.Count) { Edit-StudentPhones $result $edits }
         $result
     }.GetNewClosure()
-    $held = @{}; foreach ($name in 'Edit-StudentPhones', 'ConvertTo-StudentSpoken') { $held[$name] = (Get-Item "function:$name").ScriptBlock }
+    $held = @{}; foreach ($name in 'Edit-StudentPhones', 'ConvertTo-StudentSpoken', 'Measure-StudentStress', 'Select-StudentStressed') { $held[$name] = (Get-Item "function:$name").ScriptBlock }
     & $pronounce.Module { param($Held) $script:ErrorActionPreference = 'Stop'; foreach ($name in $Held.Keys) { Set-Item "function:script:$name" $Held[$name] } } $held
     $copy = $Frontend.PSObject.Copy(); $copy.Pronounce = [Func[string, object]]$pronounce; $copy | Add-Member -NotePropertyName Words -NotePropertyValue $made -Force; $copy
 }
