@@ -51,6 +51,20 @@ So a new word is not slow. Reductions that stand alone: parts are kept as object
 
 Columns and Providence were not used. Nothing here needed acquisition: the dictionary already held the evidence.
 
+## A built word's type, and the words beside it
+
+Each piece takes kinds of word and gives kinds of word: -er takes a verb and gives a noun. On 15,746 kept-apart words with their own entries unused, the type from the parts is the dictionary's exactly for 67% and shares at least one kind for 88%.
+
+Telling the neighbouring words that type was tried and left out, because it does not help them. Scored on 444 held-out labelled sentences where a word with two readings stands within two places of a word that could be built, with that word's own entry hidden:
+
+| What the neighbour is told | Right, all evidence | Right, grammar alone |
+|---|---|---|
+| Nothing | 414 of 433 decided | 341 of 367 |
+| The type from its parts | 412 of 432 | 330 of 354 |
+| The dictionary's own type | 410 of 430 | 335 of 359 |
+
+Even the right type does not help, so better parts would not either. The other words in the sentence already settle nearly all of these.
+
 ## Where parts are not enough
 
 - The same letters can end two kinds of word. -age is "ij" in leakage and storage but "ahzh" in *sabotage*, which is also not sabot + -age in sound. Its entry stays, and *sabotaged* is built from it. *Hostage* is not host + -age either.
