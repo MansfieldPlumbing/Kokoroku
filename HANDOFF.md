@@ -1,3 +1,27 @@
+# Heart decoder reductions
+
+The [decoder reduction receipt](student/HeartDecoderReduction.md) compares the recovered decoder, shipping Student, and an allocation-reduced exact replay. It records which substitutions survive on reserved short and long inputs and the cost of the smallest tested composition that clears the field fidelity gate.
+
+# Heart acoustic-field recovery
+
+The [field investigation](student/HeartFieldInvestigation.md) records fresh fixed-clock probes, a PSC-compiled compact correction, recovered stock decoder execution with Student controls, and matched listening. The shipping FP32 path remains the baseline.
+
+# Heart intermediate substitution
+
+The [substitution receipt](student/HeartSubstitution.md) links four matched listening playlists and the fixed-clock, curve, excitation and acoustic-field comparisons. The accepted renderer and Windows Student remain the references.
+
+# Unattended speaker acquisition
+
+The [launch procedure and qualification receipts](student/UnattendedSpeakerAcquisition.md) cover deterministic objectives, independent CPU workers, storage and memory limits, pause, cancellation, and restart during capture or publication. The verified speaker evidence schema and shipping identities carry forward.
+
+# Matched speaker acquisition
+
+The [speaker observation contract and pilot receipt](student/SpeakerObservations.md) describe the separate stock acquisition for six matched inputs across Heart, Michael and Bella. The corpus contains natural clocks, fixed Heart clocks and isolated style-half interventions. The runner resumes from sealed references and reads the same lossless tensor format as the stock execution evidence.
+
+# Windows Kokoro v1.0 voice packs
+
+The generated Windows launcher supports external acoustic style through `-Voice` and the interactive `/voice` command. The [voice-pack receipt](student/HeartVoicePacks.md) records stock dependencies, measured speaker invariants, listening evidence and acquisition boundaries. The default uses the established Heart path.
+
 # Current handoff — 2026-11-19, tools down
 
 Resume at local main ed913f1. GitHub main was last verified at ac510b0. The three local commits are 4328e37 (direct calls), 776623d (HVX shift-accumulate), and ed913f1 (exact spectral CORDIC absolute value). The user requested local commits only after the push was denied. This handoff is intentionally untracked.

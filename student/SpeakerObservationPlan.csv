@@ -1,0 +1,7 @@
+Case,Split,Group,Components,Text
+ship,train,ship,false,Ship it.
+ship-sheep,train,ship,false,Did you say ship or sheep?
+red-cup,development,cup,true,"No,  put the red cup here!"
+cup-statement,development,cup,false,The red cup is here.
+fox,withheld,fox,false,Will the quiet fox cross the bridge?
+harbor,withheld,harbor,false,"Before the rain reached the harbor, we folded the canvas, tied the ropes, and carried the boxes inside."

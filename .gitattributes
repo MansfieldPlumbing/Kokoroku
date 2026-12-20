@@ -9,3 +9,11 @@
 # Their hashes are recorded.
 /student/percepts/pronunciation/readings.tsv -text
 /phonemizer/corpora/pronunciation-qualification*.tsv -text
+# Preserve the acquired corpus recipe's exact source pins across checkouts.
+/student/Invoke-SpeakerObservation.ps1 text eol=lf
+/student/SpeakerObservation.psm1 text eol=lf
+/student/Start-SpeakerAcquisition.ps1 text eol=lf
+/student/Invoke-HeartSubstitution.ps1 text eol=lf
+/student/HeartFieldQualification.csv -text whitespace=cr-at-eol
+/student/HeartFieldCandidate.ps1 text eol=lf
+/student/Invoke-HeartFieldInvestigation.ps1 text eol=lf
