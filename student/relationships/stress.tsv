@@ -1,0 +1,34 @@
+pin	D9C3E6BAC337EA83C28FE426981023BD1BC04BC7123FC0247E1530D370EAB024	8 0.9 20 False
+admit	end=cally => 4	90	90	57	0	43	42	33	1	
+admit	end=ion => 2	956	915	55	1	444	421	26	0	
+admit	end=ic => 2	689	673	42	2	351	341	14	1	
+admit	end=ia => 3	170	162	41	2	103	94	17	3	
+admit	end=aceous => 2	29	29	27	0	19	19	19	0	
+admit	end=tious => 2	29	29	25	0	12	12	11	0	
+admit	end=ogy => 3	65	61	21	0	30	30	11	0	
+admit	end=ea => 3	38	36	22	2	27	26	14	1	
+admit	end=oda => 3	24	24	17	0	7	7	5	0	
+admit	end=ible => 3	101	95	16	2	43	41	6	1	
+admit	end=meter => 3	68	63	15	1	36	36	6	0	
+admit	end=cious => 2	20	19	15	1	11	10	9	0	
+admit	end=ity => 3	385	375	12	2	165	159	4	0	
+admit	end=rian => 3	54	52	8	0	29	28	5	0	
+admit	end=osis => 2	23	21	8	0	10	9	5	0	
+InsufficientEvidence	main=2									334 observations read this way contradict the rules far more than the rest
+admit	end=cally => 4	90	90	57	0	43	42	33	1	
+admit	end=ion => 2	937	915	55	0	436	421	26	0	
+admit	end=ic => 2	682	673	42	2	346	341	14	0	
+admit	end=ia => 3	168	162	41	2	102	94	17	3	
+admit	end=aceous => 2	29	29	27	0	19	19	19	0	
+admit	end=tious => 2	29	29	25	0	12	12	11	0	
+admit	end=ogy => 3	65	61	21	0	30	30	11	0	
+admit	end=ea => 3	38	36	22	2	27	26	14	1	
+admit	end=oda => 3	24	24	17	0	7	7	5	0	
+admit	end=ible => 3	100	95	16	2	43	41	6	1	
+admit	end=meter => 3	64	63	15	1	36	36	6	0	
+admit	end=cious => 2	20	19	15	1	10	10	9	0	
+admit	end=ity => 3	378	374	12	2	160	159	4	0	
+admit	end=rian => 3	53	52	8	0	28	28	5	0	
+admit	end=osis => 2	21	21	8	0	9	9	5	0	
+end										
+opened	2026-12-20T04:21:51.5885649Z

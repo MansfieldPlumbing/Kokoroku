@@ -1,0 +1,135 @@
+Kind	Text	Word	Expected	Evidence
+ambiguous	He played bass in the band.	bass	bAs	witness f56e3a6
+ambiguous	She plays bass.	bass	bAs	witness f56e3a6
+ambiguous	The bass guitar is loud.	bass	bAs	witness f56e3a6
+ambiguous	A bass swam past the boat.	bass	bæs	witness f56e3a6
+ambiguous	They played. Bass swam past us.	bass	bæs	witness f56e3a6
+ambiguous	The bass was large.	bass	bæs|bAs	either sense fits; undecided is right
+ambiguous	My uncle caught a bass in the lake this morning.	bass	bæs	WordNet bass n-2
+ambiguous	The singer has a deep bass voice.	bass	bAs	WordNet bass a
+ambiguous	Turn the bass down, the speakers are shaking.	bass	bAs	WordNet bass n-1
+ambiguous	We grilled the bass with lemon and butter.	bass	bæs	WordNet bass n-2
+ambiguous	She tied a red bow in her hair.	bow	bO	WordNet bow n-1
+ambiguous	The actors came out to take a bow.	bow	bW	WordNet bow n-2
+ambiguous	He aimed the bow and arrow at the target.	bow	bO	WordNet bow n-1
+ambiguous	Waves broke over the bow of the ship.	bow	bW	WordNet bow n-2
+ambiguous	We sat in the front row.	row	ɹO	WordNet row n-1
+ambiguous	They had a terrible row about money.	row	ɹW	WordNet row n-2
+ambiguous	The old pipes were made of lead.	lead	lɛd	WordNet lead n-2
+ambiguous	You lead, and I will follow.	lead	lid	WordNet lead v
+ambiguous	Our team took the lead in the second half.	lead	lid	WordNet lead n-1
+ambiguous	A cold wind blew all night.	wind	wɪnd	WordNet wind n-1
+ambiguous	Please wind the clock before bed.	wind	wInd	WordNet wind v-1
+ambiguous	A tear rolled down her cheek.	tear	tɪɹ	WordNet tear n-1
+ambiguous	Be careful not to tear the paper.	tear	tɛɹ	WordNet tear v-1
+ambiguous	The nurse cleaned the wound.	wound	wund	WordNet wound n
+ambiguous	She wound the yarn into a ball.	wound	wWnd	past of wind v-1
+ambiguous	We live near the station.	live	lɪv	WordNet live v
+ambiguous	They saw a live show downtown.	live	lIv	WordNet live a
+ambiguous	My sister lives in Ohio.	lives	lɪvz	live v with -s
+ambiguous	The vaccine saved many lives.	lives	lIvz	plural of life
+ambiguous	Close the window, please.	close	klOz	WordNet close v
+ambiguous	The store is close to my house.	close	klOs	WordNet close a
+ambiguous	I have no use for it.	use	jus	WordNet use n
+ambiguous	You can use my phone.	use	juz	WordNet use v
+ambiguous	There is no excuse for that.	excuse	ɪkskjˈus	Moby excuse/n
+ambiguous	Please excuse the mess.	excuse	ɪkskjˈuz	Moby excuse/v
+ambiguous	I read the whole book yesterday.	read	ɹɛd	past of read v
+ambiguous	I want to read it again.	read	ɹid	WordNet read v
+ambiguous	The soldiers crossed the desert at night.	desert	dˈɛzəɹt	WordNet desert n-1
+ambiguous	He would never desert his friends.	desert	dɪzˈɜɹt	WordNet desert v
+ambiguous	Wait a minute.	minute	mˈɪnɪt	WordNet minute n
+ambiguous	The difference is minute, almost invisible.	minute	mInjˈut	WordNet minute a
+ambiguous	The doves flew away and one dove landed here.	dove	dʌv	WordNet dove n
+ambiguous	She sent me her resume last week.	resume	ɹˈɛzəmA	WordNet resume n
+ambiguous	We will resume after lunch.	resume	ɹɪzˈum	WordNet resume v
+ambiguous	The farmer will sow the seeds in spring.	sow	sO	WordNet sow v
+ambiguous	The sow had nine piglets.	sow	sW	WordNet sow n
+ambiguous	He speaks Polish at home.	Polish	pˈOlɪʃ	Moby Polish
+ambiguous	I need to polish my shoes.	polish	pˈɑlɪʃ	Moby polish
+ambiguous	We are leaving in August.	August	ˈɔɡəst	Moby August
+ambiguous	The sewer is blocked again.	sewer	sˈuəɹ	WordNet sewer n-1
+ambiguous	The number on the door is seven.	number	nˈʌmbəɹ	WordNet number n
+ambiguous	My fingers grew number in the cold.	number	nˈʌməɹ	numb with -er; no source lists it
+stress	She set a new record.	record	ɹˈɛkəɹd	Moby record/n
+stress	Did you record the call?	record	ɹɪkˈɔɹd	Moby record/v
+stress	He gave her a birthday present.	present	pɹˈɛzənt	Moby present/n
+stress	They will present the award tonight.	present	pɹɪzˈɛnt	Moby present/v
+stress	You need a permit to park here.	permit	pˈɜɹmɪt	Moby permit/n
+stress	We do not permit smoking.	permit	pəɹmˈɪt	Moby permit/v
+stress	The project is almost finished.	project	pɹˈɑʤɛkt	WordNet project n
+stress	They project a small profit.	project	pɹəʤˈɛkt	WordNet project v
+stress	What is that object on the table?	object	ˈɑbʤɪkt	Moby object/n
+stress	I object to that idea.	object	əbʤˈɛkt	WordNet object v
+stress	Sales increase every winter.	increase	ɪnkɹˈis	WordNet increase v
+stress	We saw an increase in sales.	increase	ˈɪnkɹis	WordNet increase n
+stress	The contract runs for two years.	contract	kˈɑntɹækt	WordNet contract n
+stress	Muscles contract when they get cold.	contract	kəntɹˈækt	WordNet contract v
+stress	The rebels attacked at dawn.	rebels	ɹˈɛbəlz	WordNet rebel n
+stress	Teenagers rebel against their parents.	rebel	ɹɪbˈɛl	WordNet rebel v
+stress	Please separate the eggs.	separate	sˈɛpəɹˌAt	WordNet separate v
+stress	They sleep in separate rooms.	separate	sˈɛpəɹɪt	Moby separate/aj
+stress	I estimate it will take an hour.	estimate	ˈɛstəmˌAt	Moby estimate/v
+stress	He gave us a rough estimate.	estimate	ˈɛstəmɪt	Moby estimate/n
+stress	She will graduate in May.	graduate	ɡɹˈæʤuˌAt	Moby graduate/v
+stress	That is not appropriate for work.	appropriate	əpɹˈOpɹiɪt	Moby appropriate/aj
+stress	Please duplicate this key.	duplicate	dˈuplɪkˌAt	WordNet duplicate v
+stress	Throw away the duplicate copy.	duplicate	dˈuplɪkət	WordNet duplicate a
+stress	The content of the letter surprised me.	content	kˈɑntɛnt	WordNet content n-1
+stress	She seemed content with the answer.	content	kəntˈɛnt	WordNet content a
+stress	His conduct was awful.	conduct	kˈɑndʌkt	WordNet conduct n
+stress	Copper wires conduct electricity.	conduct	kəndˈʌkt	WordNet conduct v
+stress	Nobody is perfect.	perfect	pˈɜɹfɪkt	WordNet perfect a
+stress	He wants to perfect his recipe.	perfect	pəɹfˈɛkt	WordNet perfect v
+stress	The results upset everyone.	upset	ʌpsˈɛt	WordNet upset v
+contraction	I can't find it.	can't	kænt	Moby can't
+contraction	They won't listen.	won't	wOnt	Moby won't
+contraction	She doesn't live here anymore.	doesn't	dˈʌzənt	does with n't
+contraction	She doesn't live here anymore.	live	lɪv	WordNet live v
+contraction	We're going to use the car.	use	juz	WordNet use v
+contraction	He'll record it later.	record	ɹɪkˈɔɹd	Moby record/v
+contraction	I've read that one.	read	ɹɛd	past participle of read v
+contraction	You'd lead us there, wouldn't you?	lead	lid	WordNet lead v
+contraction	Don't close it.	close	klOz	WordNet close v
+contraction	Who's using the kitchen?	using	jˈuzɪŋ	use v with -ing
+contraction	It isn't a live wire.	live	lIv	WordNet live a
+contraction	They're here.	They're	ðɛɹ	they with 're
+punctuation	Guitar, bass, and drums.	bass	bAs	WordNet bass n-1
+punctuation	Trout, bass, and salmon.	bass	bæs	WordNet bass n-2
+punctuation	Yes, I use it.	use	juz	WordNet use v
+punctuation	The wind, as usual, was strong.	wind	wɪnd	WordNet wind n-1
+punctuation	Close; very close.	close	klOs	WordNet close a
+punctuation	First, record; then, play.	record	ɹɪkˈɔɹd	Moby record/v
+punctuation	The house (my house) is old.	house	hWs	WordNet house n
+punctuation	Objects: a lamp, a chair, a rug.	objects	ˈɑbʤɪkts	plural of object/n
+quoted	"Close the door," she said.	close	klOz	WordNet close v
+quoted	He asked, "Do you live here?"	live	lɪv	WordNet live v
+quoted	"I read it last night," said Anna.	read	ɹɛd	past of read v
+quoted	The word "live" has two readings.	live	lɪv|lIv	a mentioned word has no sense; undecided is right
+quoted	"What a lovely present!" she cried.	present	pɹˈɛzənt	Moby present/n
+quoted	"Don't desert me," he whispered.	desert	dɪzˈɜɹt	WordNet desert v
+quoted	She said, "The bass player is late."	bass	bAs	WordNet bass n-1
+quoted	"Lead the way," he said.	lead	lid	WordNet lead v
+conversation	I'm using my road bike today.	using	jˈuzɪŋ	use v with -ing
+conversation	I'm using my road bike today.	road	ɹOd	WordNet road
+conversation	What was the result of the game?	result	ɹɪzˈʌlt	WordNet result
+conversation	She comes over every Friday.	comes	kʌmz	come with -s
+conversation	I got up early this morning.	early	ˈɜɹli	WordNet early
+conversation	You can see the tower from here.	tower	tˈWəɹ	WordNet tower n-1
+conversation	The van is parked outside.	van	væn	WordNet van
+conversation	He works for a big corporation.	corporation	kˌɔɹpəɹˈAʃən	WordNet corporation
+conversation	Which organization do you work for?	organization	ˌɔɹɡənəzˈAʃən	WordNet organization
+conversation	What is your real name?	real	ɹˈiəl	WordNet real
+conversation	The central station is closed.	central	sˈɛntɹəl	WordNet central
+conversation	He began to laugh.	began	bɪɡˈæn	past of begin
+conversation	Thanks, mate.	mate	mAt	WordNet mate
+conversation	I'm fine, thanks.	fine	fIn	WordNet fine
+conversation	Someone left a photograph on my desk.	someone	sˈʌmwʌn	WordNet someone
+conversation	Someone left a photograph on my desk.	photograph	fˈOtəɡɹæf	WordNet photograph
+conversation	She took a shower before dinner.	shower	ʃˈWəɹ	WordNet shower n-1
+conversation	Lower the volume a little.	lower	lˈOəɹ	WordNet lower v
+conversation	That piano is out of tune.	piano	piˈænO	WordNet piano
+conversation	We had fish and chips by the river.	river	ɹˈɪvəɹ	WordNet river
+conversation	What time does the party start?	does	dʌz	WordNet do
+conversation	Do you want some more coffee?	coffee	kˈɔfi	WordNet coffee
+conversation	I forgot my umbrella at the office.	umbrella	ʌmbɹˈɛlə	WordNet umbrella

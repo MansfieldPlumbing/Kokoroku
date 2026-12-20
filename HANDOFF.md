@@ -1,3 +1,51 @@
+# Start here: one entry point
+
+`Kokoroku.psd1` says what Kokoroku is made of: every stage, every realization of it, every voice and resource, with source, producer, digest, status and what is still unqualified. `Kokoroku.ps1` is the one way in.
+
+```powershell
+$kokoroku = & ./Kokoroku.ps1 -Mode Api
+$kokoroku.Parts()                                                     # what there is, and whether its resources are here
+$speech = $kokoroku.Voices['Heart'].Speak('Major Read read the report.')
+$speech.Words; $speech.Pronunciations; $speech.Timing; $speech.Pitch; $speech.Field; $speech.Audio; $speech.Provenance
+$kokoroku.Explain($speech, 'read')                                    # why a word sounds as it does
+$kokoroku.With('Preferred'); $kokoroku.With(@{ Field = 'Balanced' })  # a composition by name, or one stage changed
+$kokoroku.Compare('Field', 'Split', 'Balanced', 'Yes, I think so.')   # two realizations with everything else alike
+$kokoroku.Save($speech, 'out.wav'); $kokoroku.Replay($speech.Provenance)
+./Kokoroku.ps1 -Mode Qualify                                          # every check, then what is still open
+```
+
+Resources are read from `Kokoroku-Heart-release-assets` beside the checkout, or from `-Assets` or `KOKOROKU_ASSETS`. Dot-sourcing `Kokoroku.ps1` still gives the library, as the kernel builds, the launcher export and the older tests expect.
+
+`Shipping` is the default and is unchanged. `Baseline` is the earlier `-Voice Baseline`. `Preferred` joins the parts the ear has preferred and is a candidate. Both of the first two match the old launcher byte for byte on the pinned sentences in `References`.
+
+This is local branch `consolidation`, from tag `consolidation-start-20261220`. It merges `object-dictionary`, `small-decoder` and `codex/heart-decoder-reductions`. Branches left out, and why, are under `Elsewhere` in the manifest. Before anything was merged every ref was saved to `consolidation/kokoroku-all-refs-20261220.bundle` in the assets, and the uncommitted work of two other checkouts beside it. The merged launcher had two parameters named `Voice`. The voice pack is now `-VoicePack`, and it works with the timing candidates too.
+
+Not done yet: the deployed pair of one script and one assembly per target still comes from `Build-HeartPercepts.ps1` and `Export-HeartConsole.ps1`, and holds only the released parts. The stock model and the Hexagon generator are described but cannot be chosen from the entry point. `student/` is still where the checks and data live.
+
+# Heart decoder reductions
+
+The [decoder reduction receipt](student/HeartDecoderReduction.md) compares the recovered decoder, shipping Student, and an allocation-reduced exact replay. It records which substitutions survive on reserved short and long inputs and the cost of the smallest tested composition that clears the field fidelity gate.
+
+# Heart acoustic-field recovery
+
+The [field investigation](student/HeartFieldInvestigation.md) records fresh fixed-clock probes, a PSC-compiled compact correction, recovered stock decoder execution with Student controls, and matched listening. The shipping FP32 path remains the baseline.
+
+# Heart intermediate substitution
+
+The [substitution receipt](student/HeartSubstitution.md) links four matched listening playlists and the fixed-clock, curve, excitation and acoustic-field comparisons. The accepted renderer and Windows Student remain the references.
+
+# Unattended speaker acquisition
+
+The [launch procedure and qualification receipts](student/UnattendedSpeakerAcquisition.md) cover deterministic objectives, independent CPU workers, storage and memory limits, pause, cancellation, and restart during capture or publication. The verified speaker evidence schema and shipping identities carry forward.
+
+# Matched speaker acquisition
+
+The [speaker observation contract and pilot receipt](student/SpeakerObservations.md) describe the separate stock acquisition for six matched inputs across Heart, Michael and Bella. The corpus contains natural clocks, fixed Heart clocks and isolated style-half interventions. The runner resumes from sealed references and reads the same lossless tensor format as the stock execution evidence.
+
+# Windows Kokoro v1.0 voice packs
+
+The generated Windows launcher supports external acoustic style through `-Voice` and the interactive `/voice` command. The [voice-pack receipt](student/HeartVoicePacks.md) records stock dependencies, measured speaker invariants, listening evidence and acquisition boundaries. The default uses the established Heart path.
+
 # Current handoff — 2026-11-19, tools down
 
 Resume at local main ed913f1. GitHub main was last verified at ac510b0. The three local commits are 4328e37 (direct calls), 776623d (HVX shift-accumulate), and ed913f1 (exact spectral CORDIC absolute value). The user requested local commits only after the push was denied. This handoff is intentionally untracked.
@@ -9,6 +57,30 @@ Use pwsh and C:/dev/pwsh/scripts/adb.ps1 exclusively for phone access. The exper
 [Comparison](build/rt80-1795102334443/confirm-shift-abs120-174049/summary.txt) · [Second seed](build/rt80-1795102334443/shift-abs120-seed2/phone.log) · [Tracked report and reproduction instructions](docs/results/generator-depth-first-throughput-sm8550-20261119.md)
 
 The spectral gain came from replacing sign-mask XOR and subtraction on the shifted y operand with non-saturating vector absolute value. Enabling general word-subtraction packetization separately changed the reference hash to ED816B96…; its timing is invalid for this contract. The earlier 3+7 / 11 HMX ownership split slowed the workload. On resumption, use shift-abs120 as the control and profile the current candidate by stage before attributing the remaining gap to HMX. Keep all publication fences and the final waveform check when exploring tile ownership or dispatch fusion.
+
+---
+
+## Heart pronunciation and timing candidates — 2026-12-19
+
+Two independent choices at the launcher, `-Pronunciation Readings` and `-Timing Context`. Shipping is still the default for both and rebuilds to its pins. Pronunciation improves on every set measured, with named regressions. Timing no longer regresses on short openings and quotations on average, but does not qualify as the default. Scott has listened and calls the voice good but not yet Heart. 237 ordinary words are corrected from two agreeing dictionaries; their plurals and other endings are not. [Pronunciation](student/HeartPronunciationCandidate.md). [Timing](student/HeartTimingCandidate.md).
+
+---
+
+## Stock Kokoro in PowerShell — 2026-12-19
+
+The whole stock model runs from text to sound in `tools/Invoke-KokoroPrecomputedDecoder.ps1 -Mode Speech`, despite the file's name. It had stopped compiling its own kernels because the pinned compiler could not resolve three delegate type names; that is fixed, with identical PCM to the kept renderer. From another worktree, name the checkout that holds the model:
+
+```powershell
+pwsh -NoProfile -File tools/Invoke-KokoroPrecomputedDecoder.ps1 -Mode Speech -InputRepository C:/Dev/Kokoroku -Text 'Any sentence.'
+```
+
+Against PyTorch on six sentences the durations are the same, and F0, N and the generator's input agree to 118 dB or better. The finished sound agrees to 40 dB on two sentences with the same noise. The generator's 40 dB has not been traced. It takes 1.4 to 2.2 times as long as the speech lasts, after a first run of about 9 s. It now uses the newest phonemizer build, which resolves words the old one refused. A sentence holding "Kokoro" and "PowerShell" took that build 37 s, against about 1 s for ordinary words. `-Mode Gate` does not run: its captures (`build/score-capture-20261014`) are missing.
+
+---
+
+## Heart baseline voice — 2026-12-19
+
+`-Voice Baseline` joins the readings, the Context timing, a steadied pitch and a field step that does each product as often as its inputs change. Shipping is still the default. By ear it still flutters, and the same controls through the original decoder do not. The field step itself is the largest remaining difference from stock Heart. [Baseline](student/HeartBaseline.md).
 
 ---
 
@@ -46,3 +118,24 @@ The harness uses SM8550, 56,521 frames, four-tile batches, four HVX threads, 120
 The release alternates sections within a span and saves section state to DDR between visits. Two experiments reordered the work to keep a section in VTCM across the utterance. Both produced the same incorrect PCM hash beginning 720D5468. One ran each section in a single pass. The other retained the original section segment boundaries. Both are unqualified. The experimental source directory currently holds the segmented variant. Start diagnosis by comparing the first differing tensor with the release at the noise convolution, source residual section, front and main section handoffs. Check DDR lifetimes, offsets and emitted step counts before attributing the error to hardware. [Single-pass receipt](build/rt80-1795102334443/utterance-section/phone.log) and [segmented receipt](build/rt80-1795102334443/utterance-section-segments/phone.log).
 
 A four-pair HMX burst straddled the control across two trials. An exact 64 KiB Snake lookup matched PCM but took 120.81 ms versus 116.10 ms for the polynomial. Keep the three-pair and polynomial paths as controls. HMX operand dependencies can be reconstructed from VTCM addresses, while internal fetch timing and systolic behavior remain unverified. A procedural fourth output phase and native Opus remain separate, unmeasured output contracts. [HMX trials](build/rt80-1795102334443/confirm-hmx4-116-115952/summary.txt) and [lookup receipt](build/rt80-1795102334443/lookup116/phone.log).
+
+## Passage memory — 2026-12-20, branch word-parts
+
+`Open-StudentPassage` lets an earlier sentence decide a later bass, bow or lead at any distance, and only where the later sentence does not settle it. Nothing calls it yet, so default speech is unchanged. Evidence and limits are in [student/WordParts.md](student/WordParts.md); run `student/Test-Passage.ps1 -Package Kokoroku.dll`.
+
+`Open-StudentNames` does the same for a name whose sound the story states, and composes under `Open-StudentPassage`. Run `student/Test-Names.ps1`.
+
+Branch object-dictionary: `Open-StudentOccurrences` gives each word as an object with its types, person, sounds and evidence. Run `student/Test-Occurrences.ps1`.
+
+Branch object-dictionary: `Open-StudentNumbers` gives each number its role and reading. Run `student/Test-Numbers.ps1`.
+
+---
+
+## Small decoder, and words from their parts — 2026-12-19
+
+Two options on two local branches, neither used by the shipping or baseline voice and neither judged by ear yet.
+
+- Branch `small-decoder`: `-Decoder` makes the field with a narrow copy of the original decoder, 2.3 ms at best for a second of speech at 50% off the original's field, 5.7 ms at 22%. See [student/SmallDecoder.md](student/SmallDecoder.md).
+- Branch `word-parts`: a word the dictionary lacks is built from known parts instead of guessed from its spelling. See student/WordParts.md there.
+
+Both come from `heart-baseline` and touch different parts of Kokoroku.ps1, except the compile script's list of classes.

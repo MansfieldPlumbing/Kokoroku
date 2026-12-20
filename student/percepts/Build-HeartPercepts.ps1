@@ -7,17 +7,54 @@ using namespace System.Security.Cryptography
 
 param(
     [Parameter(Mandatory)][string] $Baseline,
-    [Parameter(Mandatory)][string] $CheckpointPath,
+    [string] $CheckpointPath,
+    [switch] $FrontendOnly,
     [Parameter(Mandatory)][string] $StudentAssembly,
-    [Parameter(Mandatory)][string] $OutputDirectory
+    [Parameter(Mandatory)][string] $OutputDirectory,
+    [string] $CalibrationPath,
+    # Adds the timing candidate (HeartTiming.psd1) to the package. Without it the package is the shipping one.
+    [string] $TimingAssembly,
+    # Adds the pronunciation candidate (HeartReadings.psd1). Independent of the timing candidate.
+    [switch] $PronunciationCandidate,
+    # Adds the baseline voice's field kernel. The voice also needs the timing and pronunciation candidates.
+    [string] $FieldAssembly,
+    [switch] $Compress
 )
 $ErrorActionPreference = 'Stop'
 $manifestPath = Join-Path $PSScriptRoot 'Heart.psd1'
 $manifest = Import-PowerShellDataFile -LiteralPath $manifestPath
 $text = [IO.File]::ReadAllText($manifestPath).ReplaceLineEndings("`n")
+# Preserve the pre-release-metadata content ID for the already qualified packages.
+$text = $text -creplace '(?ms)^    # BEGIN RELEASE METADATA \(excluded from the existing package content ID\)\n.*?^    # END RELEASE METADATA\n', ''
+
 $studentBytes = [IO.File]::ReadAllBytes((Resolve-Path $StudentAssembly).Path)
 $studentHash = [Convert]::ToHexString([SHA256]::HashData($studentBytes))
-$manifestBytes = [Text.Encoding]::UTF8.GetBytes($text + $studentHash)
+$variant = ''
+if ($FrontendOnly) { $variant = 'FrontendOnly' }
+elseif (!$CheckpointPath) { throw 'CPU packaging requires a checkpoint.' }
+if ($CalibrationPath) {
+    $calibration = [IO.File]::ReadAllBytes((Resolve-Path $CalibrationPath).Path)
+    if ($calibration.Length -ne 1024) { throw 'Expected 256 FP32 calibration knots' }
+    $variant += [Convert]::ToHexString([SHA256]::HashData($calibration))
+}
+if ($TimingAssembly) {
+    $timingText = [IO.File]::ReadAllText("$PSScriptRoot/HeartTiming.psd1").ReplaceLineEndings("`n")
+    $timingManifest = Import-PowerShellDataFile -LiteralPath "$PSScriptRoot/HeartTiming.psd1"
+    $timingKernel = [IO.File]::ReadAllBytes((Resolve-Path $TimingAssembly).Path)
+    $variant += $timingText + [Convert]::ToHexString([SHA256]::HashData($timingKernel))
+}
+if ($PronunciationCandidate) {
+    $readings = [IO.File]::ReadAllBytes("$PSScriptRoot/pronunciation/readings.tsv")
+    if ([Convert]::ToHexString([SHA256]::HashData($readings)) -cne (Import-PowerShellDataFile -LiteralPath "$PSScriptRoot/HeartReadings.psd1").SHA256) { throw 'SHA-256 mismatch for HeartReadings' }
+    $variant += 'HeartReadings' + [Convert]::ToHexString([SHA256]::HashData($readings))
+}
+if ($FieldAssembly) {
+    if (!$TimingAssembly -or !$PronunciationCandidate) { throw 'The baseline voice needs the timing and pronunciation candidates.' }
+    $fieldKernel = [IO.File]::ReadAllBytes((Resolve-Path $FieldAssembly).Path)
+    $variant += 'StudentFieldSplit' + [Convert]::ToHexString([SHA256]::HashData($fieldKernel))
+}
+if ($Compress) { $variant += 'BrotliOptimal' }
+$manifestBytes = [Text.Encoding]::UTF8.GetBytes($text + $studentHash + $variant)
 $identity = [BlobContentId]::FromHash([SHA256]::HashData($manifestBytes))
 $name = 'Kokoroku'
 $metadata = [MetadataBuilder]::new()
@@ -32,6 +69,16 @@ $null = $metadata.AddTypeDefinition([TypeAttributes]::NotPublic, $nilString, $me
     $nilEntity, [MetadataTokens]::FieldDefinitionHandle(1), [MetadataTokens]::MethodDefinitionHandle(1))
 
 function Add-PerceptResource([string] $ResourceName, [byte[]] $Bytes) {
+    if ($Compress -and $Bytes.Length -ge 4096 -and $ResourceName -cnotin 'StudentProsody.dll', 'StudentTiming.dll', 'StudentFieldSplit.dll') {
+        $memory = [IO.MemoryStream]::new()
+        $encoder = [IO.Compression.BrotliStream]::new($memory, [IO.Compression.CompressionLevel]::Optimal, $true)
+        try { $encoder.Write($Bytes, 0, $Bytes.Length) } finally { $encoder.Dispose() }
+        if ($memory.Length -lt $Bytes.Length) {
+            $ResourceName += '.br'
+            $Bytes = $memory.ToArray()
+        }
+        $memory.Dispose()
+    }
     $resources.Align(8)
     $null = $metadata.AddManifestResource([ManifestResourceAttributes]::Public,
         $metadata.GetOrAddString($ResourceName), $nilEntity, [uint32]$resources.Count)
@@ -40,6 +87,17 @@ function Add-PerceptResource([string] $ResourceName, [byte[]] $Bytes) {
 }
 
 Add-PerceptResource 'StudentProsody.dll' $studentBytes
+if ($CalibrationPath) { Add-PerceptResource 'HeartCalibration.f32' $calibration }
+if ($PronunciationCandidate) { Add-PerceptResource 'HeartReadings.tsv' $readings }
+if ($FieldAssembly) { Add-PerceptResource 'StudentFieldSplit.dll' $fieldKernel }
+if ($TimingAssembly) {
+    Add-PerceptResource 'StudentTiming.dll' $timingKernel
+    foreach ($table in $timingManifest.Tables) {
+        $bytes = [IO.File]::ReadAllBytes("$PSScriptRoot/$($table.Path)")
+        if ([Convert]::ToHexString([SHA256]::HashData($bytes)) -cne $table.SHA256) { throw "SHA-256 mismatch for $($table.Name)" }
+        Add-PerceptResource $table.Name $bytes
+    }
+}
 $prior = Join-Path $Baseline 'Native-Prosody/prior'
 $indexed = Join-Path $prior 'indexed/Kokoroku-Heart-Indexed'
 $files = [ordered]@{
@@ -49,12 +107,14 @@ $files = [ordered]@{
     'config.json' = "$prior/config.json"
     'Kokoro.OfflineRender.dll' = "$prior/renderer/Kokoro.OfflineRender.dll"
 }
+if ($FrontendOnly) { $files.Remove('Kokoro.OfflineRender.dll') }
 foreach ($key in $files.Keys) {
     $bytes = [IO.File]::ReadAllBytes((Resolve-Path $files[$key]).Path)
     if ([Convert]::ToHexString([SHA256]::HashData($bytes)) -cne $manifest.Assets[$key]) { throw "Unexpected $key" }
     Add-PerceptResource $key $bytes
 }
 
+if (!$FrontendOnly) {
 # Store only generator tensors. Each resource begins with rank and dimensions as little-endian Int32.
 $checkpointFile = (Resolve-Path $CheckpointPath).Path
 if ((Get-FileHash $checkpointFile).Hash -cne $manifest.Generator.SHA256) { throw 'Checkpoint mismatch' }
@@ -84,6 +144,7 @@ foreach ($tensor in $checkpoint.Tensors.Values) {
 }
 if ($tensors -ne $manifest.Generator.Tensors -or $elements -ne $manifest.Generator.Elements) {
     throw 'Incomplete generator'
+}
 }
 foreach ($table in $manifest.Tables) {
     $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath (Join-Path $Baseline $table.Path)).Path)

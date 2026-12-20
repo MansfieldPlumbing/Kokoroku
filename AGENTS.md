@@ -14,8 +14,8 @@
 
 | Responsibility | Start here |
 |---|---|
-| Desktop release | `student/HeartConsole.ps1` and `student/Export-HeartConsole.ps1`. Trace selected renderer functions into `tools/Invoke-KokoroPrecomputedDecoder.ps1`. Edit source, regenerate the console. |
-| Student | `student/Open-StudentHeart.ps1` loads and orchestrates. `student/Kokoroku.Student.ps1` owns typed numerical kernels. `student/Build-StudentAcousticField.ps1` shows PSC integration. |
+| Desktop release | `student/HeartConsole.ps1` and `student/Export-HeartConsole.ps1`. Edit renderer and preview operations in `Kokoroku.ps1`, then regenerate the console. The older decoder imports the shared operations. |
+| Student | `Kokoroku.ps1` owns the shared frontend and typed numerical kernels. `student/Build-StudentAcousticField.ps1` shows PSC integration. |
 | Model and packaging | `student/percepts/Heart.psd1` and `Build-HeartPercepts.ps1`. Preserve acquired coefficients, witness data, hashes and reference audio. Never assume ignored build assets are disposable. |
 | Android candidate | `student/HeartOnDevice.md`, `student/Invoke-HeartUtterance.ps1` and `student/Test-HeartOnDevice.ps1` when present. Trace through `tools/Invoke-GeneratorTailProbe.ps1` into `src/runspace/KokoroGeneratorTailProbe.ps1`. |
 | Resident generator | `docs/results/generator-coreclr-residency-sm8550-20261120.md`. Verify the managed generator, resident payloads and shared workspace in the receipt. A warm session still invokes FastRPC. |
@@ -27,7 +27,7 @@ Use a clean PowerShell 7.7 session and the matching PSC revision. For relationsh
 ```powershell
 $psc = & ../PSC/PSC.ps1 -Mode Api
 try {
-    $project = $psc.EnterProject((Resolve-Path ./student/Open-StudentHeart.ps1).Path)
+    $project = $psc.EnterProject((Resolve-Path ./Kokoroku.ps1).Path)
     $unit = $psc.SelectUnit('ConvertTo-StudentHeartInput')
     $unit.Callees() | Select-Object To, Resolution, Reason
 } finally { $psc.CloseSession() }

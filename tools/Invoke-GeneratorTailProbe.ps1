@@ -36,9 +36,15 @@ param(
     [switch] $Speech,
     [hashtable] $StageFiles = @{},
     [pscustomobject] $WeightAssembly,
-    [string] $GeneratorAssembly
+    [string] $GeneratorAssembly,
+    [switch] $StudentHeart,
+    [switch] $HeartStyle
 )
 $ErrorActionPreference = 'Stop'
+if ($HeartStyle -and !$StudentHeart) { throw 'Heart style requires StudentHeart' }
+if ($StudentHeart -and (!$GeneratorAssembly -or !$SharedWorkspace -or !$ResidentPayloads -or !$CapturePcm)) {
+    throw 'Student Heart needs the managed resident generator, shared workspace and PCM capture.'
+}
 $phoneMutex = [Threading.Mutex]::new($false, 'Local\KokoroGeneratorPhoneBenchmark')
 try {
 try { [void]$phoneMutex.WaitOne() } catch [Threading.AbandonedMutexException] {}
@@ -88,6 +94,8 @@ if (!$GeneratorAssembly) { [IO.File]::WriteAllLines($spec, @("Tiles=$($layout.Ti
 if ($GeneratorAssembly) {
     if ($Serve -or $Speech -or $WeightAssembly) { throw 'GeneratorAssembly currently supports the whole-generator fixture probe.' }
     [IO.File]::WriteAllLines($spec, @("GeneratorAssembly=$id","Runs=$Runs"))
+    if ($StudentHeart) { [IO.File]::AppendAllText($spec, "StudentHeart=True`n") }
+    if ($HeartStyle) { [IO.File]::AppendAllText($spec, "HeartStyle=True`n") }
 }
 if ($CapturePcm) {
     if ($Serve -or $Speech) { throw 'CapturePcm requires a fixture invocation.' }
@@ -141,7 +149,14 @@ try {
         @($spec, "$target/spec.txt"))
     if ($GeneratorAssembly) {
         $files += , @($GeneratorAssembly, "$target/Kokoroku.dll")
-        $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin")
+        if ($StudentHeart) {
+            $files += , @((Join-Path $fixture 'Kokoroku.dll'), "$target/StudentHeart.dll")
+            if ($HeartStyle) { $files += , @((Join-Path $fixture 'heart-style.bin'), "$target/heart-style.bin") }
+            $files += , @("$PSScriptRoot/../Kokoroku.ps1", "$target/Open-StudentHeart.ps1")
+            foreach ($n in 'heart.txt','scales.bin') { $files += , @((Join-Path $fixture $n), "$target/$n") }
+        } else {
+            $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin")
+        }
     } else {
         $files += , @($library, 'files/kokoro/dsp/libkokoro_generator_tail_skel.so')
         foreach ($n in 'activations.bin', 'tables.bin') { $files += , @((Join-Path $fixture $n), "$target/$n") }

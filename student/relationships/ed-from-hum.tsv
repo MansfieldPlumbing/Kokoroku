@@ -1,0 +1,9 @@
+pin	E3BC5952653C3F67DDF4C411A15AA2DE4261E1FD6D52007ABAAC55A5DC94437D	5 0.75 5 False deeper
+admit	hum=yes => d	195	166	166	0	92	76	76	0	
+admit	place=ridge,manner=stop => ɪd	96	96	96	0	37	37	37	0	
+reject	place=back,manner=stop => t	19	19	19	0	8	4	4	4	holds less often where it was not proposed
+reject	place=back => t	22	19	19	3	10	4	4	6	holds less often where it was not proposed
+admit	hum=yes & place=palate,manner=fricative => t	7	7	7	0	5	5	5	0	
+admit	manner=affricate,hum=no => t	5	5	5	0	2	2	2	0	
+admit	hum=no & place=back => t	19	19	19	0	4	4	4	0	
+end										

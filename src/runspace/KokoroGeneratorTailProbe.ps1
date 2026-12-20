@@ -405,7 +405,30 @@ try {
         finally { $null = $close.DynamicInvoke([object[]]@($decoderHandle)); Remove-Module -ModuleInfo $port -Force }
     }
     if (-not $serve -and -not $speech -and -not $procedural) {
-    $act = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'activations.bin'))
+    $heartMode = $kv.ContainsKey('StudentHeart')
+    $styled = $heartMode -and $kv.ContainsKey('HeartStyle')
+    if ($heartMode) {
+        if (!$managedResident -or $samples -ne 282600 -or $kv.InputBytes -ne 1552128) { throw 'Expected resident 942-frame generator' }
+        Write-KokoroProbeStage 'StudentLoad'
+        . ([IO.Path]::Combine($dir, 'Open-StudentHeart.ps1'))
+        # Load by bytes to isolate the frontend from the identically named generator.
+        $heartPackage = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes([IO.Path]::Combine($dir,'StudentHeart.dll')))
+        $heartKernel = [Reflection.Assembly]::Load((Read-HeartResource $heartPackage 'StudentProsody.dll')).GetType('StudentAcousticField',$true)
+        $heartModel = Open-StudentHeart $heartPackage
+        $heartFront = Open-StudentPronunciation $heartPackage
+        $heartText = [IO.File]::ReadAllLines([IO.Path]::Combine($dir,'heart.txt'))
+        if ($styled) {
+            $heartStyle = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir,'heart-style.bin'))
+            if ($heartText.Length -ne 1 -or $heartStyle.Length -ne 110624) { throw 'Expected one Heart style and utterance' }
+            $styleHash = [Convert]::ToHexString($heartStyle,0,32)
+        }
+        $scaleBytes = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir,'scales.bin'))
+        if ($scaleBytes.Length -ne 4096 -or !$heartText.Length) { throw 'Invalid Heart inputs' }
+        $heartScales = [double[]]::new(512)
+        [Buffer]::BlockCopy($scaleBytes,0,$heartScales,0,4096)
+        $act = New-HeartGeneratorInput
+        $lines.Add("StudentHeart=True TextCount=$($heartText.Length) AdvSimdAvailable=$([Runtime.Intrinsics.Arm.AdvSimd]::IsSupported) Accelerated=$([Numerics.Vector]::IsHardwareAccelerated) FloatLanes=$([Numerics.Vector[float]]::Count)")
+    } else { $act = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'activations.bin')) }
     if ($kv.ContainsKey('WeightAssembly')) {
         if (-not $kv.ContainsKey('ResidentPayloads')) { throw 'Mapped weight assembly requires resident payload transport.' }
         $weightLoader = [Reflection.Assembly]::LoadFile([IO.Path]::Combine($dir, 'Kokoro.MappedPayload.dll'))
@@ -457,6 +480,12 @@ try {
         $sharedPayloads.Add($sharedWeights)
         $weightBytes = $sharedWeights.Bytes
         $sharedTables = if ($managedResident) { & $mapResource Tables } else { & $abi.NewSharedPayload $native $tbl }; $sharedPayloads.Add($sharedTables)
+        if ($styled) {
+            if ($sharedTables.Bytes -ne 1703936) { throw 'Heart generator table extent mismatch' }
+            # Only the K/M/S suffix changes. No DSP call is in flight.
+            $Marshal::Copy($heartStyle,32,[IntPtr]::Add($sharedTables.Pointer,1593344),110592)
+            $lines.Add("HeartStyleSHA256=$styleHash Sites=48")
+        }
         $config = [byte[]]::new(20)
         $fields = [uint32[]]@($tiles,$sharedWeights.RemoteAddress,$weightBytes,$sharedTables.RemoteAddress,$sharedTables.Bytes)
         [Buffer]::BlockCopy($fields,0,$config,0,20)
@@ -476,6 +505,29 @@ try {
         if ([Environment]::ProcessId -ne $requestProcess -or [Environment]::CurrentManagedThreadId -ne $requestThread) { throw 'Measurement process or runspace thread changed.' }
         if ($requestLifetime) { $lines.Add("Request=$run GapSeconds=$idleSeconds ElapsedMs=$($requestClock.Elapsed.TotalMilliseconds.ToString('F3',$inv)) SameProcess=True SameSession=True") }
         $phaseClock = [Diagnostics.Stopwatch]::StartNew()
+        if ($heartMode) {
+            $frame = 0
+            $packTicks = 0L
+            $weakCount = 0
+            $heartTiming = [long[]]::new(5)
+            foreach ($sentence in $heartText) {
+                $prediction = ConvertTo-StudentHeartInput $heartKernel $heartModel $heartFront $sentence $heartTiming
+                $weakCount += $prediction.Unsupported.Length
+                $packStart = $phaseClock.ElapsedTicks
+                $heartKernel::PackHeart($prediction.Field,$prediction.F0,$heartScales,$act,$frame)
+                $frame += $prediction.F0.Length
+                $packTicks += $phaseClock.ElapsedTicks - $packStart
+            }
+            if ($styled) {
+                $styleBytes = [byte[]]::new(512)
+                [Buffer]::BlockCopy($prediction.Style,0,$styleBytes,0,512)
+                if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($styleBytes)) -cne $styleHash) {
+                    throw 'Generator style does not match Student'
+                }
+                # Keep the fixed DSP extent and neutral padding, return only valid samples.
+                $samples = $frame * 300
+            } elseif ($frame -ne 942) { throw "Expected 942 ticks, got $frame" }
+        }
         $setupEntry = $phaseClock.ElapsedTicks
         if ($run -eq 0) {
             $useSharedWorkspace = $kv.ContainsKey('SharedWorkspace')
@@ -544,6 +596,10 @@ try {
         if ($rc -eq 0 -and $done -eq 1) { $ticks.Add($dt) }
         $outputExit = $phaseClock.ElapsedTicks
         $tickMs = 1000.0 / [Diagnostics.Stopwatch]::Frequency
+        if ($heartMode) {
+            $lines.Add("HeartStages=$run Pronounce,Resolve,Prosody,Encode,Predict(ms)=$(($heartTiming | ForEach-Object { ($_*$tickMs).ToString('F3',$inv) }) -join ',')")
+            $lines.Add("HeartRun=$run FrontMs=$((($setupEntry-$packTicks)*$tickMs).ToString('F3',$inv)) PackMs=$(($packTicks*$tickMs).ToString('F3',$inv)) TotalMs=$(($outputExit*$tickMs).ToString('F3',$inv)) Weak=$weakCount InputSHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($act)))")
+        }
         $lines.Add("Run=$run SetupEntryTicks=$setupEntry InvokeEntryTicks=$invokeEntry InvokeExitTicks=$invokeExit OutputExitTicks=$outputExit StopwatchFrequency=$([Diagnostics.Stopwatch]::Frequency) SetupMs=$((($invokeEntry - $setupEntry) * $tickMs).ToString('F3', $inv)) OutputMs=$((($outputExit - $invokeExit) * $tickMs).ToString('F3', $inv))")
         for ($i = 0; $i -lt $bufs.Count; $i++) {
             if ($useSharedWorkspace -and $i -eq $bufs.Count - 1) { $lines.Add("Run=$run Buffer=$i Bytes=$outputBytes Allocation=RpcmemSystemUncached") }

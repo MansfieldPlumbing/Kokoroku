@@ -1,0 +1,241 @@
+﻿# What Kokoroku is made of. Kokoroku.ps1 reads this file, and every resource is checked against its digest when it is opened.
+# Status is Production (the released default), Candidate (can be chosen, not the default) or Reference (kept to compare against).
+# Open says what is still unqualified. Nothing here is a default because it is newer.
+@{
+    Schema = 'Kokoroku/1'
+    # Where resources marked Assets live, beside this checkout. -Assets or KOKOROKU_ASSETS names another place.
+    Assets = 'Kokoroku-Heart-release-assets'
+
+    # One choice for every stage.
+    Compositions = @{
+        Shipping = @{ Pronunciation = 'Shipping'; Timing = 'Shipping'; Pitch = 'Shipping'; Field = 'Shipping'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
+        Baseline = @{ Pronunciation = 'Readings'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Split'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
+        Preferred = @{ Pronunciation = 'Objects'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Balanced'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
+    }
+
+    Stages = @{
+        Pronunciation = @{
+            Shipping = @{ Status = 'Production'; Needs = @('Package')
+                About = 'The released phonemizer.'
+                Open = 'Says "said" as "side" and other dictionary errors' }
+            Readings = @{ Status = 'Candidate'; Needs = @('Package')
+                About = 'Retained readings and 237 corrected words over Shipping. Better on every set measured, with named regressions. student/HeartPronunciationCandidate.md'
+                Open = 'Not the default until chosen' }
+            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms')
+                About = 'Readings, then names, words as objects, words from their parts, and numbers by their role. student/WordParts.md'
+                Open = 'The layers were each checked alone, not together on a sealed set. Slower: plain PowerShell' }
+        }
+        Timing = @{
+            Shipping = @{ Status = 'Production'; Needs = @('Package')
+                About = 'Released duration table.'
+                Open = '' }
+            Context = @{ Status = 'Candidate'; Needs = @('Package')
+                About = 'Durations from phrase context. student/HeartTimingCandidate.md'
+                Open = 'Does not qualify as the default on its sealed set' }
+            Composition = @{ Status = 'Candidate'; Needs = @('Package')
+                About = 'First timing candidate.'
+                Open = 'Pauses after short openings are too long' }
+            Compact = @{ Status = 'Candidate'; Needs = @('Package')
+                About = 'Composition in fewer numbers.'
+                Open = 'As Composition' }
+        }
+        Pitch = @{
+            Shipping = @{ Status = 'Production'; Needs = @('Package')
+                About = 'Pitch as acquired.'
+                Open = 'Its jitter is heard as flutter' }
+            Steady = @{ Status = 'Candidate'; Needs = @('Package')
+                About = 'The same curve without its tick-to-tick jitter. The ear heard no flutter in two blind clips.'
+                Open = '3 to 6 semitones from stock on six sentences' }
+        }
+        Field = @{
+            Shipping = @{ Status = 'Production'; Needs = @('Package')
+                About = 'Field step of the released package.'
+                Open = '68% off the original decoder, and the largest difference from stock Heart' }
+            Split = @{ Status = 'Candidate'; Needs = @('Package')
+                About = 'The Shipping sum to 0.000006, with each product done as often as its inputs change.'
+                Open = 'As Shipping' }
+            Fidelity = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderFidelity')
+                About = 'Small decoder, 22.5% off the original on kept-apart sentences. student/SmallDecoder.md'
+                Open = 'Judged by ear on Heart only' }
+            Balanced = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced')
+                About = 'Small decoder, 35.3% off. Preferred by ear for its size.'
+                Open = 'Judged by ear on Heart only' }
+            Economy = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderEconomy')
+                About = 'Small decoder, 50.3% off.'
+                Open = 'Weaker articulation by ear' }
+            Reference = @{ Status = 'Reference'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderReference')
+                About = 'Every weight of the original decoder, to compare against. 127 MB.'
+                Open = 'Its text encoder is the compact one' }
+        }
+        Generator = @{
+            Cpu = @{ Status = 'Production'; Needs = @('Package')
+                About = 'Kokoro generator, whole, through PSC kernels.'
+                Open = 'Agrees with PyTorch to 40 dB with the same noise. The rest has not been traced' }
+        }
+        Gestures = @{
+            None = @{ Status = 'Production'; Needs = @()
+                About = '"lol" is read as a word.'
+                Open = '' }
+            Laughs = @{ Status = 'Candidate'; Needs = @('LaughShort', 'LaughLong')
+                About = '"lol" at the edge of a clause is a laugh. student/WordParts.md'
+                Open = 'Two fixed laughs. The rule is hand-written' }
+        }
+    }
+
+    # A voice is the acoustic half of a Kokoro voice. Pronunciation, timing, pitch and energy stay Heart's for all of them.
+    Voices = @{
+        Heart = @{ Form = 'Package'; Status = 'Production'; About = 'Kokoro af_heart, 510 rows'; Open = '' }
+        HeartRecovered = @{ Form = 'Row'; Resource = 'HeartRecovered'; Status = 'Candidate'; About = 'One row found from recordings with the real pack hidden'; Open = 'Found with stock timing given. Not tried on long sentences or human recordings' }
+        MichaelRecovered = @{ Form = 'Row'; Resource = 'MichaelRecovered'; Status = 'Candidate'; About = 'As HeartRecovered, for am_michael'; Open = 'As HeartRecovered' }
+    }
+    # The original packs of Kokoro 82M v1.0 (Apache-2.0), revision f3ff3571791e39611d31c381e3a41a3af07b4987. Each is a voice by its file name.
+    VoicePacks = @{
+        Folder = 'consolidation/voices/packs'; Status = 'Reference'; Open = 'With Heart''s timing and pitch, so not the stock speaker''s delivery'
+        SHA256 = @{
+            af_alloy = '6D877149DD8B348FBAD12E5845B7E43D975390E9F3B68A811D1D86168BEF5AA3'
+            af_aoede = 'C03BD1A4C3716C2D8EAA3D50022F62D5C31CFBD6E15933A00B17FEFE13841CC4'
+            af_bella = '8CB64E02FCC8DE0327A8E13817E49C76C945ECF0052CEAC97D3081480E8E48D6'
+            af_heart = '0AB5709B8FFAB19BFD849CD11D98F75B60AF7733253AD0D67B12382A102CB4FF'
+            af_jessica = 'CDFDCCB8CC975AA34EE6B89642963B0064237675DE0E41A30AE64CC958DD4E87'
+            af_kore = '8BFBC512321C3DB49DFF984AC675FA5AC7EAED5A96CC31104D3A9080E179D69D'
+            af_nicole = 'C5561808BCF5250FE8C5F5DE32CAF2D94F27E57E95BEFDB098C5C85991D4C5DA'
+            af_nova = 'E0233676DDC21908C37A1F102F6B88A59E4E5C1BD764983616EB9EDA629DBCD2'
+            af_river = 'E149459BD9C084416B74756B9BD3418256A8B839088ABB07D463730C369DAB8F'
+            af_sarah = '49BD364EA3BE9EB3E9685E8F9A15448C4883112A7C0FF7AB139FA4088B08CEF9'
+            af_sky = 'C799548AED06E0CB0D655A85A01B48E7F10484D71663F9A3045A5B9362E8512C'
+            am_adam = 'CED7E284ABA12472891BE1DA3AB34DB84CC05CC02B5889535796DBF2D8B0CB34'
+            am_echo = '8BCFDC852BC985FB45C396C561E571FFB9183930071F962F1B50DF5C97B161E8'
+            am_eric = 'ADA66F0EEFFF34EC921B1D7474D7AC8BEC00CD863C170F1C534916E9B8212AAE'
+            am_fenrir = '98E507ECA1DB08230AE3B6232D59C10AEC9630022D19ACCAC4F5D12FCEC3C37A'
+            am_liam = 'C82550757DDB31308B97F30040DDA8C2D609A9E2DE6135848D0A948368138518'
+            am_michael = '9A443B79A4B22489A5B0AB7C651A0BCD1A30BEF675C28333F06971ABBD47BD37'
+            am_onyx = 'E8452BE16CD0F6DA7B4579EAF7B1E4506E92524882053D86D72B96B9A7FED584'
+            am_puck = 'DD1D8973F4CE4B7D8AE407C77A435F485DABC052081B80EA75C4F30B84F36223'
+            am_santa = '7F2F7582FA2B1F160E90AAFE6D0B442A685E773608B6667E545D743B073E97A7'
+            bf_alice = 'D292651B6AF6C0D81705C2580DCB4463FCCC0FF7B8D618A471DBB4E45655B3F3'
+            bf_emma = 'D0A423DEABF4A52B4F49318C51742C54E21BB89BBBE9A12141E7758DDB5DA701'
+            bf_isabella = 'CDD4C37003805104D1D08FB1E05855C8FB2C68DE24CA6E71F264A30AAA59EEFD'
+            bf_lily = '6E09C2E481E2D53004D7E5AE7D3A325369E130A6F45C35A6002DE75084BE9285'
+            bm_daniel = 'FC3FCE4E9C12ED4DBC8FA9680CFE51EE190A96444CE7C3AD647549A30823FC5D'
+            bm_fable = 'D44935F3135257A9064DF99F007FC1342FF1AA767552B4A4FA4C3B2E6E59079C'
+            bm_george = 'F1BC812213DC59774769E5C80004B13EEB79BD78130B11B2D7F934542DAB811B'
+            bm_lewis = 'B5204750DCBA01029D2AC9CEC17AEC3B20A6D64073C579D694A23CB40EFFBD0E'
+            ef_dora = 'D9D69B0F8A2B87A345F269D89639F89DFBD1A6C9DA0C498AE36DD34AFCF35530'
+            em_alex = '5EAC53F767C3F31A081918BA531969AEA850BED18FE56419B804D642C6973431'
+            em_santa = 'AA8620CB96CEC705823EFCA0D956A63E158E09AD41ACA934D354B7F0778F63CB'
+            ff_siwis = '8073BF2D2C4B9543A90F2F0FD2144DE4ED157E2D4B79DDEB0D5123066171FBC9'
+            hf_alpha = '06906FE05746D13A79C5C01E21FD7233B05027221A933C9ADA650F5AAFC8F044'
+            hf_beta = '63C0A1A6272E98D43F4511BBA40E30DD9C8CEAF5F39AF869509B9F51A71C503E'
+            hm_omega = 'B55F02A8E8483FFFE0AFA566E7D22ED8013ACF47AD4F6BBEE2795A840155703E'
+            hm_psi = '2F0F055CEA4F1083F4EF127ECE48D71606347F6557DBB961C0CA5740A2DA485B'
+            if_sara = '6C0B253B955FE32F1A1A86006AEBE83D050EA95AFD0E7BE15182F087DEEDBF55'
+            im_nicola = '234ED06648649F9BD874B37508EA17560B9C993EF85B4DDB3E3A71E062BD2C12'
+            jf_alpha = '1BF4C9DC69E45EE46183B071F4DB766349AAC5592ACBCFEAF051018048A5D787'
+            jf_gongitsune = '1B171917F18F351E65F2BF9657700CD6BFEC4E65589C297525B9CF3C20105770'
+            jf_nezumi = 'D83F007A7F01783B77014561A7D493D327A0210E143440E91C9B697590D27661'
+            jf_tebukuro = '0D6917904438AEC85F73A6FA1F7AC2BE6481AAE47C697834936930A91796C576'
+            jm_kumo = '98340AFD68B1CEE84FE0CD95528CFA6D4B39E416AA75A9DF64049D52C8B55896'
+            pf_dora = '07E4FF987C5D5A8C3995EFD15CC4F0DB7C4C15E881B198D8AB7F67ECF51F5EB7'
+            pm_alex = 'CF0BA8C573C2480FC54123683A35CF1E2AE130428E441EB91F9149BDB188A526'
+            pm_santa = 'D42103169C5C872ABBAFB9129133AF7E942BB9D272C3CC3B95C203E7D7198C29'
+            zf_xiaobei = '9B76BE63DAB4F4F96962030ACC0126A9AEE9728608FBBE115E2B58A2BD504DF6'
+            zf_xiaoni = '95B49F169BF1640F4F43C25E13DAA39F7B98D15D00823E83EF5C14B3CED59E49'
+            zf_xiaoxiao = 'CFAF6F2DED1EE56F1FF94FCD2B0E6CDF32E5B794BDC05B44E7439D44AEF5887C'
+            zf_xiaoyi = 'B5235DBAEEF85A4C613BF78AF9A88FF63C25BAC5F26BA77E36186D8B7EBF05E2'
+            zm_yunjian = '76CBF8BAD35901D011D9628A2FDCEB7B4F1F127E7A3269CB393B3941EB7FC417'
+            zm_yunxi = 'DBE6E1CE7C3DBAF2F5667432947B638B1C6831CCBE154C4610DBCC44F431E27B'
+            zm_yunxia = 'BB2B03B08E84D64E1214440CE3B624987FAC177F2EEB5BAB8571799A3D980ACD'
+            zm_yunyang = '5238AC22E0C7F8B6CDD2EDDD6E444B8A700B73C4674D9A047D59A94FF96379A2'
+        }
+    }
+
+    # Kind is Observation, Relationship, Voice, Machinery, Realization or Investigation.
+    Resources = @{
+        Package = @{ In = 'Assets'; File = 'heart-baseline/package/Kokoroku.dll'; Kind = 'Realization'; SHA256 = '16DE4727CE313AC1019B68DE71E72E9D1BC0CC427403488FBA5F8AADB41E3A50'
+            Source = 'Released Heart package: phonemizer, tables, timing tables, readings and the CPU generator of Kokoro 82M v1.0 (Apache-2.0)'
+            Producer = 'student/percepts/Build-HeartPercepts.ps1' }
+        WordPartsKernel = @{ In = 'Assets'; File = 'word-parts/build/StudentWordParts-pull.dll'; Kind = 'Realization'; SHA256 = 'CA371ED30D2897F8366582E644ABFD4C1944E7C6675411B557155A23E98BB4D3'
+            Source = 'StudentWordParts in Kokoroku.ps1, compiled by PSC'
+            Producer = 'student/Build-StudentAcousticField.ps1' }
+        SmallDecoderKernel = @{ In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '511CBBE0363361E6662850435EE587D91567B960B46F10E7063518EF51349603'
+            Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
+            Producer = 'student/Build-StudentAcousticField.ps1' }
+        TextKernel = @{ In = 'Assets'; File = 'small-decoder/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '756B8FC4CF2D0034FE2568EB4227849A8FFA4E14DFCBB3F2999E6ACAC63B8765'
+            Source = 'StudentTextOperation in Kokoroku.ps1, compiled by PSC'
+            Producer = 'student/Build-StudentAcousticField.ps1' }
+        DecoderFidelity = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderFidelity.bin'; Kind = 'Machinery'; SHA256 = '441987B791F00F61B125E7CF81032AE22D96DE8B83DDA02395FF1508039388B3'
+            Source = 'Narrowed copy of the original decoder, fitted to its output on 46 sentences, with the compact text encoder'
+            Producer = 'Assets small-decoder/scripts' }
+        DecoderBalanced = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderBalanced.bin'; Kind = 'Machinery'; SHA256 = 'B8E03B3D88475F5CFBEAEA9B54A35036E6387847CE200B540F6536173CFFD97A'
+            Source = 'As Fidelity, narrower'
+            Producer = 'Assets small-decoder/scripts' }
+        DecoderEconomy = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderEconomy.bin'; Kind = 'Machinery'; SHA256 = '8D1A9D631AE3BEE852BD3E6598E4905B45FB172107A1E904A4B8424BE1C0DCAE'
+            Source = 'As Balanced, narrower'
+            Producer = 'Assets small-decoder/scripts' }
+        DecoderReference = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderReference.bin'; Kind = 'Machinery'; SHA256 = 'CEFF874FDAE9B46549974F30E1B6E2079D31A2C212005E6B6A93495E228CB357'
+            Source = 'Every weight of the original decoder, with the compact text encoder'
+            Producer = 'Assets small-decoder/scripts' }
+        NameBook = @{ In = 'Repository'; File = 'student/names.txt'; Kind = 'Relationship'; SHA256 = 'ECA500BBC3828EE2B1A8654B391A7B7EEE7482E5E40FF07625B404FA7173A70A'
+            Source = 'Moby word lists, public domain. A star marks a name that is also an ordinary word'
+            Producer = 'student/Read-NameBook.ps1' }
+        PassageClues = @{ In = 'Repository'; File = 'student/passage-clues.txt'; Kind = 'Relationship'; SHA256 = 'CFCA0192E7578034997DE0E9394F43ADA1DBA22EE8234DCD9B6AA464D57F851A'
+            Source = 'Words that point to one meaning of bass, bow and lead'
+            Producer = 'student/Learn-PassageClues.ps1' }
+        WordPieces = @{ In = 'Repository'; File = 'student/word-pieces.csv'; Kind = 'Relationship'; SHA256 = '5AD3F9BFCFCE0F8282DF2D343C21F88635916A2865443F961D8F5822D053FE45'
+            Source = 'Beginnings and endings and how they change a word'
+            Producer = 'Written by hand, see student/WordParts.md' }
+        WordStress = @{ In = 'Repository'; File = 'student/word-stress.txt'; Kind = 'Relationship'; SHA256 = 'C35B99A88A2E830857AAB8C27E59B85132DEEB7146644B8CDABD7AF93FAB53B4'
+            Source = 'Stress rules by ending, and the words they miss, from Webster 1913 and Moby'
+            Producer = 'student/Read-WordSources.ps1' }
+        ShortForms = @{ In = 'Repository'; File = 'student/short-forms.csv'; Kind = 'Relationship'; SHA256 = '5EB3B9B57685B7675EC3447124B7CE669B5DD3956D4D2926DC0CC78774CBF63B'
+            Source = 'Chat short forms'
+            Producer = 'Written by hand' }
+        LaughShort = @{ In = 'Repository'; File = 'student/gestures/laugh-short.f32'; Kind = 'Voice'; SHA256 = '06646FA2D9D71DA9ECFC8ABE13F356C2E79B12CB0F5896782D1D99C4F45FD5F4'
+            Source = 'Generator input that reproduces a laugh in the authors paralinguistics.mp3. That recording is probably itself generated'
+            Producer = 'Assets generator-reach/scripts/lol.py' }
+        LaughLong = @{ In = 'Repository'; File = 'student/gestures/laugh-long.f32'; Kind = 'Voice'; SHA256 = '1C84AAB62F769B86F17C8C95189E1663A9EA02D68558DFCCCF1F6E978D21C084'
+            Source = 'As LaughShort'
+            Producer = 'Assets generator-reach/scripts/lol.py' }
+        HeartRecovered = @{ In = 'Assets'; File = 'consolidation/voices/Heart-recovered.f32'; Kind = 'Voice'; SHA256 = 'FC621683FCD968AEF72EFD641420AF9736E64145942D73CAEEEEA84CEBB93622'
+            Source = '256 numbers found from 27 s of stock Heart, with the length of every sound given'
+            Producer = 'Assets voice-acquisition/scripts/acquire.py' }
+        MichaelRecovered = @{ In = 'Assets'; File = 'consolidation/voices/Michael-recovered.f32'; Kind = 'Voice'; SHA256 = '2812E50AC0A53DB15D2AB90BF3DC997A17E0224C7E8641C7EEC11B52BC3B700B'
+            Source = '256 numbers found from 31 s of stock Michael, with the length of every sound given'
+            Producer = 'Assets voice-acquisition/scripts/acquire.py' }
+    }
+
+    # Preserved, and not selectable from the entry point yet.
+    Elsewhere = @{
+        StockKokoro = @{ Status = 'Reference'; Where = 'tools/Invoke-KokoroPrecomputedDecoder.ps1 -Mode Speech'; Open = 'Whole original model in PowerShell. Needs the checkpoint from another checkout. -Mode Gate lacks its captures' }
+        HexagonGenerator = @{ Status = 'Production'; Where = 'Invoke-HexagonDevelopment.ps1 and src/; assets android-reference'; Open = 'Depth-first generator for SM8550, over 100 times real time on the DSP alone. Needs the phone' }
+        AndroidHost = @{ Status = 'Candidate'; Where = 'student/HeartOnDevice.md'; Open = 'Needs the phone' }
+        DecoderReductions = @{ Status = 'Candidate'; Where = 'student/HeartDecoderReduction.md'; Open = 'Exact and approximate reductions measured by Sol. Not joined to the small decoder' }
+        SpeakerObservations = @{ Status = 'Investigation'; Where = 'student/SpeakerObservations.md'; Open = 'Resumable recordings of three stock speakers' }
+        MusicalBass = @{ Status = 'Superseded'; Where = 'commit f56e3a6 on codex/speaker-observation-acquisition'; Open = 'A rule for one word. Readings and PassageClues settle the same cases' }
+        GestureScore = @{ Status = 'Investigation'; Where = 'branch codex/kokoroku-supplied-prosody'; Open = 'Not merged: supplied prosody and scored phonetic gestures' }
+        AcousticObserver = @{ Status = 'Investigation'; Where = 'branch antigravity/heart-acoustic-observer'; Open = 'Not merged: 24 kHz observer and terminal release study' }
+        GeneratorSearch = @{ Status = 'Investigation'; Where = 'assets generator-reach'; Open = 'Finds generator inputs for a recorded sound. PyTorch, not in the shipping path' }
+        VoiceAcquisition = @{ Status = 'Investigation'; Where = 'assets voice-acquisition'; Open = 'Finds a voice row from recordings. PyTorch, not in the shipping path' }
+        RuleFinder = @{ Status = 'Candidate'; Where = 'student/Find-Relationships.ps1'; Open = 'Not language specific. Not connected to Providence' }
+    }
+
+    # The finished sound of the launcher that shipped before this entry point, as a digest of its FP32 samples, seed 17.
+    # Another processor may round differently. Then compare with the launcher there.
+    References = @(
+        @{ Composition = 'Shipping'; Voice = 'Heart'; Text = 'The photographer left her camera by the door.'; Audio = 'EE13EF5D3D7C249ABFAF57808358B83E11F0D9C23653CA7496CA4A611FD177CB' }
+        @{ Composition = 'Shipping'; Voice = 'Heart'; Text = 'Yes, I think so.'; Audio = 'D7F096B49A9B8CA9A52233BB7F7B3CF4138253B5B0B12CBF89642C3EC00A82E9' }
+        @{ Composition = 'Baseline'; Voice = 'Heart'; Text = 'The photographer left her camera by the door.'; Audio = 'F2EA9B0D25D536F53686CBC4D8ACA252410794F8FE86A21CD528482FB4052CD4' }
+        @{ Composition = 'Baseline'; Voice = 'Heart'; Text = 'Yes, I think so.'; Audio = '9F94D5CA209ECDF5D7C2D79B3059EE67753C520B0A937FD65651CCAE31959091' }
+    )
+
+    Checks = @(
+        @{ Name = 'Names'; File = 'student/Test-Names.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
+        @{ Name = 'Occurrences'; File = 'student/Test-Occurrences.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
+        @{ Name = 'Numbers'; File = 'student/Test-Numbers.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
+        @{ Name = 'Passage'; File = 'student/Test-Passage.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
+        @{ Name = 'Gestures'; File = 'student/Test-Gestures.ps1'; Arguments = @{}; Covers = 'Gestures Laughs' }
+        @{ Name = 'Baseline'; File = 'student/Test-HeartBaseline.ps1'; Arguments = @{ PackagePath = 'Package' }; Covers = 'Pitch Steady, Field Split' }
+        @{ Name = 'Timing'; File = 'student/Test-HeartTiming.ps1'; Arguments = @{ PackagePath = 'Package' }; Covers = 'Timing Context, Composition, Compact' }
+        @{ Name = 'WordParts'; File = 'student/Test-WordParts.ps1'; Arguments = @{ PackagePath = 'Package'; KernelPath = 'WordPartsKernel' }; Covers = 'Pronunciation Objects' }
+    )
+}

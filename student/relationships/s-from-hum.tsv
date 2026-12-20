@@ -1,0 +1,6 @@
+pin	7942947D447272F1B2539A7AC24A1A30517F7912BCCF8C8FF9AED8F4D3C234A5	5 0.75 5 False
+admit	hum=yes => z	212	184	184	0	111	91	91	0	
+admit	hum=no => s	105	103	103	0	47	45	45	0	
+admit	hum=yes & place=lips,manner=stop => s	10	8	8	2	10	8	8	2	
+end										
+opened	2026-12-20T04:33:04.3428012Z

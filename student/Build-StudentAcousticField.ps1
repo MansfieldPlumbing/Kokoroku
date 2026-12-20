@@ -8,11 +8,13 @@ Inspect Student through PSC's retained STS runtime and compile its FP32 operatio
 param(
     [Parameter(Mandatory)][string] $Compiler,
     [Parameter(Mandatory)][string] $RuntimeDirectory,
-    [Parameter(Mandatory)][string] $OutputPath
+    [Parameter(Mandatory)][string] $OutputPath,
+    # StudentTiming is the timing candidate's kernel, StudentFieldSplit the baseline voice's field, StudentWordParts the words built from parts, StudentSmallDecoder and StudentTextOperation the small decoder.
+    [ValidateSet('StudentAcousticField', 'StudentTiming', 'StudentFieldSplit', 'StudentWordParts', 'StudentSmallDecoder', 'StudentTextOperation')][string] $ClassName = 'StudentAcousticField'
 )
 $ErrorActionPreference = 'Stop'
 $compilerPath = (Resolve-Path -LiteralPath $Compiler).Path
-$source = Join-Path $PSScriptRoot 'Kokoroku.Student.ps1'
+$source = Join-Path $PSScriptRoot '../Kokoroku.ps1'
 $runtimePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RuntimeDirectory)
 $destination = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($OutputPath)
 if (Test-Path -LiteralPath $destination) { throw "Output already exists at $destination" }
@@ -24,9 +26,16 @@ try {
     $project = $api.EnterProject($source)
     $runtime = $api.OpenRuntime($runtimePath)
     try {
-        $unit = $api.SelectUnit('StudentAcousticField')
+        $unit = $api.SelectUnit($ClassName)
         $contracts = $runtime.Contracts($project, @($unit))
         $contracts.Members | Select-Object Name, ParameterNames
+        # PSC emits every class in a source file, so compile the declaration that was inspected.
+        $declaration = $unit.Ast.Extent.Text
+        if ($ClassName -ceq 'StudentWordParts') { $declaration = (@('StudentWordPiece', 'StudentWord' | ForEach-Object { $api.SelectUnit($_).Ast.Extent.Text }) + $declaration) -join "`n" }
     } finally { $runtime.Close() }
 } finally { $api.CloseSession() }
-& $compilerPath -SourcePath $source -ClassName StudentAcousticField -DeclarationsOnly -OutputPath $destination -Deterministic
+$tokens = $null
+$errors = $null
+$ast = [Management.Automation.Language.Parser]::ParseInput($declaration, [ref]$tokens, [ref]$errors)
+if ($errors.Count) { throw $errors[0] }
+& $compilerPath -SourceAst $ast -ClassName $ClassName -DeclarationsOnly -OutputPath $destination -Deterministic

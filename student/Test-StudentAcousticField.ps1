@@ -6,7 +6,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 
-. "$PSScriptRoot/Open-StudentHeart.ps1"
+. "$PSScriptRoot/../Kokoroku.ps1"
 $package = [Reflection.Assembly]::LoadFrom((Resolve-Path $PackagePath).Path)
 $kernel = [Reflection.Assembly]::Load((Read-HeartResource $package 'StudentProsody.dll')).GetType('StudentAcousticField', $true)
 $model = Open-StudentHeart $package
@@ -15,15 +15,19 @@ $expandedDuration = $model.Duration
 $expandedMotion = $model.Motion
 $previousDuration = Read-StudentProsodyTable ([IO.File]::OpenRead((Resolve-Path "$Baseline/Native-Prosody/results/fold1-duration.fpr").Path)) 1
 $previousMotion = Read-StudentProsodyTable ([IO.File]::OpenRead((Resolve-Path "$Baseline/Native-Prosody/results/fold1-motion.fpr").Path)) 2
+$expandedIndex = $model.Index
+$previousIndex = New-StudentIndex $model.Context $previousDuration $previousMotion
 $acquisition = (Resolve-Path "$Baseline/Kokoroku-Acquisition").Path
 $cases = @(Import-Csv "$acquisition/audition/timing.csv" | Where-Object Arm -in previous,expanded)
 if ($cases.Count -ne 6) { throw 'Expected six audition cases.' }
 foreach ($case in $cases) {
     if ($case.Arm -eq 'previous') {
         $model.Duration = $previousDuration
+        $model.Index = $previousIndex
         $model.Motion = $previousMotion
     } else {
         $model.Duration = $expandedDuration
+        $model.Index = $expandedIndex
         $model.Motion = $expandedMotion
     }
     $result = ConvertTo-StudentHeartInput $kernel $model $frontend $case.Text

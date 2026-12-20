@@ -1,0 +1,110 @@
+pin	2D86817E3B391808C80E65D30FAF1575821EDA1116AE76ED24E562A7E8FDFFE3	20 0.6 20 False
+admit	says=ʌ,stress=none => ə	756	592	592	0	355	283	283	0	
+admit	v=a,first=0,stress=none => ə	7244	5926	1196	689	3527	2835	568	358	
+admit	v=e,says=ə,stress=main => ɛ	727	467	467	7	353	234	234	5	
+admit	v=o,place=2,stress=none => ə	1910	1569	560	178	919	720	254	107	
+admit	v=e,says=ɪ,stress=main => ɛ	345	271	271	1	205	150	150	2	
+admit	v=e,stress=none,next=r => ə	3599	3382	290	67	1580	1443	151	36	
+reject	v=i,says=ə,stress=main => ɪ	282	188	188	11	146	80	80	4	holds less often where it was not proposed
+admit	says=ɪ,stress=none => ɪ	8880	7580	173	4	4205	3568	64	5	
+admit	v=a,stress=main,next=n => æ	1252	961	223	61	635	467	104	37	
+admit	v=e,first=1,stress=light => ɛ	857	671	199	52	356	256	78	48	
+admit	v=a,next=te$ => A	747	594	172	36	319	230	64	28	
+admit	v=a,stress=main,next=l => æ	746	453	205	105	375	243	124	33	
+admit	v=o,place=3,stress=none => ə	1517	997	354	260	732	471	182	152	
+admit	v=y,stress=none,next=$ => i	3200	3178	104	14	1547	1533	54	2	
+admit	v=u,says=ə,stress=light => ʌ	130	88	88	1	72	56	56	0	
+admit	v=o,around=cr => ɔ	207	143	119	36	95	55	41	27	
+admit	v=o,stress=main,next=n => ɑ	618	395	183	103	349	235	111	39	
+admit	v=a,first=1,stress=light => æ	872	689	168	90	430	341	67	41	
+admit	v=e,says=ə,stress=light => ɛ	181	140	84	7	83	56	29	3	
+admit	v=o,stress=main,next=lo => ɑ	219	143	80	7	105	76	44	2	
+admit	v=o,stress=main,next=p => ɑ	330	265	95	27	124	103	29	11	
+admit	says=ɔ,stress=main => ɔ	1004	777	90	26	476	346	41	19	
+admit	v=e,stress=none,next=t => ɪ	599	431	126	71	312	234	67	29	
+admit	v=i,stress=main,next=l => ɪ	466	375	72	17	245	208	40	6	
+admit	says=ɑ,stress=light => ɑ	754	637	71	17	394	333	32	8	
+admit	v=a,stress=main,next=m => æ	401	309	74	20	239	200	38	3	
+admit	v=a,stress=light,next=n => æ	428	345	83	31	196	162	34	15	
+admit	v=a,next=ne$ => A	78	71	66	5	47	42	36	1	
+admit	says=æ,stress=none,next=r => ə	99	65	52	1	55	34	27	0	
+admit	v=a,next=tic => æ	86	85	47	1	50	49	24	1	
+admit	v=u,first=0,stress=none => ə	1471	1098	209	165	670	488	112	78	
+admit	v=u,next=$ => u	98	90	60	1	40	39	26	0	
+admit	v=a,stress=light,next=ry => ɛ	82	80	44	0	45	35	18	8	
+admit	v=a,stress=main,next=b => æ	205	132	63	20	138	91	23	6	
+admit	v=i,next=ght => I	140	137	45	2	46	46	15	0	
+admit	v=a,stress=main,next=rd => ɑ	83	76	41	3	36	31	22	0	
+admit	v=o,next=$ => O	593	527	40	3	328	285	20	1	
+reject	v=i,stress=none,next=f => ə	254	174	77	40	126	88	26	25	mends too little where it was not proposed
+reject	v=a,around=wt => ɔ	64	43	39	3	19	5	5	3	holds less often where it was not proposed
+admit	v=i,place=1,next=r => ɜ	95	71	36	1	43	28	14	1	
+reject	v=e,stress=light,next=co => i	50	42	42	7	3	0	0	3	holds less often where it was not proposed
+admit	v=u,next=ni => u	87	62	55	21	40	31	21	9	
+reject	v=e,first=1,stress=light & v=e,next=co => i	49	41	41	7	3	0	0	3	holds less often where it was not proposed
+reject	v=e,first=1,stress=light & v=e,stress=light,next=co => i	49	41	41	7	3	0	0	3	holds less often where it was not proposed
+admit	says=ɪ,stress=none & v=i,next=cat => ə	38	36	36	2	23	15	15	5	
+admit	v=o,stress=none,next=n$ => ə	453	371	78	45	227	183	38	24	
+admit	says=æ,stress=none,next=p => ə	141	105	52	20	50	31	18	12	
+admit	v=e,says=ə,stress=main & v=e,around=pr => ɜ	62	46	46	14	25	16	16	7	
+admit	v=ee => i	685	654	35	4	275	264	18	1	
+admit	v=a,stress=light,next=to => A	90	85	30	0	30	26	14	3	
+admit	says=ɪ,stress=none & v=i,place=2,next=l => ə	52	38	38	8	28	16	16	8	
+admit	v=e,stress=none,next=ll => ə	111	76	53	24	54	43	25	8	
+admit	v=o,stress=light,next=n$ => ɑ	88	84	29	0	42	41	10	0	
+admit	v=i,next=fy => ə	61	54	30	1	21	19	10	0	
+admit	v=a,stress=main,next=si => A	56	42	33	4	14	11	8	1	
+reject	v=o,stress=main,next=mm => ɑ	38	36	29	0	5	5	3	0	mends too little where it was not proposed
+admit	v=i,next=st => ɪ	505	492	28	0	312	293	12	2	
+admit	v=o,next=gic => ɑ	101	101	28	0	51	51	17	0	
+admit	v=o,stress=main,next=ll => ɑ	90	71	35	7	56	43	14	7	
+admit	v=a,next=rk => ɑ	81	70	32	4	37	31	18	4	
+admit	v=u,stress=main,next=st => ʌ	73	71	28	0	46	46	10	0	
+admit	v=a,stress=main,next=$ => ɑ	32	31	28	0	17	17	14	0	
+admit	v=a,next=ct => æ	168	168	27	0	81	71	20	1	
+admit	v=a,stress=main,next=ra => æ	110	79	35	8	57	38	20	7	
+admit	v=u,next=le$ => u	36	35	28	1	22	20	17	2	
+admit	v=i,next=$ => i	371	328	29	3	193	165	16	4	
+reject	v=e,next=con => i	43	33	31	5	0	0	0	0	mends too little where it was not proposed
+admit	v=o,next=na$ => O	31	27	27	1	10	7	7	1	
+admit	v=i,stress=main,next=f => ɪ	78	62	31	6	54	43	21	1	
+admit	v=o,stress=main,next=m => ɑ	410	248	121	97	164	106	48	27	
+admit	v=o,stress=main,next=m & v=o,next=ma => O	87	73	73	4	39	25	25	12	
+reject	v=e,stress=none,next=nt => ə	290	224	73	49	174	127	29	41	mends too little where it was not proposed
+admit	v=o,stress=main,next=si => ɑ	70	49	39	15	19	15	14	1	
+reject	v=e,first=1,stress=light & v=e,next=con => i	26	25	25	1	0	0	0	0	mends too little where it was not proposed
+admit	v=o,place=1,next=l => O	227	166	34	11	109	73	16	10	
+reject	v=o,next=x => ɑ	168	165	25	2	51	45	6	2	mends too little where it was not proposed
+reject	v=ea,next=th => ɛ	45	32	29	6	36	30	4	3	mends too little where it was not proposed
+admit	v=u,next=si => u	43	43	23	0	39	38	13	0	
+admit	v=a,next=rt => ɑ	218	196	33	11	99	89	19	2	
+admit	v=a,stress=none,next=na => ə	84	64	29	7	42	38	16	0	
+reject	v=e,first=1,stress=light & v=e,around=rc => i	34	28	28	6	3	0	0	3	holds less often where it was not proposed
+reject	v=o,next=lor => ʌ	26	24	24	2	6	3	3	0	holds less often where it was not proposed
+reject	v=au => ɔ	454	354	40	19	180	125	17	19	mends too little where it was not proposed
+admit	v=a,stress=main,next=p => æ	309	241	60	39	123	97	18	4	
+reject	v=e,says=i,stress=light => i	156	133	33	12	66	46	9	9	mends too little where it was not proposed
+admit	v=a,stress=main,next=ri => æ	110	67	39	18	63	35	23	12	
+admit	v=a,next=x => æ	93	83	26	5	51	50	14	0	
+admit	v=u,next=rg => ɜ	88	83	23	2	45	38	16	5	
+admit	v=o,next=tic => ɑ	58	52	24	3	20	19	6	1	
+reject	v=e,first=1,stress=light & says=i => i	45	33	33	12	18	9	9	9	holds less often where it was not proposed
+reject	v=e,first=1,stress=light & says=i,stress=light => i	45	33	33	12	18	9	9	9	holds less often where it was not proposed
+reject	v=e,first=1,stress=light & v=e,says=i,stress=light => i	45	33	33	12	18	9	9	9	holds less often where it was not proposed
+reject	v=ea,around=wt => ɛ	23	23	21	0	0	0	0	0	mends too little where it was not proposed
+reject	v=o,stress=main,next=li => ɑ	73	49	34	14	37	18	13	11	holds less often where it was not proposed
+reject	v=y,next=st => ɪ	65	60	24	4	21	19	3	2	mends too little where it was not proposed
+reject	v=i,stress=none,next=fi => ə	61	45	23	3	22	17	4	3	mends too little where it was not proposed
+reject	says=A,stress=main,next=p => A	55	36	36	16	3	3	3	0	mends too little where it was not proposed
+reject	v=a,stress=main,next=p & says=A => A	54	36	36	16	3	3	3	0	mends too little where it was not proposed
+reject	v=a,stress=main,next=p & says=A,stress=main => A	54	36	36	16	3	3	3	0	mends too little where it was not proposed
+reject	v=a,stress=main,next=p & says=A,stress=main,next=p => A	54	36	36	16	3	3	3	0	mends too little where it was not proposed
+reject	v=a,stress=main,next=p & v=a,says=A,stress=main => A	54	36	36	16	3	3	3	0	mends too little where it was not proposed
+reject	v=y,around=rs => ɪ	45	38	22	2	1	0	0	1	holds less often where it was not proposed
+reject	v=ea,stress=main,next=th => ɛ	36	26	24	4	33	30	4	1	mends too little where it was not proposed
+admit	v=o,around=wm => ʊ	34	34	20	0	18	16	12	1	
+reject	v=a,next=cce => æ	28	25	22	2	0	0	0	0	mends too little where it was not proposed
+reject	says=ɪ,stress=none & v=i,next=fi => ə	22	21	21	1	4	4	4	0	mends too little where it was not proposed
+reject	says=ɪ,stress=none & v=i,stress=none,next=fi => ə	22	21	21	1	4	4	4	0	mends too little where it was not proposed
+end										
+opened	2026-12-20T04:24:31.2027974Z

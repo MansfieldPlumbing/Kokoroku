@@ -1,0 +1,7 @@
+pin	63C23B74149D48C903F0076596E6264F36679CD14E9F5A3E5D8BFF5E11E2FA7B	5 0.75 10 False
+admit	origin=Latin => k	60	59	15	0	22	22	8	0	
+reject	next=r => k	137	137	10	0	40	39	1	0	mends too little where it was not proposed
+reject	next=ro => k	105	105	9	0	16	15	1	0	mends too little where it was not proposed
+admit	origin=English => ch	60	56	13	4	29	25	6	3	
+admit	origin=Greek => k	70	69	9	1	43	43	7	0	
+end										
