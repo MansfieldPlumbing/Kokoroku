@@ -203,3 +203,12 @@ Three questions took 439 ms in a new process, so speech keeps the plain objects.
 - A first word that is both a name and an ordinary word stays undecided unless the passage has named it.
 - The sealed sentences caught "You never read", where You was taken for a name. That is fixed, and the sealed row is from before the fix. The tense rule has so far shown no gain outside the sentences it was built on.
 - A person is made only after a title. Places, companies and first names alone have the type Name and nothing narrower.
+
+## Numbers as typed objects
+
+`Open-StudentNumbers` gives each number as a `StudentNumber`: Written, Value, Parts, Role, Said, Evidence. The role (Amount, Year, Order, Label, Digits, Version, Date, Span) comes from the words beside it and picks the reading. With no evidence the role is empty and the shipping reading stays. `CompareTo` orders versions by their steps, so 3.10 comes after 3.9.
+
+- 24 sentences sealed before the rules were written: 7 read right before, 23 now. The other says "three quarters" where "three fourths" was expected. The same author wrote the sentences and the rules, so this shows the rules generalise to new numbers, not to all English.
+- 1,500 Wikipedia sentences: 42 readings changed, 37 right by the author's reading. Years after an owner ("her 2013 memoirs") and rulers named only by a title were then fixed. A foreign ruler with neither (Giovanni II) is still read as "two".
+- Dates are read month first. The rules are hand-written and English; only the object and the ordering are not.
+- Uncompiled, it adds about 6 ms a sentence on one example with two numbers.

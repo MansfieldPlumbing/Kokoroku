@@ -1612,6 +1612,96 @@ function Open-StudentOccurrences($Names, [type] $Lexicon, [string[]] $NameBook) 
     }.GetNewClosure()
     [pscustomobject]@{ Pronounce = [Func[string, object]]$pronounce; People = $Names.People; Forget = $Names.Forget; Vocab = $Names.Vocab; Styles = $Names.Styles }
 }
+
+# A number where it stands: what was written, what it is worth, and what it is doing there. 1984 counts sheep, names a year and
+# ends a telephone number, and each is said its own way. Parts are the steps of a version, which 3.10 and 3.9 are ordered by.
+class StudentNumber {
+    StudentNumber() {}
+    [string] $Written
+    [int] $At
+    [double] $Value
+    [int[]] $Parts = @()
+    [string] $Role = ''             # Amount, Year, Order, Label, Digits, Version, Date, Span; empty when nothing says
+    [string] $Said = ''             # in words; empty where the shipping reading stands
+    [string[]] $Evidence = @()
+    [int] CompareTo([StudentNumber] $other) {
+        if ($this.Role -cne 'Version' -or $other.Role -cne 'Version') { return $this.Value.CompareTo($other.Value) }
+        for ($i = 0; $i -lt [Math]::Max($this.Parts.Count, $other.Parts.Count); $i++) { $a = $i -lt $this.Parts.Count ? $this.Parts[$i] : 0; $b = $i -lt $other.Parts.Count ? $other.Parts[$i] : 0; if ($a -ne $b) { return $a.CompareTo($b) } }
+        return 0
+    }
+}
+function ConvertTo-StudentNumberWords([int] $Value) {
+    $ones = 'zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen'.Split(' '); $tens = '  twenty thirty forty fifty sixty seventy eighty ninety'.Split(' ')
+    if ($Value -lt 20) { return $ones[$Value] }; if ($Value -lt 100) { return $tens[[Math]::Floor($Value / 10)] + ($Value % 10 ? " $($ones[$Value % 10])" : '') }
+    $size, $name = $Value -lt 1000 ? @(100, 'hundred') : $Value -lt 1000000 ? @(1000, 'thousand') : @(1000000, 'million')
+    "$(ConvertTo-StudentNumberWords ([Math]::Floor($Value / $size))) $name$($Value % $size ? " $(ConvertTo-StudentNumberWords ($Value % $size))" : '')"
+}
+function ConvertTo-StudentOrderWords([int] $Value) {
+    $words = (ConvertTo-StudentNumberWords $Value).Split(' '); $last = $words[-1]; $odd = @{ one = 'first'; two = 'second'; three = 'third'; five = 'fifth'; eight = 'eighth'; nine = 'ninth'; twelve = 'twelfth' }
+    $words[-1] = $odd.ContainsKey($last) ? $odd[$last] : $last.EndsWith('y') ? $last.Substring(0, $last.Length - 1) + 'ieth' : $last + 'th'; $words -join ' '
+}
+# The way a room, a route or an aircraft is read: 101 is one oh one, 747 is seven forty seven.
+function ConvertTo-StudentLabelWords([string] $Digits) {
+    if ($Digits.Length -ne 3 -or $Digits[0] -eq '0' -or $Digits.EndsWith('00')) { return '' }
+    $rest = [int]$Digits.Substring(1); "$(ConvertTo-StudentNumberWords ([int][string]$Digits[0])) $($rest -lt 10 ? 'oh ' : '')$(ConvertTo-StudentNumberWords $rest)"
+}
+
+# The frontend with Numbers: each number in the sentence as an object, said by what it is doing. With no evidence the shipping
+# reading stays.
+function Open-StudentNumbers($Frontend) {
+    $set = { param($text) , [Collections.Generic.HashSet[string]]::new([string[]]$text.Split(' '), [StringComparer]::Ordinal) }
+    $rulers = & $set 'Henry George Edward Louis Charles James William Richard Elizabeth Mary John Paul Pius Benedict Leo Philip Gregory Clement Innocent Alexander Nicholas Frederick Peter Catherine Napoleon Ramses Rameses Ptolemy Robert David Malcolm Christian Gustav Albert Ferdinand Alfonso Francis Joseph Urban Boniface Henri Juan Carlos Wilhelm Otto Leopold Baldwin Darius Xerxes Cleopatra Margaret Isabella'
+    $places = & $set 'room rooms flight route highway interstate apartment suite unit extension bus channel boeing airbus locker gate area'
+    $sections = & $set 'chapter part volume book act scene section appendix war phase type class title article level stage episode season figure table grade'
+    $phone = & $set 'call dial phone ring text telephone fax'; $versions = & $set 'version versions release python powershell android ios linux kernel java ruby node perl'
+    $when = & $set 'in since until during by before after from around circa of the late early mid spring summer autumn fall winter january february march april may june july august september october november december'
+    $dated = & $set 'on since until by before after from dated due'; $things = & $set 'people men women children sheep fish deer police percent feet troops meters metres miles yards kilometers kilometres years days hours minutes dollars pounds tons acres'
+    $crowns = & $set 'king queen pope emperor empress tsar czar sultan pharaoh'; $owners = & $set 'his her its their my our your to the'; $streets = & $set 'street avenue road lane drive boulevard court place way'
+    $spokenAs = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    $months = 'January February March April May June July August September October November December'.Split(' ')
+    $pronounce = {
+        param([string] $Sentence)
+        $result = $Frontend.Pronounce.Invoke($Sentence); $all = [Collections.Generic.List[StudentNumber]]::new(); $result | Add-Member -NotePropertyName Numbers -NotePropertyValue $all -Force
+        if (!$result.Complete -or !$result.KokoroPhones) { return $result }
+        $tokens = @($result.Tokens); $edits = [Collections.Generic.List[object]]::new(); $versioned = $false
+        for ($i = 0; $i -lt $tokens.Count; $i++) {
+            $t = $tokens[$i]; $text = [string]$t.Word; $before = $i ? [string]$tokens[$i - 1].Word : ''; $low = $before.ToLowerInvariant(); $after = $i + 1 -lt $tokens.Count ? [string]$tokens[$i + 1].Word : ''; $next = $after.ToLowerInvariant()
+            if ($versions.Contains($text.ToLowerInvariant())) { $versioned = $true }
+            $n = [StudentNumber]@{ Written = $text; At = [int]$t.SourceStart }; $role = ''; $said = ''; $why = ''
+            if ($text -cmatch '^(?=[IVXLC])(XC|XL|L?X{0,3})(IX|IV|V?I{0,3})$' -and $before) {
+                $worth = @{ I = 1; V = 5; X = 10; L = 50; C = 100 }; $v = 0; for ($j = 0; $j -lt $text.Length; $j++) { $x = $worth["$($text[$j])"]; $v += $j + 1 -lt $text.Length -and $worth["$($text[$j + 1])"] -gt $x ? -$x : $x }; $n.Value = $v
+                if ($sections.Contains($low)) { $role = 'Label'; $said = ConvertTo-StudentNumberWords $v; $why = "after $before" }
+                elseif ($text.Length -lt 2) { continue }    # Malcolm X, Henry I think
+                elseif ($rulers.Contains($before) -or ($i -gt 1 -and $crowns.Contains(([string]$tokens[$i - 2].Word).ToLowerInvariant()))) { $role = 'Order'; $said = "the $(ConvertTo-StudentOrderWords $v)"; $why = "after a ruler's name, $before" }
+                elseif ([char]::IsUpper($before[0])) { $role = 'Label'; $said = ConvertTo-StudentNumberWords $v; $why = "after the name $before" } else { continue }
+            }
+            elseif ($text -cmatch '^\d{1,9}$') {
+                $n.Value = [int]$text; $k = $i + 1; while ($k -lt $tokens.Count -and $k -lt $i + 4 -and [string]$tokens[$k].Word -cmatch '^\p{Lu}\p{Ll}+$' -and !$streets.Contains(([string]$tokens[$k].Word).ToLowerInvariant())) { $k++ }
+                $address = $k -gt $i + 1 -and $k -lt $tokens.Count -and $streets.Contains(([string]$tokens[$k].Word).ToLowerInvariant())
+                $counts = $things.Contains($next) -or $next -cmatch '^[a-z]{3,}[^siu]s$'
+                if (($text.Length -eq 3 -and $after -cmatch '^\d{4}$' -and $phone.Contains($low)) -or ($text.Length -eq 4 -and $all.Count -and $all[-1].Role -ceq 'Digits' -and $all[-1].Written -ceq $before)) { $role = 'Digits'; $said = ($text.ToCharArray().ForEach({ $_ -ceq [char]'0' ? 'oh' : (ConvertTo-StudentNumberWords ([int][string]$_)) })) -join ' '; $why = 'a telephone number' }
+                elseif ($places.Contains($low)) { $role = 'Label'; $said = ConvertTo-StudentLabelWords $text; $why = "after $before" }
+                elseif ($address) { $role = 'Label'; $said = ConvertTo-StudentLabelWords $text; $why = "before $([string]$tokens[$k].Word)" }
+                elseif ($text.Length -le 2 -and $rulers.Contains($before) -and $next -cin 'was', 'of', 'reigned', 'ruled', 'died') { $role = 'Order'; $said = "the $(ConvertTo-StudentOrderWords $n.Value)"; $why = "after a ruler's name, $before" }
+                elseif ($text.Length -eq 3 -and $low -ceq 'a' -and $after -cmatch '^[.,;!?]?$') { $role = 'Label'; $said = ConvertTo-StudentLabelWords $text; $why = 'a thing called by its number' }
+                elseif ($text -cmatch '^(1[1-9]|20)\d\d$') { if ($when.Contains($low)) { $role = 'Year'; $why = "after $before" } elseif ($things.Contains($next) -or ($counts -and !$owners.Contains($low) -and $low -cnotmatch "'s$")) { $role = 'Amount'; $said = ConvertTo-StudentNumberWords $n.Value; $why = "before $after" } }
+                elseif ($counts) { $role = 'Amount'; $why = "before $after" }
+            }
+            elseif ($text -cmatch '^\d{1,4}(\.\d{1,4})+$' -and ($versioned -or $text -cmatch '\..*\.')) { $n.Parts = [int[]]$text.Split('.'); $n.Value = [double]($text.Split('.')[0..1] -join '.'); $role = 'Version'; $said = ($text.Split('.').ForEach({ $_.Length -gt 1 -and $_[0] -eq '0' ? "zero $(ConvertTo-StudentNumberWords ([int]$_))" : (ConvertTo-StudentNumberWords ([int]$_)) })) -join ' point '; $why = 'the steps of a version' }
+            elseif ($text -cmatch '^(\d{1,2})/(\d{1,2})$') { $m = [int]$Matches[1]; $d = [int]$Matches[2]; $n.Value = $d ? $m / $d : 0; if ($dated.Contains($low) -and $m -ge 1 -and $m -le 12 -and $d -ge 1 -and $d -le 31 -and $next -cnotin 'of', 'cup', 'cups', 'inch', 'inches', 'mile', 'miles') { $role = 'Date'; $said = "$($months[$m - 1]) $(ConvertTo-StudentOrderWords $d)"; $why = "after $before, month first" } }
+            elseif ($text -cmatch '^(\d{1,3})[-\u2013](\d{1,3})$') { $a = [int]$Matches[1]; $b = [int]$Matches[2]; $n.Value = $a; $back = @($tokens[[Math]::Max(0, $i - 4)..$i].ForEach({ ([string]$_.Word).ToLowerInvariant() })); if (($back -match '^(scores?|won|lost|beat|win|lead|led|pages?|ages?|aged|verses?|lines?|chapters?|from)$').Count) { $role = 'Span'; $said = "$(ConvertTo-StudentNumberWords $a) to $(ConvertTo-StudentNumberWords $b)"; $why = "near $(@($back -match '^(scores?|won|lost|beat|win|lead|led|pages?|ages?|aged|verses?|lines?|chapters?|from)$')[0])" } }
+            else { continue }
+            $n.Role = $role; $n.Said = $said; $n.Evidence = [string[]]@($why ? $why : @()); $all.Add($n)
+            if ($said) {
+                $was = [string]$t.Pron; $spoken = ''; if (!$spokenAs.TryGetValue($said, [ref]$spoken)) { $spoken = $spokenAs[$said] = [string]$Frontend.Pronounce.Invoke($said).KokoroPhones }
+                if ($spoken -and $spoken -cne $was -and $null -ne $t.EmissionStart -and ([string]$result.KokoroPhones).Substring($t.EmissionStart, $was.Length) -ceq $was) { $edits.Add(@([int]$t.EmissionStart, $was.Length, $spoken)); $t.Resolve($spoken); $t.PronunciationSource = 'NumberRole' }
+            }
+        }
+        if ($edits.Count) { Edit-StudentPhones $result $edits }
+        $result
+    }.GetNewClosure()
+    $open = [ordered]@{ Pronounce = [Func[string, object]]$pronounce }; foreach ($p in 'People', 'Forget', 'Vocab', 'Styles') { if ($Frontend.$p) { $open[$p] = $Frontend.$p } }; [pscustomobject]$open
+}
 # END PRONUNCIATION CANDIDATE
 
 # Words from their parts: a known word, pieces put before or after it, and words joined to words.

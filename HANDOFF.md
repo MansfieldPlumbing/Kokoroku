@@ -78,3 +78,5 @@ A four-pair HMX burst straddled the control across two trials. An exact 64 KiB S
 `Open-StudentNames` does the same for a name whose sound the story states, and composes under `Open-StudentPassage`. Run `student/Test-Names.ps1`.
 
 Branch object-dictionary: `Open-StudentOccurrences` gives each word as an object with its types, person, sounds and evidence. Run `student/Test-Occurrences.ps1`.
+
+Branch object-dictionary: `Open-StudentNumbers` gives each number its role and reading. Run `student/Test-Numbers.ps1`.
