@@ -1522,6 +1522,96 @@ function Read-StudentStory($Names, [string] $Path) {
         $person.Statements = @(foreach ($s in $p.Statements) { [StudentStatement]@{ Spelling = $p.Surname; Sound = $s.Sound; Like = $s.Like; Text = $s.Text; Sentence = $s.Sentence; Replaced = $s.Replaced; Person = $person } }); $person })
     & $Names.Forget; foreach ($person in $read) { $Names.People.Add($person) }
 }
+
+# A word where it stands in a sentence: every type it has there, who it refers to, how it can be said, and why. That a word is
+# a name, which person it is, and how that person says it are three answers, and any of them can be missing.
+class StudentOccurrence {
+    StudentOccurrence() {}
+    [string] $Text
+    [int] $At
+    [string[]] $Types = @()
+    [StudentPerson] $Referent
+    [string[]] $Pronunciations = @()    # the one spoken first
+    [string[]] $Evidence = @()
+    [string] $Status = 'InsufficientEvidence'
+    [bool] IsProperName() { return $this.Types -ccontains 'Name' }
+}
+
+# The frontend with Words: each word of the sentence as an object. $Names is an Open-StudentNames frontend, whose people are
+# shared. NameBook is names.txt. A title makes the name after it a person, known from then on until Forget.
+function Open-StudentOccurrences($Names, [type] $Lexicon, [string[]] $NameBook) {
+    $book = [Collections.Generic.Dictionary[string, bool]]::new([StringComparer]::Ordinal); foreach ($row in $NameBook) { if ($row) { $book[$row.TrimEnd('*')] = $row.EndsWith('*') } }
+    $set = { param($text) , [Collections.Generic.HashSet[string]]::new([string[]]$text.Split(' '), [StringComparer]::Ordinal) }
+    $titles = & $set 'mr mrs ms miss dr doctor major captain colonel general lieutenant sergeant professor sir lady lord king queen prince princess judge president senator father sister brother reverend uncle aunt saint'
+    $have = & $set "have has had having 've"; $be = & $set 'am is are was were be been being'; $helper = & $set 'to will would can could may might must shall should do does did let cannot'
+    # After these a subject is followed by the plain verb: he suggests Merton read it.
+    $asks = & $set 'suggest suggests suggested recommend recommends recommended insist insists insisted demand demands demanded ask asks asked that let lets make makes made help helps helped have has had see sees saw watch watched hear hears heard having'
+    $small = & $set 'i you he she it we they who what which this that these those there here the a an and or but if so as at by for from in of on to with is was are were be am do did has had have will may can not no yes when where why how my your his her its our their all any some one each both'
+    $between = & $set 'not never always also often then now still once only just already ever even actually'
+    $pronounce = {
+        param([string] $Sentence)
+        $result = $Names.Pronounce.Invoke($Sentence); $all = [Collections.Generic.List[StudentOccurrence]]::new(); $result | Add-Member -NotePropertyName Words -NotePropertyValue $all -Force
+        if (!$result.Complete -or !$result.KokoroPhones) { return $result }
+        $words = Split-StudentWords $Sentence; $tokens = @{}; foreach ($t in $result.Tokens) { $tokens[[int]$t.SourceStart] = $t }; $decided = @{}; foreach ($d in $result.Names) { $decided[[int]$d.At] = $d }
+        # In a heading every word has a capital, so there it shows nothing.
+        $long = @($words.Where({ !$_.Mark -and $_.Text.Length -gt 3 })); $heading = $long.Count -gt 2 -and @($long.Where({ [char]::IsUpper($_.Text[0]) })).Count -gt 0.7 * $long.Count
+        $by = [StudentOccurrence[]]::new($words.Count); $edits = [Collections.Generic.List[object]]::new()
+        for ($i = 0; $i -lt $words.Count; $i++) {
+            if ($words[$i].Mark) { continue }; $text = $words[$i].Text; $bare = $text -creplace "'s$", ''; $low = $bare.ToLowerInvariant(); $token = $tokens[$words[$i].At]
+            $o = [StudentOccurrence]@{ Text = $text; At = $words[$i].At }; $by[$i] = $o; $all.Add($o); $types = [Collections.Generic.List[string]]::new(); $why = [Collections.Generic.List[string]]::new()
+            if ($token) { $o.Pronunciations = [string[]]@(@([string]$token.Pron) + @($token.Alternatives) | Where-Object { $_ } | Select-Object -Unique) }
+            $before = $i ? $by[$i - 1] : $null; $next = $i + 1 -lt $words.Count -and !$words[$i + 1].Mark ? $words[$i + 1] : $null
+            if ($bare -cnotmatch '^\p{Lu}\p{L}*\p{Ll}') { $name = $false; if ([char]::IsUpper($bare[0]) -and $bare -cne 'I') { $name = $null; $why.Add('all capitals') } }
+            else {
+                $start = !$i -or ($words[$i - 1].Mark -and $words[$i - 1].Text -cmatch '[.!?:"\u201C]'); $name = $null; $twin = $false; $listed = $book.TryGetValue($bare, [ref]$twin)
+                $follows = $next -and [char]::IsUpper($next.Text[0])
+                if ($start -and $small.Contains($low)) { $name = $false; $why.Add('an ordinary word that starts the sentence') }
+                elseif ($titles.Contains($low) -and $follows) { $types.Add('Title'); $why.Add("stands before $($next.Text)"); $name = $false }
+                elseif ($before -and $before.Types -ccontains 'Title') { $name = $true; $why.Add("follows the title $($before.Text)") }
+                elseif (!$start -and !$heading) { $name = $true; $why.Add('has a capital inside a sentence') }
+                elseif ($decided[$words[$i].At]) { $name = $true; $why.Add('the passage has named this person') }
+                elseif ($listed -and !$twin) { $name = $true; $why.Add('only ever a name in the book of names') }
+                elseif (!$listed -and $Lexicon::Find($low) -lt 0) { $name = $true; $why.Add('not a word she knows, with a capital') }
+                elseif (!$listed) { $name = $false; $why.Add('an ordinary word that starts the sentence') }
+                else { $why.Add('a name and an ordinary word, and nothing here says which') }
+                if ($name -and $listed) { $why.Add('is in the book of names') }
+            }
+            if ($name) { $types.Insert(0, 'Name') }
+            if (!$name) { $id = $Lexicon::Find($low); if ($id -ge 0) { $bits = [int]$Lexicon::Capabilities($id); foreach ($k in @(1, 'Noun'), @(2, 'Verb'), @(4, 'Adjective'), @(8, 'PastForm'), @(16, 'Adverb')) { if ($bits -band $k[0]) { $types.Add($k[1]) } } } }
+            if ($null -ne $name) { $o.Status = 'Resolved' }
+            if ($name) {
+                # Which person. Being a name does not need this, and it does not need a pronunciation.
+                $given = [Collections.Generic.List[string]]::new(); for ($j = $i - 1; $j -ge 0 -and $by[$j] -and ($by[$j].IsProperName() -or $by[$j].Types -ccontains 'Title'); $j--) { $given.Insert(0, $words[$j].Text) }
+                $fits = @($Names.People.Where({ $_.Surname -ceq $bare })); $near = @($fits.Where({ $p = $_; @($given.Where({ $p.Names -ccontains $_ })).Count })); if ($near.Count) { $fits = $near }
+                $titled = $given.Count -and $titles.Contains($given[0].ToLowerInvariant()) -and !($next -and [char]::IsUpper($next.Text[0]))
+                if (!$near.Count -and $titled) { $new = [StudentPerson]@{ Names = $given.ToArray(); Surname = $bare }; $Names.People.Add($new); $fits = @($new); $why.Add('first met here') }
+                if ($fits.Count -eq 1) { $o.Referent = $fits[0]; $types.Add('Person') } elseif ($fits.Count) { $types.Add('Person'); $why.Add("could be $(($fits.ForEach({ (@($_.Names) + $_.Surname) -join ' ' })) -join ' or ')") }
+                if ($said = $decided[$words[$i].At]) { if ($said.Status -ceq 'Resolved') { $why.Add("said as in: $(@($said.Because)[-1])") } }
+            }
+            # Read is said two ways and spelled one. What stands before it says which, and a lone subject with no s on the verb is the past.
+            if ($low -ceq 'read' -and !$name -and $token -and $types -ccontains 'Verb') {
+                $j = $i - 1; while ($j -ge 0 -and $by[$j] -and ($between.Contains($words[$j].Lower) -or $words[$j].Lower -cmatch '..ly$')) { $j-- }
+                $w = $j -ge 0 -and $by[$j] ? (Get-StudentNeighbour $words $j -Before) : ''; $tense = ''
+                if ($helper.Contains($w) -or ($w -ceq 'not' -and $words[$j].Lower -cmatch "^(do|does|did|ca|wo|would|could|should)n't$")) { $tense = 'Base'; $why.Add("after $($words[$j].Text)") }
+                elseif ($have.Contains($w) -or $words[$j].Lower -cmatch "^(have|has|had)n't$") { $tense = 'Past'; $why.Add("after $($words[$j].Text)") }
+                elseif ($w -and ($words[$j].Lower -cin 'he', 'she', 'it' -or $by[$j].IsProperName() -or ($by[$j].Status -cne 'Resolved' -and $by[$j].Evidence -cnotcontains 'all capitals'))) {
+                    $h = $j; while ($h -gt 0 -and $by[$h - 1] -and $by[$j].IsProperName() -and ($by[$h - 1].IsProperName() -or $by[$h - 1].Types -ccontains 'Title')) { $h-- }
+                    $lead = $h -gt 0 -and $by[$h - 1] ? $words[$h - 1].Lower : ''
+                    if ($helper.Contains($lead) -or ($asks.Contains($lead) -and $lead -cne 'that')) { $tense = 'Base'; $why.Add("$lead $($words[$j].Text) takes the plain verb") }
+                    elseif ($lead -cnotin 'and', 'or', 'that', 'if') { $tense = 'Past'; $why.Add("$($words[$j].Text) is one person and the verb has no s") }
+                }
+                if ($tense) {
+                    $types.Add($tense); $was = [string]$token.Pron; $spoken = ($was.Contains([char]'ˈ') ? 'ɹˈ' : 'ɹ') + ($tense -ceq 'Past' ? 'ɛd' : 'id'); $o.Pronunciations = [string[]]@(@($spoken) + $o.Pronunciations.Where({ $_ -cne $spoken }))
+                    if ($spoken -cne $was -and $null -ne $token.EmissionStart -and ([string]$result.KokoroPhones).Substring($token.EmissionStart, $was.Length) -ceq $was) { $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = 'Agreement' }
+                }
+            }
+            $o.Types = $types.ToArray(); $o.Evidence = $why.ToArray()
+        }
+        if ($edits.Count) { Edit-StudentPhones $result $edits }
+        $result
+    }.GetNewClosure()
+    [pscustomobject]@{ Pronounce = [Func[string, object]]$pronounce; People = $Names.People; Forget = $Names.Forget; Vocab = $Names.Vocab; Styles = $Names.Styles }
+}
 # END PRONUNCIATION CANDIDATE
 
 # Words from their parts: a known word, pieces put before or after it, and words joined to words.

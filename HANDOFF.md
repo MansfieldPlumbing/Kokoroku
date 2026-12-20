@@ -76,3 +76,5 @@ A four-pair HMX burst straddled the control across two trials. An exact 64 KiB S
 `Open-StudentPassage` lets an earlier sentence decide a later bass, bow or lead at any distance, and only where the later sentence does not settle it. Nothing calls it yet, so default speech is unchanged. Evidence and limits are in [student/WordParts.md](student/WordParts.md); run `student/Test-Passage.ps1 -Package Kokoroku.dll`.
 
 `Open-StudentNames` does the same for a name whose sound the story states, and composes under `Open-StudentPassage`. Run `student/Test-Names.ps1`.
+
+Branch object-dictionary: `Open-StudentOccurrences` gives each word as an object with its types, person, sounds and evidence. Run `student/Test-Occurrences.ps1`.

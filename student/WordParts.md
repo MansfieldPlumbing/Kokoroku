@@ -185,3 +185,21 @@ The statements it understands are a few written patterns, so this is a rule I wr
 - A saved field holds the relationships and the history but not the statement's words or sound, so a reloaded question is Unbound until the objects are given back.
 
 Three questions took 439 ms in a new process, so speech keeps the plain objects. Providence suits what should outlast the story.
+
+## A word as an object where it stands
+
+`Open-StudentOccurrences` gives a sentence's words as `StudentOccurrence` objects: Types, Referent, Pronunciations, Evidence, Status and `IsProperName()`. That a word is a name, which person it is and how it is said are separate answers. In "Major Read read the report" the first Read is a name and a person whose sound nobody has stated, and the second is a verb in the past, because one person and no *s* leaves no other reading.
+
+`names.txt` has 22,086 names from Moby (public domain), made by `Read-NameBook.ps1`; 1,956 are ordinary words too. It holds no sounds, because the dictionary already has all but seven of these names.
+
+| Labelled sentences | Used to build | Sealed, opened once |
+|---|---|---|
+| Names inside a sentence, called names | 236 of 265, 29 undecided | 24 of 28, 4 undecided |
+| Ordinary words called names | 33 of 499 | 3 of 59 |
+| Names that open a sentence | 1 of 18, 17 undecided | 0 of 3, 3 undecided |
+| "read" said right: shipping, readings, with the tense rule | 90, 105, 107 of 112 | 9, 10, 9 of 13 |
+
+- Inside a sentence this is mostly the capital letter. The words wrongly called names are in titles and brands (Windows Mobile, Embassy Row), which are names of another kind.
+- A first word that is both a name and an ordinary word stays undecided unless the passage has named it.
+- The sealed sentences caught "You never read", where You was taken for a name. That is fixed, and the sealed row is from before the fix. The tense rule has so far shown no gain outside the sentences it was built on.
+- A person is made only after a title. Places, companies and first names alone have the type Name and nothing narrower.
