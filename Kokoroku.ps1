@@ -3420,16 +3420,25 @@ function Invoke-HeartPreview([string] $Sentence, [float[]] $VoiceStyle) {
 # The stages in order are Pronunciation, Timing, Pitch, Field, Voice, Generator and Gestures. Each has realizations named in
 # Kokoroku.psd1, and any can be chosen without changing the others. A composition is one choice for every stage.
 
-# A resource by name, checked against its recorded digest the first time it is opened.
+# A resource by name, checked against its recorded digest the first time it is opened. In a packed Kokoroku it comes from
+# inside Kokoroku.dll. What was not packed, such as a voice pack, is looked for beside it.
 function Read-KokorokuResource($System, [string] $Name) {
     if ($System.Cache.ContainsKey($Name)) { return , $System.Cache[$Name] }
     $about = $System.Manifest.Resources[$Name]; if (!$about) { throw "Kokoroku.psd1 names no resource $Name." }
-    $path = Get-KokorokuPath $System $about; if (![IO.File]::Exists($path)) { throw "FAIL_MISSING_RESOURCE $Name at $path" }
-    $bytes = [IO.File]::ReadAllBytes($path); $found = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+    $inside = $System.Packed ? (Open-KokorokuPackage $System).GetManifestResourceStream($Name) : $null
+    if ($inside) { $bytes = [byte[]]::new($inside.Length); $inside.ReadExactly($bytes, 0, $bytes.Length); $inside.Dispose() }
+    else { $path = Get-KokorokuPath $System $about; if (![IO.File]::Exists($path)) { throw "FAIL_MISSING_RESOURCE $Name at $path" }; $bytes = [IO.File]::ReadAllBytes($path) }
+    $found = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
     if ($found -cne $about.SHA256) { throw "FAIL_ALTERED_RESOURCE $Name is $found, not $($about.SHA256)." }
     $System.Cache[$Name] = $bytes; , $bytes
 }
-function Get-KokorokuPath($System, $About) { [IO.Path]::Combine(($About.In -ceq 'Repository' ? $System.Root : $System.Assets), $About.File) }
+function Get-KokorokuPath($System, $About) { [IO.Path]::Combine($System.Root, ($System.Packed ? $About.File.Split('/')[-1] : $About.In -ceq 'Repository' ? $About.File : [IO.Path]::Combine($System.Assets, $About.File))) }
+# Whether a resource can be opened: Here, Missing, or with Check also Altered.
+function Test-KokorokuResource($System, [string] $Name, [bool] $Check = $false) {
+    $path = Get-KokorokuPath $System $System.Manifest.Resources[$Name]; $stream = $System.Packed ? (Open-KokorokuPackage $System).GetManifestResourceStream($Name) : $null
+    if (!$stream) { if (![IO.File]::Exists($path)) { return 'Missing' }; $stream = [IO.File]::OpenRead($path) }
+    try { $Check -and [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream)) -cne $System.Manifest.Resources[$Name].SHA256 ? 'Altered' : 'Here' } finally { $stream.Dispose() }
+}
 
 # A kernel compiled by PSC, from its own file or from inside the package.
 function Open-KokorokuKernel($System, [string] $Name, [string] $Type) {
@@ -3437,7 +3446,7 @@ function Open-KokorokuKernel($System, [string] $Name, [string] $Type) {
     $System.Cache[$key].GetType($Type, $true)
 }
 function Open-KokorokuPackage($System) {
-    if (!$System.Cache.ContainsKey('package')) { $System.Cache['package'] = [Reflection.Assembly]::Load((Read-KokorokuResource $System 'Package')); $null = $System.Cache.Remove('Package') }
+    if (!$System.Cache.ContainsKey('package')) { if ((Test-KokorokuResource $System 'Package' $true) -cne 'Here') { throw "FAIL_PACKAGE $(Get-KokorokuPath $System $System.Manifest.Resources['Package'])" }; $System.Cache['package'] = [Reflection.Assembly]::LoadFile((Get-KokorokuPath $System $System.Manifest.Resources['Package'])) }
     $System.Cache['package']
 }
 function Use-KokorokuPart($System, [string] $Key, [scriptblock] $Open) { if (!$System.Cache.ContainsKey($Key)) { $System.Cache[$Key] = & $Open }; , $System.Cache[$Key] }
@@ -3482,7 +3491,7 @@ function Open-KokorokuVoice($System, [string] $Name) {
     Use-KokorokuPart $System "Voice:$Name" {
         $about = $System.Manifest.Voices[$Name]; if (!$about) { throw "Kokoroku.psd1 names no voice $Name." }
         if ($about.Form -ceq 'Package') { return , (Open-KokorokuPronunciation $System 'Shipping').Styles }
-        if ($about.Form -ceq 'Pack') { $null = Read-KokorokuResource $System $about.Resource; return , (Read-KokoroVoicePack (Get-KokorokuPath $System $System.Manifest.Resources[$about.Resource])) }
+        if ($about.Form -ceq 'Pack') { $state = Test-KokorokuResource $System $about.Resource $true; if ($state -cne 'Here') { throw "FAIL_VOICE_PACK $Name is $($state.ToLowerInvariant()) at $(Get-KokorokuPath $System $System.Manifest.Resources[$about.Resource])" }; return , (Read-KokoroVoicePack (Get-KokorokuPath $System $System.Manifest.Resources[$about.Resource])) }
         $row = Read-StudentVector (Read-KokorokuResource $System $about.Resource); $rows = [float[]]::new(65280); for ($i = 0; $i -lt 510; $i++) { [Array]::Copy($row, 0, $rows, 128 * $i, 128) }; , $rows
     }
 }
@@ -3558,11 +3567,11 @@ function Compare-KokorokuStage($System, [string] $Stage, [string] $Left, [string
 function Select-Kokoroku($System, $Change) {
     $next = [ordered]@{}; foreach ($s in $System.Composition.Keys) { $next[$s] = $System.Composition[$s] }
     foreach ($s in $Change.Keys) { if (!$next.Contains($s)) { throw "No stage $s. The stages are $($next.Keys -join ', ')." }; $names = $s -ceq 'Voice' ? $System.Manifest.Voices.Keys : $System.Manifest.Stages[$s].Keys; if ($Change[$s] -cnotin $names) { throw "$s has no $($Change[$s]). It has $(@($names | Sort-Object) -join ', ')." }; $next[$s] = [string]$Change[$s] }
-    New-KokorokuSystem $System.Manifest $System.Root $System.Assets $System.Source $System.SourceSHA256 $next $System.Cache
+    New-KokorokuSystem $System.Manifest $System.Root $System.Assets $System.Source $System.SourceSHA256 $next $System.Cache $System.Packed
 }
 
-function New-KokorokuSystem($Manifest, [string] $Root, [string] $Assets, [string] $Source, [string] $SourceSHA256, $Composition, $Cache) {
-    $made = [pscustomobject]@{ PSTypeName = 'Kokoroku.System'; Composition = $Composition; Manifest = $Manifest; Root = $Root; Assets = $Assets; Source = $Source; SourceSHA256 = $SourceSHA256; Cache = $Cache; Voices = [ordered]@{} }
+function New-KokorokuSystem($Manifest, [string] $Root, [string] $Assets, [string] $Source, [string] $SourceSHA256, $Composition, $Cache, [bool] $Packed) {
+    $made = [pscustomobject]@{ PSTypeName = 'Kokoroku.System'; Composition = $Composition; Manifest = $Manifest; Root = $Root; Assets = $Assets; Source = $Source; SourceSHA256 = $SourceSHA256; Cache = $Cache; Packed = $Packed; Voices = [ordered]@{} }
     foreach ($name in $Manifest.Voices.Keys | Sort-Object) {
         $voice = [pscustomobject]@{ PSTypeName = 'Kokoroku.Voice'; Name = $name; Status = $Manifest.Voices[$name].Status; About = $Manifest.Voices[$name].About; System = $made }
         $voice | Add-Member ScriptMethod Speak { param([string] $Text) Invoke-KokorokuSpeech (Select-Kokoroku $this.System @{ Voice = $this.Name }) $Text $true }
@@ -3574,23 +3583,35 @@ function New-KokorokuSystem($Manifest, [string] $Root, [string] $Assets, [string
     $made | Add-Member ScriptMethod Read { param([string[]] $Sentences) & (Open-KokorokuPronunciation $this 'Objects').Passage.Read $Sentences }
     $made | Add-Member ScriptMethod Save { param($Speech, [string] $Path) & (Open-KokorokuGenerator $this) { param($p, $a) Write-OfflineWave $p $a } $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) $Speech.Audio }
     $made | Add-Member ScriptMethod Replay { param($Provenance) $again = Invoke-KokorokuSpeech (Select-Kokoroku $this $Provenance.Composition) $Provenance.Text ($null -ne $Provenance.Audio); [pscustomobject]@{ SameField = $again.Provenance.Field -ceq $Provenance.Field; SameAudio = $again.Provenance.Audio -ceq $Provenance.Audio; SameSource = $again.Provenance.Source -ceq $Provenance.Source; Speech = $again } }
+    $made | Add-Member ScriptMethod Check { param([string] $Name) Test-KokorokuResource $this $Name $true }
+    $made | Add-Member ScriptMethod Where { param([string] $Name) Get-KokorokuPath $this $this.Manifest.Resources[$Name] }
     $made | Add-Member ScriptMethod Parts { Get-KokorokuParts $this }
     $made
 }
 
 # Every realization of every stage, what is known about it, and whether its resources are here.
 function Get-KokorokuParts($System) {
-    $here = { param($needs) $gone = @(foreach ($n in $needs) { if (![IO.File]::Exists((Get-KokorokuPath $System $System.Manifest.Resources[$n]))) { $n } }); $gone.Count ? "missing $($gone -join ', ')" : 'here' }
+    $here = { param($needs) $gone = @(foreach ($n in $needs) { if ((Test-KokorokuResource $System $n) -cne 'Here') { $n } }); $gone.Count ? "missing $($gone -join ', ')" : 'here' }
     foreach ($stage in $System.Manifest.Stages.Keys | Sort-Object) { foreach ($name in $System.Manifest.Stages[$stage].Keys | Sort-Object) { $a = $System.Manifest.Stages[$stage][$name]; [pscustomobject]@{ Stage = $stage; Name = $name; Status = $a.Status; Resources = & $here $a.Needs; InUse = $System.Composition[$stage] -ceq $name; Open = $a.Open } } }
     foreach ($name in $System.Manifest.Voices.Keys | Sort-Object) { $a = $System.Manifest.Voices[$name]; [pscustomobject]@{ Stage = 'Voice'; Name = $name; Status = $a.Status; Resources = & $here @($a.Resource).Where({ $_ }); InUse = $System.Composition.Voice -ceq $name; Open = $a.Open } }
 }
 
 function Open-Kokoroku([string] $Source, [string] $Assets, [string] $Composition = 'Shipping') {
-    $root = [IO.Path]::GetDirectoryName($Source); $manifest = Import-PowerShellDataFile "$root/Kokoroku.psd1"; if (!$Assets) { $Assets = $env:KOKOROKU_ASSETS ? $env:KOKOROKU_ASSETS : [IO.Path]::Combine($root, '..', $manifest.Assets) }
+    $root = [IO.Path]::GetDirectoryName($Source); $packed = ![IO.File]::Exists("$root/Kokoroku.psd1")
+    $cache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    if ($packed) {
+        # Packed: Kokoroku.ps1 beside Kokoroku.dll, which holds the manifest. Nothing outside the assembly can vouch for it, so
+        # its digest is what it was found to be.
+        $file = "$root/Kokoroku.dll"; if (![IO.File]::Exists($file)) { throw "FAIL_MISSING_PACKAGE Neither Kokoroku.psd1 nor Kokoroku.dll is beside $Source." }
+        $cache['package'] = [Reflection.Assembly]::LoadFile($file); $text = [Text.Encoding]::UTF8.GetString((Read-HeartResource $cache['package'] 'Kokoroku.psd1')).TrimStart([char]0xFEFF)
+        $manifest = [Management.Automation.Language.Parser]::ParseInput($text, [ref]$null, [ref]$null).Find({ $args[0] -is [Management.Automation.Language.HashtableAst] }, $false).SafeGetValue()
+        $manifest.Resources['Package'].SHA256 = (Get-FileHash -LiteralPath $file).Hash
+    } else { $manifest = Import-PowerShellDataFile "$root/Kokoroku.psd1" }
+    if (!$Assets) { $Assets = $env:KOKOROKU_ASSETS ? $env:KOKOROKU_ASSETS : [IO.Path]::Combine($root, '..', $manifest.Assets) }
     if (!$manifest.Compositions.ContainsKey($Composition)) { throw "No composition $Composition. There are $(@($manifest.Compositions.Keys | Sort-Object) -join ', ')." }
     foreach ($name in $manifest.VoicePacks.SHA256.Keys) { $manifest.Resources["Pack:$name"] = @{ In = 'Assets'; File = "$($manifest.VoicePacks.Folder)/$name.pt"; SHA256 = $manifest.VoicePacks.SHA256[$name]; Kind = 'Voice' }; $manifest.Voices[$name] = @{ Form = 'Pack'; Resource = "Pack:$name"; Status = $manifest.VoicePacks.Status; About = "Kokoro $name"; Open = $manifest.VoicePacks.Open } }
     $all = [ordered]@{}; foreach ($s in 'Pronunciation', 'Timing', 'Pitch', 'Field', 'Voice', 'Generator', 'Gestures') { $all[$s] = $manifest.Compositions[$Composition][$s] }
-    New-KokorokuSystem $manifest $root ([IO.Path]::GetFullPath($Assets)) $Source (Get-FileHash -LiteralPath $Source).Hash $all ([Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal))
+    New-KokorokuSystem $manifest $root ([IO.Path]::GetFullPath($Assets)) $Source (Get-FileHash -LiteralPath $Source).Hash $all $cache $packed
 }
 # END KOKOROKU
 
@@ -3601,6 +3622,6 @@ if ($KokorokuMode -cne 'Library') {
     switch ($KokorokuMode) {
         'Api' { $kokoroku }
         'Speak' { if (!$KokorokuText) { throw 'Speak needs -Text.' }; $speech = $kokoroku.Voices[$kokoroku.Composition.Voice].Speak($KokorokuText); if ($KokorokuOut) { $kokoroku.Save($speech, $KokorokuOut) }; $speech }
-        'Qualify' { & "$PSScriptRoot/Test-Kokoroku.ps1" -System $kokoroku }
+        'Qualify' { if (![IO.File]::Exists("$PSScriptRoot/Test-Kokoroku.ps1")) { throw 'The checks are in the repository. Run Test-Kokoroku.ps1 from there with -Package naming this folder.' }; & "$PSScriptRoot/Test-Kokoroku.ps1" -System $kokoroku }
     }
 }

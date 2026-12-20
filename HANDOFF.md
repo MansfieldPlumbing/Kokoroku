@@ -18,9 +18,25 @@ Resources are read from `Kokoroku-Heart-release-assets` beside the checkout, or 
 
 `Shipping` is the default and is unchanged. `Baseline` is the earlier `-Voice Baseline`. `Preferred` joins the parts the ear has preferred and is a candidate. Both of the first two match the old launcher byte for byte on the pinned sentences in `References`.
 
-This is local branch `consolidation`, from tag `consolidation-start-20261220`. It merges `object-dictionary`, `small-decoder` and `codex/heart-decoder-reductions`. Branches left out, and why, are under `Elsewhere` in the manifest. Before anything was merged every ref was saved to `consolidation/kokoroku-all-refs-20261220.bundle` in the assets, and the uncommitted work of two other checkouts beside it. The merged launcher had two parameters named `Voice`. The voice pack is now `-VoicePack`, and it works with the timing candidates too.
+# One script and one assembly
 
-Not done yet: the deployed pair of one script and one assembly per target still comes from `Build-HeartPercepts.ps1` and `Export-HeartConsole.ps1`, and holds only the released parts. The stock model and the Hexagon generator are described but cannot be chosen from the entry point. `student/` is still where the checks and data live.
+```powershell
+./Build-Kokoroku.ps1 -OutputDirectory ./build/Kokoroku                 # Kokoroku.ps1 and Kokoroku.dll, nothing else needed
+./Build-Kokoroku.ps1 -OutputDirectory ./build/Kokoroku -Include DecoderFidelity   # with something Kokoroku.psd1 does not mark Pack
+./Test-Kokoroku.ps1 -Package ./build/Kokoroku                          # every check, against the packed pair
+```
+
+`Kokoroku.ps1` uses the checkout when `Kokoroku.psd1` is beside it, and otherwise the manifest and resources inside `Kokoroku.dll`. The assembly holds the released package byte for byte, the parts marked `Pack`, and the manifest: 135,659,520 bytes against 125,840,384 for the baseline package. Two builds are the same bytes. Voice packs are separate: put `am_michael.pt` beside the pair and it is a voice. The 127 MB reference decoder and the two decoder sizes the ear did not choose are not packed. This is the Windows pair. Android still has its own package.
+
+Shipping is still the default. Nothing packed is promoted by being packed.
+
+# Where this came from
+
+Pull request 4 merged branch `consolidation`, which starts at tag `consolidation-start-20261220`, into `main`. Eight older histories that were never merged are tags under `archive/`. The manifest's `Elsewhere` says what they are. The merged launcher had two parameters named `Voice`. The voice pack is now `-VoicePack`, and it works with the timing candidates too.
+
+Not done yet: the stock model and the Hexagon generator are described but cannot be chosen from the entry point. `Export-HeartConsole.ps1` still makes the old launcher. `student/` is still where the checks and data live. The first 1.7 second sentence takes 5 to 10 seconds on Windows, and the same sentence again about 2.5. What the first one spends its extra time on has not been measured.
+
+For PSC: it cannot compile standalone functions, so most of the pronunciation layers run interpreted. It cannot ask for full optimization on first use. It does not convert `System.Half`. It cannot put resources into an assembly, so `Build-Kokoroku.ps1` writes the metadata itself.
 
 # Heart decoder reductions
 

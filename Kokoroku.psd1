@@ -149,24 +149,25 @@
         }
     }
 
-    # Kind is Observation, Relationship, Voice, Machinery, Realization or Investigation.
+    # Kind is Observation, Relationship, Voice, Machinery, Realization or Investigation. Pack is what Build-Kokoroku.ps1 puts in
+    # the assembly beside the released package. Everything else is found beside the packed pair, voice packs included.
     Resources = @{
         Package = @{ In = 'Assets'; File = 'heart-baseline/package/Kokoroku.dll'; Kind = 'Realization'; SHA256 = '16DE4727CE313AC1019B68DE71E72E9D1BC0CC427403488FBA5F8AADB41E3A50'
             Source = 'Released Heart package: phonemizer, tables, timing tables, readings and the CPU generator of Kokoro 82M v1.0 (Apache-2.0)'
             Producer = 'student/percepts/Build-HeartPercepts.ps1' }
-        WordPartsKernel = @{ In = 'Assets'; File = 'word-parts/build/StudentWordParts-pull.dll'; Kind = 'Realization'; SHA256 = 'CA371ED30D2897F8366582E644ABFD4C1944E7C6675411B557155A23E98BB4D3'
+        WordPartsKernel = @{ Pack = $true; In = 'Assets'; File = 'word-parts/build/StudentWordParts-pull.dll'; Kind = 'Realization'; SHA256 = 'CA371ED30D2897F8366582E644ABFD4C1944E7C6675411B557155A23E98BB4D3'
             Source = 'StudentWordParts in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        SmallDecoderKernel = @{ In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '511CBBE0363361E6662850435EE587D91567B960B46F10E7063518EF51349603'
+        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '511CBBE0363361E6662850435EE587D91567B960B46F10E7063518EF51349603'
             Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        TextKernel = @{ In = 'Assets'; File = 'small-decoder/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '756B8FC4CF2D0034FE2568EB4227849A8FFA4E14DFCBB3F2999E6ACAC63B8765'
+        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '756B8FC4CF2D0034FE2568EB4227849A8FFA4E14DFCBB3F2999E6ACAC63B8765'
             Source = 'StudentTextOperation in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         DecoderFidelity = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderFidelity.bin'; Kind = 'Machinery'; SHA256 = '441987B791F00F61B125E7CF81032AE22D96DE8B83DDA02395FF1508039388B3'
             Source = 'Narrowed copy of the original decoder, fitted to its output on 46 sentences, with the compact text encoder'
             Producer = 'Assets small-decoder/scripts' }
-        DecoderBalanced = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderBalanced.bin'; Kind = 'Machinery'; SHA256 = 'B8E03B3D88475F5CFBEAEA9B54A35036E6387847CE200B540F6536173CFFD97A'
+        DecoderBalanced = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/HeartDecoderBalanced.bin'; Kind = 'Machinery'; SHA256 = 'B8E03B3D88475F5CFBEAEA9B54A35036E6387847CE200B540F6536173CFFD97A'
             Source = 'As Fidelity, narrower'
             Producer = 'Assets small-decoder/scripts' }
         DecoderEconomy = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderEconomy.bin'; Kind = 'Machinery'; SHA256 = '8D1A9D631AE3BEE852BD3E6598E4905B45FB172107A1E904A4B8424BE1C0DCAE'
@@ -175,25 +176,25 @@
         DecoderReference = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderReference.bin'; Kind = 'Machinery'; SHA256 = 'CEFF874FDAE9B46549974F30E1B6E2079D31A2C212005E6B6A93495E228CB357'
             Source = 'Every weight of the original decoder, with the compact text encoder'
             Producer = 'Assets small-decoder/scripts' }
-        NameBook = @{ In = 'Repository'; File = 'student/names.txt'; Kind = 'Relationship'; SHA256 = 'ECA500BBC3828EE2B1A8654B391A7B7EEE7482E5E40FF07625B404FA7173A70A'
+        NameBook = @{ Pack = $true; In = 'Repository'; File = 'student/names.txt'; Kind = 'Relationship'; SHA256 = 'ECA500BBC3828EE2B1A8654B391A7B7EEE7482E5E40FF07625B404FA7173A70A'
             Source = 'Moby word lists, public domain. A star marks a name that is also an ordinary word'
             Producer = 'student/Read-NameBook.ps1' }
-        PassageClues = @{ In = 'Repository'; File = 'student/passage-clues.txt'; Kind = 'Relationship'; SHA256 = 'CFCA0192E7578034997DE0E9394F43ADA1DBA22EE8234DCD9B6AA464D57F851A'
+        PassageClues = @{ Pack = $true; In = 'Repository'; File = 'student/passage-clues.txt'; Kind = 'Relationship'; SHA256 = 'CFCA0192E7578034997DE0E9394F43ADA1DBA22EE8234DCD9B6AA464D57F851A'
             Source = 'Words that point to one meaning of bass, bow and lead'
             Producer = 'student/Learn-PassageClues.ps1' }
-        WordPieces = @{ In = 'Repository'; File = 'student/word-pieces.csv'; Kind = 'Relationship'; SHA256 = '5AD3F9BFCFCE0F8282DF2D343C21F88635916A2865443F961D8F5822D053FE45'
+        WordPieces = @{ Pack = $true; In = 'Repository'; File = 'student/word-pieces.csv'; Kind = 'Relationship'; SHA256 = '5AD3F9BFCFCE0F8282DF2D343C21F88635916A2865443F961D8F5822D053FE45'
             Source = 'Beginnings and endings and how they change a word'
             Producer = 'Written by hand, see student/WordParts.md' }
-        WordStress = @{ In = 'Repository'; File = 'student/word-stress.txt'; Kind = 'Relationship'; SHA256 = 'C35B99A88A2E830857AAB8C27E59B85132DEEB7146644B8CDABD7AF93FAB53B4'
+        WordStress = @{ Pack = $true; In = 'Repository'; File = 'student/word-stress.txt'; Kind = 'Relationship'; SHA256 = 'C35B99A88A2E830857AAB8C27E59B85132DEEB7146644B8CDABD7AF93FAB53B4'
             Source = 'Stress rules by ending, and the words they miss, from Webster 1913 and Moby'
             Producer = 'student/Read-WordSources.ps1' }
-        ShortForms = @{ In = 'Repository'; File = 'student/short-forms.csv'; Kind = 'Relationship'; SHA256 = '5EB3B9B57685B7675EC3447124B7CE669B5DD3956D4D2926DC0CC78774CBF63B'
+        ShortForms = @{ Pack = $true; In = 'Repository'; File = 'student/short-forms.csv'; Kind = 'Relationship'; SHA256 = '5EB3B9B57685B7675EC3447124B7CE669B5DD3956D4D2926DC0CC78774CBF63B'
             Source = 'Chat short forms'
             Producer = 'Written by hand' }
-        LaughShort = @{ In = 'Repository'; File = 'student/gestures/laugh-short.f32'; Kind = 'Voice'; SHA256 = '06646FA2D9D71DA9ECFC8ABE13F356C2E79B12CB0F5896782D1D99C4F45FD5F4'
+        LaughShort = @{ Pack = $true; In = 'Repository'; File = 'student/gestures/laugh-short.f32'; Kind = 'Voice'; SHA256 = '06646FA2D9D71DA9ECFC8ABE13F356C2E79B12CB0F5896782D1D99C4F45FD5F4'
             Source = 'Generator input that reproduces a laugh in the authors paralinguistics.mp3. That recording is probably itself generated'
             Producer = 'Assets generator-reach/scripts/lol.py' }
-        LaughLong = @{ In = 'Repository'; File = 'student/gestures/laugh-long.f32'; Kind = 'Voice'; SHA256 = '1C84AAB62F769B86F17C8C95189E1663A9EA02D68558DFCCCF1F6E978D21C084'
+        LaughLong = @{ Pack = $true; In = 'Repository'; File = 'student/gestures/laugh-long.f32'; Kind = 'Voice'; SHA256 = '1C84AAB62F769B86F17C8C95189E1663A9EA02D68558DFCCCF1F6E978D21C084'
             Source = 'As LaughShort'
             Producer = 'Assets generator-reach/scripts/lol.py' }
         HeartRecovered = @{ In = 'Assets'; File = 'consolidation/voices/Heart-recovered.f32'; Kind = 'Voice'; SHA256 = 'FC621683FCD968AEF72EFD641420AF9736E64145942D73CAEEEEA84CEBB93622'
