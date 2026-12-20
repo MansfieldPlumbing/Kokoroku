@@ -212,3 +212,12 @@ Three questions took 439 ms in a new process, so speech keeps the plain objects.
 - 1,500 Wikipedia sentences: 42 readings changed, 37 right by the author's reading. Years after an owner ("her 2013 memoirs") and rulers named only by a title were then fixed. A foreign ruler with neither (Giovanni II) is still read as "two".
 - Dates are read month first. The rules are hand-written and English; only the object and the ordering are not.
 - Uncompiled, it adds about 6 ms a sentence on one example with two numbers.
+
+## Laughing at "lol"
+
+`Find-StudentGestures` gives each "lol", "haha" and the like as a `StudentGesture`. It is a laugh (Resolved) at the edge of a clause: "so HMU, lol." In quotation marks, after "typed" or "does", before "means", or loose inside a clause it stays InsufficientEvidence and the voice says the word. `ConvertTo-StudentGesturedInput` speaks the words around it, puts the laugh's generator input between them and makes one generator pass. `Set-StudentGain` then raises the laugh. A sentence without a resolved gesture is returned as the voice gives it.
+
+- The two laughs in `gestures/` are generator inputs found by search, so that the unchanged generator reproduces two laughs from Scott's `paralinguistics.mp3`. That recording is probably itself generated. Each is the same laugh every time.
+- The laugh rule is hand-written English. Its 15 test sentences were written by the same author.
+- Splitting at the laugh means the words on each side do not see each other when their readings are chosen.
+- Nothing calls this by default. Run `Test-Gestures.ps1`.

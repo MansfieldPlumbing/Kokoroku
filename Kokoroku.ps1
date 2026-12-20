@@ -1704,6 +1704,77 @@ function Open-StudentNumbers($Frontend) {
 }
 # END PRONUNCIATION CANDIDATE
 
+# A sound a person makes between words. Resolved means the sentence shows it is made, not talked about: "lol" at the edge of a
+# clause is a laugh, "what does lol mean" is the word. Anything else keeps the word and stays InsufficientEvidence.
+class StudentGesture {
+    StudentGesture() {}
+    [string] $Kind
+    [string] $Written
+    [int] $At
+    [string] $Status = 'InsufficientEvidence'
+    [string[]] $Evidence = @()
+}
+
+function Find-StudentGestures([string] $Sentence) {
+    foreach ($m in [regex]::Matches($Sentence, '(?i)(?<![\p{L}\p{N}''\u2019-])(?:lol|lmao|rofl|(?:ba|mwa)?(?:ha){2,}h?|(?:he){2,})(?![\p{L}\p{N}''\u2019-])')) {
+        $g = [StudentGesture]@{ Kind = 'Laugh'; Written = $m.Value; At = $m.Index }
+        $before = $Sentence.Substring(0, $m.Index); $after = $Sentence.Substring($m.Index + $m.Length)
+        $quoted = $before -match '["\u201C\u2018'']\s*$' -or $after -match '^\s*["\u201D\u2019'']'
+        $last = [regex]::Match($before, "([\p{L}']+)\s*$").Groups[1].Value.ToLowerInvariant(); $next = [regex]::Match($after, "^\s*([\p{L}']+)").Groups[1].Value.ToLowerInvariant()
+        $named = $last -cin 'a an the my your his her their our this that word words say says said saying type typed types typing write wrote written text texted called does did do is was mean means to i we you they not never always just and or of with'.Split(' ')
+        $defined = $next -cin 'means mean meant stands stood is was isn''t as and or'.Split(' ')
+        $opens = $before -match '(^|[.!?,;:\u2014(])\s*$'; $closes = $after -match '^\s*($|[.!?,;:\u2014)])'
+        if ($quoted) { $g.Evidence = @('in quotation marks, so it is the word') }
+        elseif ($named -and !$opens) { $g.Evidence = @("after '$last', so it is the word") }
+        elseif ($defined) { $g.Evidence = @("before '$next', so it is the word") }
+        elseif ($opens -or $closes) { $g.Status = 'Resolved'; $g.Evidence = @($opens -and $closes ? 'stands alone' : $opens ? 'opens a clause' : 'closes a clause') }
+        else { $g.Evidence = @('inside a clause with nothing to set it apart') }
+        $g
+    }
+}
+
+# A gesture as generator input: pitch, then 512 channels, 80 ticks a second. Gain is how much louder to make its sound afterwards.
+function Read-StudentGestureInput([byte[]] $Bytes, [float] $Gain = 2.1) {
+    $values = Read-StudentVector $Bytes; $ticks = $values.Length / 513; if ($ticks -ne [int]$ticks) { throw 'Not a gesture' }
+    [pscustomobject]@{ F0 = [float[]]$values[0..($ticks - 1)]; Field = [float[]][ArraySegment[float]]::new($values, $ticks, 512 * $ticks).ToArray(); Style = $null; Gain = $Gain }
+}
+
+# Generator inputs end to end, as one input. Each seam is eased over four ticks so neither side starts cold.
+function Join-StudentHeartInputs([object[]] $Parts) {
+    $ticks = 0; foreach ($p in $Parts) { $ticks += $p.F0.Length }
+    $f0 = [float[]]::new($ticks); $field = [float[]]::new(512 * $ticks); $gain = [float[]]::new($ticks); $at = 0; $seams = [Collections.Generic.List[int]]::new(); $style = $null
+    foreach ($p in $Parts) {
+        $n = $p.F0.Length; [Array]::Copy($p.F0, 0, $f0, $at, $n); [Array]::Fill[float]($gain, $p.PSObject.Properties['Gain'] ? $p.Gain : 1, $at, $n); $style ??= $p.Style
+        for ($c = 0; $c -lt 512; $c++) { [Array]::Copy($p.Field, $c * $n, $field, $c * $ticks + $at, $n) }
+        if ($at) { $seams.Add($at) }; $at += $n
+    }
+    foreach ($s in $seams) { if ($s -lt 3 -or $s + 2 -ge $ticks) { continue }
+        for ($c = 0; $c -lt 512; $c++) { $o = $c * $ticks + $s; $l = $field[$o - 3]; $r = $field[$o + 2]; for ($j = -2; $j -lt 2; $j++) { $w = ($j + 2.5) / 5; $field[$o + $j] = 0.5 * $field[$o + $j] + 0.5 * ($l * (1 - $w) + $r * $w) } } }
+    [pscustomobject]@{ F0 = $f0; Field = $field; Style = $style; Gain = $gain }
+}
+
+# One input for a sentence that may hold gestures. Speak turns words into generator input; Laughs are Short and Long. A sentence
+# with no resolved gesture is returned exactly as Speak gives it.
+function ConvertTo-StudentGesturedInput([string] $Sentence, [scriptblock] $Speak, $Laughs) {
+    $found = @(Find-StudentGestures $Sentence); $made = @($found.Where{ $_.Status -ceq 'Resolved' })
+    if (!$made.Count) { $only = & $Speak $Sentence; $only | Add-Member -NotePropertyName Gestures -NotePropertyValue $found -Force; return $only }
+    $parts = [Collections.Generic.List[object]]::new(); $from = 0
+    $say = { param($text) $text = $text -replace '^[\s,;:.!?)]+', ''; if ($text -match '[\p{L}\p{N}]') { $parts.Add((& $Speak $text.Trim())) } }
+    foreach ($g in $made) {
+        . $say $Sentence.Substring($from, $g.At - $from); $from = $g.At + $g.Written.Length
+        $parts.Add($Sentence.Substring($from) -match '[\p{L}\p{N}]' ? $Laughs.Short : $Laughs.Long)
+    }
+    . $say $Sentence.Substring($from)
+    $joined = Join-StudentHeartInputs $parts.ToArray(); $joined.Style ??= $Laughs['Style']
+    $joined | Add-Member -NotePropertyName Gestures -NotePropertyValue $found; $joined
+}
+
+# Applies Gain to the finished sound, moving between levels over 20 ms.
+function Set-StudentGain([float[]] $Audio, [float[]] $Gain) {
+    $level = $Gain[0]; $step = 1.0 / 480
+    for ($i = 0; $i -lt $Audio.Length; $i++) { $goal = $Gain[[Math]::Min($Gain.Length - 1, [int][Math]::Floor($i / 300))]; if ($level -lt $goal) { $level = [Math]::Min($goal, $level + $step) } elseif ($level -gt $goal) { $level = [Math]::Max($goal, $level - $step) }; if ($level -ne 1) { $Audio[$i] *= $level } }
+}
+
 # Words from their parts: a known word, pieces put before or after it, and words joined to words.
 # A piece says how it is spelled, what spelling it replaced, what sound it removes, what it adds, and what it does to stress.
 # Every result keeps its parts as objects, so a longer word is built on the shorter one's result rather than on its letters.
