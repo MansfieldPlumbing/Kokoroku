@@ -1,0 +1,12 @@
+pin	F9974E8DCDFA2BE047DB9CED0584088548735D4EA684CC610431633AEF0585F3	5 0.75 5 False deeper
+admit	voicing=yes => d	199	184	184	0	89	82	82	0	
+admit	place=ridge,manner=stop => ɪd	96	96	96	0	37	37	37	0	
+admit	manner=fricative,voicing=no => t	40	40	40	0	18	18	18	0	
+reject	place=back,manner=stop => t	19	19	19	0	8	4	4	4	holds less often where it was not proposed
+reject	place=back => t	22	19	19	3	10	4	4	6	holds less often where it was not proposed
+admit	manner=affricate,voicing=no => t	5	5	5	0	2	2	2	0	
+reject	manner=stop & place=back => t	19	19	19	0	8	4	4	4	holds less often where it was not proposed
+reject	manner=stop & place=back,manner=stop => t	19	19	19	0	8	4	4	4	holds less often where it was not proposed
+admit	manner=stop,voicing=no & place=back => t	19	19	19	0	4	4	4	0	
+admit	place=lips & voicing=no => t	8	8	5	0	4	4	3	0	
+end										

@@ -19,12 +19,14 @@ become undecided and everything is reconsidered. At the end each rule must still
 Every verdict is appended to the journal. A stopped run carries on from it. This is acquisition, outside deployment.
 .PARAMETER Price
 How many more observations a rule must mend than it breaks, in the half it was proposed on.
+.PARAMETER Deeper
+When single facts have nothing more to propose, the cases left over propose pairs of the facts they share.
 .PARAMETER Shuffle
 Deals the observed values out at random, as a check that the procedure finds nothing where there is nothing.
 #>
 param(
     [Parameter(Mandatory)][string] $Observations, [Parameter(Mandatory)][string] $Journal,
-    [int] $Price = 8, [double] $Share = 0.9, [int] $Support = 20, [int] $Budget = 250, [switch] $OpenSealed, [switch] $Shuffle
+    [int] $Price = 8, [double] $Share = 0.9, [int] $Support = 20, [int] $Budget = 250, [switch] $OpenSealed, [switch] $Shuffle, [switch] $Deeper
 )
 $ErrorActionPreference = 'Stop'
 
@@ -118,7 +120,7 @@ function Write-Verdict([string] $Verdict, [string] $Name, [Relationship] $Propos
 function ConvertFrom-Name([string] $Name) { $at = $Name.LastIndexOf(' => '); $r = [Relationship]::new(); $r.When = $Name.Substring(0, $at).Split(' & '); $r.Gives = $Name.Substring($at + 4); $r }
 
 # The journal is the state. The first line pins the observations and the settings it belongs to.
-$pin = "pin`t$((Get-FileHash $Observations).Hash)`t$Price $Share $Support $Shuffle"
+$pin = "pin`t$((Get-FileHash $Observations).Hash)`t$Price $Share $Support $Shuffle$($Deeper ? ' deeper' : '')"
 if ([IO.File]::Exists($Journal)) {
     $past = [IO.File]::ReadAllLines($Journal); if ($past[0] -cne $pin) { throw 'The journal belongs to other observations or settings.' }
     foreach ($line in $past | Select-Object -Skip 1) {
@@ -147,10 +149,19 @@ function Get-Narrower([Relationship] $Rule) {
     }
 }
 
+function Get-Deeper {
+    $count = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal)
+    foreach ($fact in $q.Rows[0].Keys) { foreach ($i in $q.Rows[0][$fact]) {
+        if ($q.Undecided[$i] -or $q.Now[$i] -ceq $q.Observed[$i]) { continue }
+        foreach ($x in $q.About[$i]) { if ([string]::CompareOrdinal($fact, $x) -lt 0) { $n = 0; $null = $count.TryGetValue("$fact & $x", [ref]$n); $count["$fact & $x"] = $n + 1 } }
+    } }
+    foreach ($pair in $count.Keys) { if ($count[$pair] -lt $Price) { continue }; $when = $pair.Split(' & '); $where = $q.Where($when, 0); $v = $q.Usual($where, $Share); if ($v) { $r = [Relationship]::new(); $r.When = $when; $r.Gives = $v; $r } }
+}
+
 $pool = [Collections.Generic.Dictionary[string, Relationship]]::new([StringComparer]::Ordinal); $single = [Collections.Generic.Dictionary[string, Relationship]]::new([StringComparer]::Ordinal)
 function Open-Pool { $pool.Clear(); $single.Clear(); foreach ($r in Get-Conditions) { $m = $q.Measure($r.When, $r.Gives, 0); $pool[$m.Name()] = $m; $single[$r.When[0]] = $m }; $narrowed.Clear() }
 if (!$done) { Open-Pool }
-$fresh = $false # a run always adds a verdict before it stops, however small its budget
+$deepened = $false; $fresh = $false # a run always adds a verdict before it stops, however small its budget
 while (!$done) {
     if ($fresh -and $watch.Elapsed.TotalSeconds -gt $Budget) { "Stopped at the budget with $($rules.Count) rules. Run it again to carry on."; return }
     foreach ($r in $rules) { if ($narrowed.Add($r.Name())) { foreach ($x in Get-Narrower $r) { $pool[$x.Name()] = $x } } }
@@ -172,8 +183,9 @@ while (!$done) {
     $suspect = @($q.Suspects($rules) | Sort-Object)
     if ($suspect) {
         foreach ($x in $suspect) { $n = $q.Doubt($x); Write-Verdict doubt $x $null $null "$n observations read this way contradict the rules far more than the rest" }
-        $rules.Clear(); $closed.Clear(); $q.Replay($rules); Open-Pool; continue
+        $rules.Clear(); $closed.Clear(); $q.Replay($rules); Open-Pool; $deepened = $false; continue
     }
+    if ($Deeper -and !$deepened) { $deepened = $true; $before = $pool.Count; foreach ($x in Get-Deeper) { $pool[$x.Name()] = $x }; if ($pool.Count -gt $before) { continue } }
     $dropped = $false
     foreach ($r in @($rules)) {
         $with = $q.Score(0)[2] + $q.Score(1)[2]; $q.Replay(@($rules | Where-Object { $_ -ne $r })); $without = $q.Score(0)[2] + $q.Score(1)[2]

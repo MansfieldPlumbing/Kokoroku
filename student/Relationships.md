@@ -24,6 +24,25 @@ The journal is the state. A stopped run carries on from it: four interrupted run
 - **Vowels.** Most of the gain is the weakening of unstressed vowels, then closed syllables before particular letters, then a silent e (-ate, -ane). The stress was given, taken from the dictionary. In use it comes from the guess or the book, so the gain will be smaller.
 - **Origin.** Latin and Greek "ch" is k, all 65 where tested; English "ch" is ch. French earned no rule: it is divided. For vowels origin earned nothing at the price of 20.
 
+## From grammar to sound
+
+The endings "-ed" and "-s" follow the last sound of the word. The kernel holds that as three hand-written lists of sounds. Here the last sound was described by place, manner and voicing instead, with the same table that builds her consonants for the field (`StudentArticulation.psm1` in ProceduralLearning). Nothing was said to begin with.
+
+| Ending | Words | Facts | Right on the tested part |
+|---|---|---|---|
+| -ed | 673 | textbook place, manner, voicing | 98.6% |
+| -ed | 673 | place and manner, with the hum measured in her audio | 83.8% |
+| -s | 647 | textbook | 91.8% |
+| -s | 647 | measured hum | 89.9% |
+
+The rules for "-ed" are the school ones: after a ridge stop (t, d) "id", after another voiceless sound "t", otherwise "d". Saying only the commonest form would give 55% and 57%. The "-s" words left over are mostly not plurals (bias, pythias). Only five had "iz", too few to propose that rule.
+
+So one description of a sound can serve both grammar and the arithmetic of the field. The description is still the textbook's. The hum (the quietest 10 ms under 350 Hz between two vowels, 64 sentences, divided at the widest gap) puts z with the silent sounds and f, p, sh and th with the humming ones. This was the third measure tried: the pitch track stays on through s and t, and the middle of every sound was worse. It does not yet replace the textbook.
+
+`-Deeper` came from this question. Walked and clipped share no single fact that earns a rule, and no admitted rule covered them, so nothing proposed them. Now the cases left over may propose pairs of facts. Without it "-ed" reached 93.9%. Earlier results were made without it and are unchanged. The sealed part of these words had been opened before the change, so it is not quoted.
+
+**Ancestry of "-age".** Nine words were named as witnesses. "French, and stressed on the last syllable" gives ahzh, everything else ij. With Webster's facts that is right for sabotage, mirage, village, leakage, storage and wreckage, and wrong for massage, which the book stresses on the first syllable. Collage and montage are not in the book. Village is French with early stress, so stress stands in for how long a word has been English. The date of adoption is in none of the sources here.
+
 ## Whose decisions
 
 The procedure decided which conditions to try, what each gives, their order, which to reject, which exceptions to pursue, and which reading to doubt.
