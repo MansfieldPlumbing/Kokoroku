@@ -2,9 +2,15 @@
 # Prepare just the host K/M/S records for one selected Heart row. The phone
 # checks the style digest before submitting the request on its resident handle.
 param(
-    [Parameter(Mandatory)][string] $Text,
+    [Parameter(Mandatory)][string[]] $Text,
+    # The frontend package with scales.bin. With -Composition, the two files from Build-Kokoroku.ps1 are used instead.
     [Parameter(Mandatory)][string] $HeartDirectory,
     [Parameter(Mandatory)][string] $CpuPackage,
+    [ValidatePattern('^[A-Za-z]*$')][string] $Composition,
+    # Passages in Text are then said as one document this many times, overlapped and not.
+    [ValidateRange(0, 100)][int] $Document,
+    [ValidateRange(1, 6)][int] $Workers = 1,
+    [string] $ScalesPath = "$HeartDirectory/scales.bin",
     [Parameter(Mandatory)][string] $GeneratorAssembly,
     [string] $PackingPath,
     [Parameter(Mandatory)][string] $OutputDirectory,
@@ -12,7 +18,7 @@ param(
     [ValidateRange(2,121)][int] $Runs = 3
 )
 $ErrorActionPreference = 'Stop'
-if (!$Text.Trim() -or $Text -match '[\r\n]') { throw 'Expected one utterance' }
+if (@($Text).Where({ !$_.Trim() -or $_ -match '[\r\n]' }).Count -or ($Text.Count -gt 1 -and !$Document)) { throw 'Expected one utterance' }
 $dest = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 . "$PSScriptRoot/../Kokoroku.ps1"
 if (!$PackingPath) {
@@ -50,26 +56,38 @@ function Read-OfflineWeight([string] $Name) {
     [Buffer]::BlockCopy($bytes,$offset,$values,0,$bytes.Length-$offset)
     return ,$values
 }
+$system = $Composition ? (Open-Kokoroku (Resolve-Path "$HeartDirectory/Kokoroku.ps1").Path '' $Composition) : $null
+$payloads = foreach ($Passage in $Text) {
+if ($Composition) {
+    $made = Invoke-KokorokuStages $system $Passage
+    if ($made.F0.Length -gt 942) { throw "The generator takes 942 ticks and this is $($made.F0.Length)." }
+    $style = $made.Style; Write-Host "Ticks=$($made.F0.Length) Seconds=$($made.F0.Length / 80.0)"
+} else {
 $heart = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path "$HeartDirectory/Kokoroku.dll").Path))
 $front = Open-StudentPronunciation $heart
-$phones = $front.Pronounce.Invoke($Text)
+$phones = $front.Pronounce.Invoke($Passage)
 $n = $phones.KokoroPhones.Length
 if (!$phones.Complete -or $n -lt 1 -or $n -gt 510) { throw 'FAIL_PHONEMIZER' }
 $style = [float[]]::new(128)
 [Array]::Copy($front.Styles,128*($n-1),$style,0,128)
+}
 $styleBytes = [byte[]]::new(512)
 [Buffer]::BlockCopy($style,0,$styleBytes,0,512)
 Set-OfflineGeneratorStyle $tables $packing.MomentSites $style
 $kms = ConvertTo-KokoroGeneratorStageCoefficients $tables $layout
-if ([Linq.Enumerable]::SequenceEqual[byte]($kms,$original)) { throw 'Style failed to change coefficients' }
+# One row is the generator's own, so a document may hold a passage that changes nothing.
+if (!$Document -and [Linq.Enumerable]::SequenceEqual[byte]($kms,$original)) { throw 'Style failed to change coefficients' }
 $payload = [byte[]]::new(32+$kms.Length)
 [Security.Cryptography.SHA256]::HashData($styleBytes).CopyTo($payload,0)
 $kms.CopyTo($payload,32)
-[IO.File]::WriteAllBytes("$dest/heart-style.bin",$payload)
-[IO.File]::WriteAllText("$dest/heart.txt",$Text)
-Copy-Item -LiteralPath "$HeartDirectory/Kokoroku.dll","$HeartDirectory/scales.bin" -Destination $dest
+, $payload
+}
+[IO.File]::WriteAllBytes("$dest/heart-style.bin",[byte[]]@(@($payloads).ForEach({ $_ })))
+[IO.File]::WriteAllText("$dest/heart.txt",($Text -join "`n"))
+Copy-Item -LiteralPath "$HeartDirectory/Kokoroku.dll",$ScalesPath -Destination $dest
+if ($Composition) { Copy-Item -LiteralPath "$HeartDirectory/Kokoroku.ps1" -Destination $dest }
 Get-FileHash -LiteralPath $CpuPackage,$GeneratorAssembly,$PackingPath,"$dest/heart-style.bin","$dest/heart.txt","$dest/Kokoroku.dll","$dest/scales.bin" | Export-Csv "$dest/inputs.csv"
-& "$PSScriptRoot/../tools/Invoke-GeneratorTailProbe.ps1" -EmissionDirectory $dest -FixtureDirectory $dest -GeneratorAssembly (Resolve-Path $GeneratorAssembly).Path -StudentHeart -HeartStyle -SharedWorkspace -ResidentPayloads -CapturePcm -Runs $Runs -Adb $Adb | Tee-Object -FilePath "$dest/phone.log"
+& "$PSScriptRoot/../tools/Invoke-GeneratorTailProbe.ps1" -EmissionDirectory $dest -FixtureDirectory $dest -GeneratorAssembly (Resolve-Path $GeneratorAssembly).Path -StudentHeart -HeartStyle -SharedWorkspace -ResidentPayloads -CapturePcm -Composition $Composition -Document $Document -Workers $Workers -Runs $Runs -Adb $Adb | Tee-Object -FilePath "$dest/phone.log"
 $log = Get-Content "$dest/phone.log" -Raw
 if (!$log.Contains('Passed=True') -or !$log.Contains('StartupRestored=True') -or
     !$log.Contains('HeartStyleSHA256=') -or !$log.Contains('XRunCount=0')) { throw 'Incomplete Heart playback' }

@@ -37,6 +37,34 @@ foreach ($case in 'styled1', 'styled2') {
 
 All three live sessions matched the pinned or archived hashes on every call. Both styled K/M/S transport blobs and WAVs also matched their archived bytes. All three sessions reported zero AAudio underruns, two successful payload unmaps and restored startup. The six-sentence run had 67 provisional contexts. On this handset its first text-to-PCM call took 1860.942 ms and the median of seven warm calls was 260.795 ms. The request time includes packing, workspace reset, FastRPC, and PCM validation. One-time mapping, process startup, deployment, and playback are measured separately.
 
+## The packed Kokoroku on the phone, 2026-12-20
+
+`Invoke-HeartUtterance.ps1 -Composition <name>` stages the two files from `Build-Kokoroku.ps1` and runs every stage before the generator on the phone. `-Document <passes>` takes several passages in `-Text` and says them as one document. `-Workers` runspaces prepare the coming passages while the DSP renders the current one, and each second pass takes turns instead, as the control. All passes must give the same PCM.
+
+Warm, text to PCM in memory, SM8550, stock resident generator (942 ticks, 11.775 s at most per call):
+
+| Text | Composition | How | Speech | Time | Real time |
+|---|---|---|---|---|---|
+| Six sentences in one call | Old shipping front end | one call | 11.78 s | 240.9 ms | 49x |
+| One sentence | Baseline | one call | 11.45 s | 140.3 ms | 82x |
+| One sentence | Preferred | one call | 11.45 s | 277.4 ms | 41x |
+| One short sentence | Baseline | one call | 3.13 s | 123.5 ms | 25x |
+| Alice, chapter 1, 64 passages | Baseline | taking turns | 661.4 s | 9.0 s | 73x |
+| Alice, chapter 1, 64 passages | Baseline | 1 worker ahead | 661.4 s | 6.82 s | **97x** |
+| Alice, chapter 1, 64 passages | Preferred | taking turns | 661.6 s | 17.5 s | 38x |
+| Alice, chapter 1, 64 passages | Preferred | 4 workers ahead | 661.6 s | 7.15 s | **92x** |
+
+What these leave out or assume:
+
+- Each passage's generator coefficients for its voice row were prepared on the PC, as in the runs above. The phone checks the row and copies them in.
+- The chapter was split at punctuation beforehand, to fit the window. Passages fill 88% of it on average, and every call costs a full window, about 105 ms. A full window at that rate would be about 110x, so the fill is what keeps this under 100x.
+- The chapter rows are two warm passes each in one session. Opening, the first utterance (about 3.5 s for Baseline) and playback are separate.
+- Eleven clauses were left out because they could not be said: dashes, brackets, and "pleasure", whose sound has no example in the tables in that place. Hyphens inside words were replaced by spaces and brackets around clauses by commas.
+- The small decoder uses 512-bit vectors, which this processor does not have. It takes 147 ms of the 277.
+- Not clearing the 123 MB workspace between calls gave the same PCM and saved about 2 ms a call.
+
+USB dropped in the middle of several runs and left the app's startup file replaced. It was put back from the backup and checked. Phone operations are now repeated after a drop. The scripts, logs and recordings are in `phone-20261220` in the assets.
+
 ## Rebuild the resident program and package
 
 The historical experiment scripts at `de4e6ca03400abf573c2f301933376a5f3f87b8c` reconstruct the effective implementation from base `1ebca4f4160cce87b962ae9f62409d52b6405ac2` and the `section-hmx-group-loop` ancestry in `parents.json`. The export uses 56521 frames, four batch tiles and HVX threads, constant AdaIN, tail/front/whole/source stages, backward scheduling, span 120, seeded noise, one weight plane, resident source channels 128 and 256, async weights, host coefficients, vector packets and the HVX, core-max and HMX power votes. Use the resident adapter without PMU profiling. The exported ELF and layout matched the embedded resources byte-for-byte.

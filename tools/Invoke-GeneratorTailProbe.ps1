@@ -38,7 +38,13 @@ param(
     [pscustomobject] $WeightAssembly,
     [string] $GeneratorAssembly,
     [switch] $StudentHeart,
-    [switch] $HeartStyle
+    [switch] $HeartStyle,
+    # A composition from Kokoroku.psd1. The fixture folder then holds the packed Kokoroku.ps1 and Kokoroku.dll.
+    [ValidatePattern('^[A-Za-z]*$')][string] $Composition,
+    # Say every line of heart.txt as one document this many times, overlapped and not.
+    [ValidateRange(0, 100)][int] $Document,
+    # How many runspaces prepare passages for a document.
+    [ValidateRange(1, 6)][int] $Workers = 1
 )
 $ErrorActionPreference = 'Stop'
 if ($HeartStyle -and !$StudentHeart) { throw 'Heart style requires StudentHeart' }
@@ -79,9 +85,14 @@ $serial = $serials[0]
 # push copies a file; every other operation is one device shell command, sent as a single string so its flags never
 # bind to adb.ps1 parameters. Returns the command's output lines.
 $run = { param([string[]]$Arguments)
-    if ($Arguments[0] -ceq 'push') { $null = & $Adb push -Api -Device $serial $Arguments[1] $Arguments[2]; return }
     $words = if ($Arguments[0] -ceq 'shell') { @($Arguments | Select-Object -Skip 1) } else { $Arguments }
-    $result = & $Adb shell -Api -Device $serial ($words -join ' ')
+    # USB can drop for a moment while the app runs. Every operation here can be repeated, and the restore must not be skipped.
+    for ($try = 1; ; $try++) {
+        try {
+            if ($Arguments[0] -ceq 'push') { $null = & $Adb push -Api -Device $serial $Arguments[1] $Arguments[2]; return }
+            $result = & $Adb shell -Api -Device $serial ($words -join ' '); break
+        } catch [IO.IOException] { if ($try -eq 10) { throw }; Start-Sleep -Seconds 3 }
+    }
     if ([int]$result.ExitCode) { throw "Device operation failed: $($Arguments[0]) $($Arguments[1])" }
     ([string]$result.Stdout) -split "`r?`n" }
 $harness = Join-Path $PSScriptRoot '..\src\runspace\KokoroGeneratorTailProbe.ps1'
@@ -96,6 +107,8 @@ if ($GeneratorAssembly) {
     [IO.File]::WriteAllLines($spec, @("GeneratorAssembly=$id","Runs=$Runs"))
     if ($StudentHeart) { [IO.File]::AppendAllText($spec, "StudentHeart=True`n") }
     if ($HeartStyle) { [IO.File]::AppendAllText($spec, "HeartStyle=True`n") }
+    if ($Document) { [IO.File]::AppendAllText($spec, "Document=$Document`nWorkers=$Workers`n") }
+    if ($Composition) { [IO.File]::AppendAllText($spec, "Composition=$Composition`n") }
 }
 if ($CapturePcm) {
     if ($Serve -or $Speech) { throw 'CapturePcm requires a fixture invocation.' }
@@ -128,7 +141,7 @@ if ($RequestLifetime) {
 $temp = "/data/local/tmp/kokoro-tail-$id"
 $backup = "files/kokoro/generator-tail-backup-$id"
 $target = 'files/kokoro/generator-tail'
-$null = & $run @('shell', "run-as $Package mkdir -p $backup $target files/kokoro/dsp && mkdir -p $temp")
+$null = & $run @('shell', "run-as $Package mkdir -p $backup $target $target/system files/kokoro/dsp && mkdir -p $temp")
 $startupFiles = @('files/Start.ps1', 'files/PROFILE.PS1')
 $startupState = @{}
 foreach ($startupFile in $startupFiles) {
@@ -150,9 +163,9 @@ try {
     if ($GeneratorAssembly) {
         $files += , @($GeneratorAssembly, "$target/Kokoroku.dll")
         if ($StudentHeart) {
-            $files += , @((Join-Path $fixture 'Kokoroku.dll'), "$target/StudentHeart.dll")
+            $files += , @((Join-Path $fixture 'Kokoroku.dll'), ($Composition ? "$target/system/Kokoroku.dll" : "$target/StudentHeart.dll"))
             if ($HeartStyle) { $files += , @((Join-Path $fixture 'heart-style.bin'), "$target/heart-style.bin") }
-            $files += , @("$PSScriptRoot/../Kokoroku.ps1", "$target/Open-StudentHeart.ps1")
+            $files += , ($Composition ? @((Join-Path $fixture 'Kokoroku.ps1'), "$target/system/Kokoroku.ps1") : @("$PSScriptRoot/../Kokoroku.ps1", "$target/Open-StudentHeart.ps1"))
             foreach ($n in 'heart.txt','scales.bin') { $files += , @((Join-Path $fixture $n), "$target/$n") }
         } else {
             $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin")
@@ -186,7 +199,7 @@ try {
         if ($present -eq $localHash) { continue }
         $null = & $run @('push', $file[0], "$temp/$name")
         $existing = (& $run @('shell', "if run-as $Package test -f $destination; then echo yes; fi")) -join ''
-        if ($existing -eq 'yes') { $null = & $run @('shell', "run-as $Package cp $destination $backup/$name"); $replaced.Add($destination) }
+        if ($existing -eq 'yes') { $null = & $run @('shell', "run-as $Package cp $destination $backup/$($destination.Replace('/','-'))"); $replaced.Add($destination) }
         $null = & $run @('shell', "run-as $Package cp $temp/$name $destination.staged")
         $deviceHash = (& $run @('shell', 'run-as', $Package, 'sha256sum', "$destination.staged") -join '').Split(' ')[0]
         if ($deviceHash -ne $localHash) { throw "Staged artifact hash mismatch for $name" }
@@ -293,7 +306,7 @@ finally {
                 if ($remaining -ceq 'yes') { throw 'Startup restoration did not preserve absence' }
             }
         }
-        foreach ($d in $replaced) { $null = & $run @('shell', "run-as $Package cp $backup/$(Split-Path $d -Leaf) $d") }
+        foreach ($d in $replaced) { $null = & $run @('shell', "run-as $Package cp $backup/$($d.Replace('/','-')) $d") }
         'StartupRestored=True'
     }
     $null = & $run @('shell', "rm -rf $temp")

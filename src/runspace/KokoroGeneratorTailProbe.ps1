@@ -410,15 +410,29 @@ try {
     if ($heartMode) {
         if (!$managedResident -or $samples -ne 282600 -or $kv.InputBytes -ne 1552128) { throw 'Expected resident 942-frame generator' }
         Write-KokoroProbeStage 'StudentLoad'
+        # Composition: the two packed files, with every stage before the generator chosen by name.
+        $heartSystem = $null
+        if ($kv.ContainsKey('Composition')) {
+            $systemScript = [IO.Path]::Combine($dir, 'system', 'Kokoroku.ps1')
+            . $systemScript
+            $openClock = [Diagnostics.Stopwatch]::StartNew()
+            $heartSystem = Open-Kokoroku $systemScript '' $kv.Composition
+            $heartKernel = Open-KokorokuKernel $heartSystem 'StudentProsody' 'StudentAcousticField'
+            $lines.Add("Composition=$($kv.Composition) OpenMs=$($openClock.Elapsed.TotalMilliseconds.ToString('F3',$inv)) Script=$($heartSystem.SourceSHA256) Package=$($heartSystem.Manifest.Resources.Package.SHA256) Vector512=$([Runtime.Intrinsics.Vector512]::IsHardwareAccelerated) Processors=$([Environment]::ProcessorCount)")
+        } else {
         . ([IO.Path]::Combine($dir, 'Open-StudentHeart.ps1'))
         # Load by bytes to isolate the frontend from the identically named generator.
         $heartPackage = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes([IO.Path]::Combine($dir,'StudentHeart.dll')))
         $heartKernel = [Reflection.Assembly]::Load((Read-HeartResource $heartPackage 'StudentProsody.dll')).GetType('StudentAcousticField',$true)
         $heartModel = Open-StudentHeart $heartPackage
         $heartFront = Open-StudentPronunciation $heartPackage
+        }
         $heartText = [IO.File]::ReadAllLines([IO.Path]::Combine($dir,'heart.txt'))
         if ($styled) {
             $heartStyle = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir,'heart-style.bin'))
+            # A document is several passages with a style each. The first one warms up in the ordinary runs.
+            $passages = $kv.ContainsKey('Document') ? $heartText : $null
+            if ($passages) { if (!$heartSystem -or $heartStyle.Length -ne 110624 * $passages.Length) { throw 'Expected one style for every passage' }; $documentStyles = $heartStyle; $heartStyle = $documentStyles[0..110623]; $heartText = @($passages[0]) }
             if ($heartText.Length -ne 1 -or $heartStyle.Length -ne 110624) { throw 'Expected one Heart style and utterance' }
             $styleHash = [Convert]::ToHexString($heartStyle,0,32)
         }
@@ -509,9 +523,9 @@ try {
             $frame = 0
             $packTicks = 0L
             $weakCount = 0
-            $heartTiming = [long[]]::new(5)
+            $heartTiming = [long[]]::new(5); $heartClock = [ordered]@{}
             foreach ($sentence in $heartText) {
-                $prediction = ConvertTo-StudentHeartInput $heartKernel $heartModel $heartFront $sentence $heartTiming
+                $prediction = $heartSystem ? (Invoke-KokorokuStages $heartSystem $sentence $heartClock) : (ConvertTo-StudentHeartInput $heartKernel $heartModel $heartFront $sentence $heartTiming)
                 $weakCount += $prediction.Unsupported.Length
                 $packStart = $phaseClock.ElapsedTicks
                 $heartKernel::PackHeart($prediction.Field,$prediction.F0,$heartScales,$act,$frame)
@@ -583,7 +597,8 @@ try {
         }
         if ($run -eq 0) {
             $pcmHash = $hash
-            if ($kv.ContainsKey('CapturePcm')) {
+            if ($passages) { }
+            elseif ($kv.ContainsKey('CapturePcm')) {
                 [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, 'tail-pcm.bin'), $pcmBytes)
                 $lines.Add("CapturePcmSHA256=$hash")
             } else {
@@ -597,7 +612,8 @@ try {
         $outputExit = $phaseClock.ElapsedTicks
         $tickMs = 1000.0 / [Diagnostics.Stopwatch]::Frequency
         if ($heartMode) {
-            $lines.Add("HeartStages=$run Pronounce,Resolve,Prosody,Encode,Predict(ms)=$(($heartTiming | ForEach-Object { ($_*$tickMs).ToString('F3',$inv) }) -join ',')")
+            if ($heartSystem) { $lines.Add("Stages=$run $(@($heartClock.Keys).ForEach({ '{0}={1}' -f $_, $heartClock[$_].ToString('F3',$inv) }) -join ' ')") }
+            else { $lines.Add("HeartStages=$run Pronounce,Resolve,Prosody,Encode,Predict(ms)=$(($heartTiming | ForEach-Object { ($_*$tickMs).ToString('F3',$inv) }) -join ',')") }
             $lines.Add("HeartRun=$run FrontMs=$((($setupEntry-$packTicks)*$tickMs).ToString('F3',$inv)) PackMs=$(($packTicks*$tickMs).ToString('F3',$inv)) TotalMs=$(($outputExit*$tickMs).ToString('F3',$inv)) Weak=$weakCount InputSHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($act)))")
         }
         $lines.Add("Run=$run SetupEntryTicks=$setupEntry InvokeEntryTicks=$invokeEntry InvokeExitTicks=$invokeExit OutputExitTicks=$outputExit StopwatchFrequency=$([Diagnostics.Stopwatch]::Frequency) SetupMs=$((($invokeEntry - $setupEntry) * $tickMs).ToString('F3', $inv)) OutputMs=$((($outputExit - $invokeExit) * $tickMs).ToString('F3', $inv))")
@@ -640,6 +656,61 @@ try {
         }
         if ($rc -ne 0) { break }
     }
+    if ($passages -and $allOk) {
+        # The whole document, text to PCM. Overlapped prepares the coming passages in other runspaces while the DSP renders the
+        # one before them. Otherwise it prepares and then renders, with the same workers, buffers and calls. Every fourth pass
+        # clears the workspace between calls, and all passes have to give the same PCM.
+        $jobs = [Collections.Concurrent.BlockingCollection[object]]::new(); $blank = New-HeartGeneratorInput; $workers = [int]$kv.Workers
+        $inputs = @([pscustomobject]@{ Bytes = $act; Pointer = $Marshal::ReadIntPtr($argBlock, 16) }) + @(for ($i = 0; $i -lt $workers; $i++) { $more = New-HeartGeneratorInput; [pscustomobject]@{ Bytes = $more; Pointer = & $pin $more } })
+        $workerState = [initialsessionstate]::CreateDefault2()
+        # The app adds its commands after its runspace opens, so the others are given the same ones.
+        foreach ($command in Get-Command -CommandType Cmdlet) { if (!@($workerState.Commands[$command.Name]).Count) { $workerState.Commands.Add([Management.Automation.Runspaces.SessionStateCmdletEntry]::new($command.Name, $command.ImplementingType, $null)) } }
+        $crew = @(for ($i = 0; $i -lt $workers; $i++) {
+        $worker = [powershell]::Create(); $workerSpace = [runspacefactory]::CreateRunspace($workerState); $workerSpace.Open(); $worker.Runspace = $workerSpace
+        $null = $worker.AddScript({
+            param($Script, $Composition, $Jobs, $Scales, $Blank)
+            $ErrorActionPreference = 'Stop'; . $Script; $system = Open-Kokoroku $Script '' $Composition; $kernel = Open-KokorokuKernel $system 'StudentProsody' 'StudentAcousticField'
+            foreach ($job in $Jobs.GetConsumingEnumerable()) {
+                try {
+                    $watch = [Diagnostics.Stopwatch]::StartNew(); [Buffer]::BlockCopy($Blank, 0, $job.Target, 0, $Blank.Length)
+                    $made = Invoke-KokorokuStages $system $job.Text; $kernel::PackHeart($made.Field, $made.F0, $Scales, $job.Target, 0)
+                    $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.Ms = $watch.Elapsed.TotalMilliseconds
+                } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $job.Done.Set() }
+            }
+        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank)
+        [pscustomobject]@{ Shell = $worker; Space = $workerSpace; Working = $worker.BeginInvoke() } })
+        $prepare = { param($index, $slot) $job = [hashtable]::Synchronized(@{ Text = $passages[$index]; Index = $index; Input = $inputs[$slot]; Target = $inputs[$slot].Bytes; Done = [Threading.ManualResetEventSlim]::new(); Error = $null }); $jobs.Add($job); $job }
+        $render = { param($job)
+            while (!$job.Done.Wait(1000)) { foreach ($one in $crew) { if ($one.Working.IsCompleted) { $null = $one.Shell.EndInvoke($one.Working); throw 'A worker stopped.' } } }; if ($job.Error) { throw $job.Error }
+            $at = 110624 * $job.Index; $digest = [byte[]]::new(512); [Buffer]::BlockCopy($job.Style, 0, $digest, 0, 512)
+            if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($digest)) -cne [Convert]::ToHexString($documentStyles, $at, 32)) { throw 'Generator style does not match the passage' }
+        }
+        $finish = { param($job)
+            $at = 110624 * $job.Index; $Marshal::Copy($documentStyles, $at + 32, [IntPtr]::Add($sharedTables.Pointer, 1593344), 110592)
+            $Marshal::WriteIntPtr($argBlock, 16, $job.Input.Pointer); if ($pass % 4 -eq 3) { $null = $clearWorkspace.Invoke($workspace, 0, [UIntPtr]::new([uint64]$outputBytes)) }
+            $call = [Diagnostics.Stopwatch]::StartNew(); $code = [int]$invoke.DynamicInvoke($invokeArguments); $rendered.Add($call.Elapsed.TotalMilliseconds); $Marshal::Copy($workspace, $out, 0, $out.Length)
+            if ($code -or [BitConverter]::ToInt32($out, 36) -ne 7 -or [BitConverter]::ToInt32($out, 44) -ne 1) { throw "Generator returned $code" }
+            $bytes = [byte[]]::new(600 * $job.Ticks); $Marshal::Copy([IntPtr]::Add($workspace, $pcmOffset), $bytes, 0, $bytes.Length); , $bytes
+        }
+        $documentHash = $null; $lines.Add("Document=$($passages.Length) passages Workers=$workers")
+        for ($pass = 0; $pass -lt 2 * [int]$kv.Document; $pass++) {
+            $overlap = $pass % 2 -eq 0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0
+            $rendered = [Collections.Generic.List[double]]::new(); $ahead = [Collections.Generic.Queue[object]]::new(); $asked = 0; $deep = $overlap ? $workers : 0
+            $documentClock = [Diagnostics.Stopwatch]::StartNew()
+            for ($i = 0; $i -lt $passages.Length; $i++) {
+                while ($asked -lt $passages.Length -and $asked -le $i + $deep) { $ahead.Enqueue((& $prepare $asked ($asked % $inputs.Count))); $asked++; if (!$i -and $asked -ge [math]::Max(1, $deep)) { break } }
+                $job = $ahead.Dequeue(); & $render $job
+                while ($deep -and $asked -lt $passages.Length -and $asked -le $i + $deep) { $ahead.Enqueue((& $prepare $asked ($asked % $inputs.Count))); $asked++ }
+                $said.Add((& $finish $job)); $prepared.Add($job.Ms); if (!$i) { $firstMs = $documentClock.Elapsed.TotalMilliseconds }
+            }
+            $documentMs = $documentClock.Elapsed.TotalMilliseconds; $documentBytes = [Linq.Enumerable]::Sum([int[]]@($said).ForEach({ $_.Length }))
+            $whole = [byte[]]::new($documentBytes); $at = 0; foreach ($bytes in $said) { [Buffer]::BlockCopy($bytes, 0, $whole, $at, $bytes.Length); $at += $bytes.Length }
+            $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($whole)); $documentHash ??= $hash; if ($hash -cne $documentHash) { $allOk = $false; throw 'The document changed between passes' }
+            $lines.Add("DocumentPass=$pass Overlap=$overlap Ms=$($documentMs.ToString('F3',$inv)) Seconds=$(($documentBytes/48000.0).ToString('F3',$inv)) FirstMs=$($firstMs.ToString('F3',$inv)) Cleared=$($pass % 4 -eq 3) Generator=$(([Linq.Enumerable]::Average($rendered)).ToString('F1',$inv)) Prepare=$(([Linq.Enumerable]::Average($prepared)).ToString('F1',$inv)) Each=$(@($prepared).ForEach({ $_.ToString('F1',$inv) }) -join ',') SHA256=$hash")
+        }
+        $jobs.CompleteAdding(); foreach ($one in $crew) { $null = $one.Shell.EndInvoke($one.Working); $one.Shell.Dispose(); $one.Space.Dispose() }; $Marshal::WriteIntPtr($argBlock, 16, $inputs[0].Pointer)
+        [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, 'tail-pcm.bin'), $whole); $lines.Add("CapturePcmSHA256=$documentHash")
+    }
     if ($requestLifetime) {
         $lines.Add("RequestsComplete=30 RequestSpanMs=$($requestClock.Elapsed.TotalMilliseconds.ToString('F3',$inv))")
         if ($requestClock.Elapsed.TotalSeconds -lt 120) { throw 'Request measurement was shorter than two minutes.' }
@@ -679,7 +750,7 @@ try {
     $passed = $allOk
     }
 }
-catch { $lines.Add('Error=' + $_.Exception.Message.Replace("`r", ' ').Replace("`n", ' ')) }
+catch { $lines.Add(('Error=' + $_.Exception.Message + ' ' + $_.ScriptStackTrace).Replace("`r", ' ').Replace("`n", ' ')) }
 finally {
     if ($null -ne $stream -and $null -ne $audio) { try { $null = & $audio.Close $stream } catch { $lines.Add('CloseError=' + $_.Exception.Message) } }
     foreach ($payload in $sharedPayloads) {
