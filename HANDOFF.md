@@ -70,3 +70,14 @@ The harness uses SM8550, 56,521 frames, four-tile batches, four HVX threads, 120
 The release alternates sections within a span and saves section state to DDR between visits. Two experiments reordered the work to keep a section in VTCM across the utterance. Both produced the same incorrect PCM hash beginning 720D5468. One ran each section in a single pass. The other retained the original section segment boundaries. Both are unqualified. The experimental source directory currently holds the segmented variant. Start diagnosis by comparing the first differing tensor with the release at the noise convolution, source residual section, front and main section handoffs. Check DDR lifetimes, offsets and emitted step counts before attributing the error to hardware. [Single-pass receipt](build/rt80-1795102334443/utterance-section/phone.log) and [segmented receipt](build/rt80-1795102334443/utterance-section-segments/phone.log).
 
 A four-pair HMX burst straddled the control across two trials. An exact 64 KiB Snake lookup matched PCM but took 120.81 ms versus 116.10 ms for the polynomial. Keep the three-pair and polynomial paths as controls. HMX operand dependencies can be reconstructed from VTCM addresses, while internal fetch timing and systolic behavior remain unverified. A procedural fourth output phase and native Opus remain separate, unmeasured output contracts. [HMX trials](build/rt80-1795102334443/confirm-hmx4-116-115952/summary.txt) and [lookup receipt](build/rt80-1795102334443/lookup116/phone.log).
+
+---
+
+## Small decoder, and words from their parts — 2026-12-19
+
+Two options on two local branches, neither used by the shipping or baseline voice and neither judged by ear yet.
+
+- Branch `small-decoder`: `-Decoder` makes the field with a narrow copy of the original decoder, 2.3 ms at best for a second of speech at 50% off the original's field, 5.7 ms at 22%. See [student/SmallDecoder.md](student/SmallDecoder.md).
+- Branch `word-parts`: a word the dictionary lacks is built from known parts instead of guessed from its spelling. See student/WordParts.md there.
+
+Both come from `heart-baseline` and touch different parts of Kokoroku.ps1, except the compile script's list of classes.
