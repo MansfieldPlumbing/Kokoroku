@@ -1403,7 +1403,7 @@ function Open-StudentPassage($Readings, $Table, [string] $Clues, [double] $Least
     $Table | Add-Member -NotePropertyName Recall -NotePropertyValue ([Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)) -Force
     $read = {
         param([string[]] $Sentences)
-        $Table.Recall.Clear()
+        $Table.Recall.Clear(); if ($Readings.PSObject.Properties['Forget']) { & $Readings.Forget }
         $keep = { param($word, $reading, $strength, $because, $n) $Table.Recall[$word] = [pscustomobject]@{ Reading = $reading; Hold = $Hold; Strength = $strength; Because = $because; Sentence = $n } }
         try {
             for ($n = 0; $n -lt $Sentences.Count; $n++) {
@@ -1425,9 +1425,86 @@ function Open-StudentPassage($Readings, $Table, [string] $Clues, [double] $Least
                 }
                 $result
             }
-        } finally { $Table.Recall.Clear() }
+        } finally { $Table.Recall.Clear(); if ($Readings.PSObject.Properties['Forget']) { & $Readings.Forget } }
     }.GetNewClosure()
     [pscustomobject]@{ Read = $read; Pronounce = $Readings.Pronounce; Vocab = $Readings.Vocab; Styles = $Readings.Styles }
+}
+
+# A person in a passage, and what the passage said about how their name sounds. A later statement about the same person
+# replaces the earlier one, which is kept. Nothing here outlives the passage.
+class StudentPerson {
+    StudentPerson() {}
+    [string[]] $Names = @()             # what else they are called: Major, Anna
+    [string] $Surname
+    [StudentStatement[]] $Statements = @()
+}
+class StudentStatement {
+    StudentStatement() {}
+    [string] $Spelling
+    [string] $Sound
+    [string] $Like                      # the word it was said to sound like
+    [string] $Text                      # the sentence that said so
+    [int] $Sentence
+    [bool] $Replaced
+    [StudentPerson] $Person
+}
+
+# The frontend with names said as the passage said they are: "Read, pronounced like the color red". The sound stays with the
+# person, so a title or first name picks between two people who share a spelling, and where nothing does the name keeps its
+# usual reading as InsufficientEvidence. People holds what was established; Forget ends the passage.
+function Open-StudentNames($Frontend) {
+    $people = [Collections.Generic.List[StudentPerson]]::new(); $state = @{ Sentence = -1; Last = $null; Named = @() }
+    $like = [regex]"(?:(?<!\p{L})(?!(?:It|This|That|He|She|They|Which|In|Actually|No)\b)(?<name>\p{Lu}\p{Ll}+)[^.;!?\p{Lu}]{0,30}?)?\b(?:pronounced|spoken|said)\s+(?:(?:exactly|just)\s+)?(?:like|as|the same as|to sound like)\s+(?:the\s+|a\s+|an\s+)?(?:(?:colou?r|word|name|plant|metal)\s+)?[""'\u201C\u2018]?(?<like>\p{L}+)"
+    $called = [regex]'\b(?:call(?:ed|s)?|named?|nicknamed)\s+(?:him|her|them)\s+(?<name>\p{Lu}\p{Ll}+)'
+    $surname = [regex]'\b(?:[Hh]is|[Hh]er|[Tt]heir|whose)\s+(?:sur|last |family )name\s+(?:was|is)\s+(?<name>\p{Lu}\p{Ll}+)'
+    $sound = { param($word) $t = @($Frontend.Pronounce.Invoke("$word.").Tokens.Where({ $_.Word -and $_.Pron }))[0]; if ($t) { [string]$t.Pron } }.GetNewClosure()
+    # The capitalised words standing directly before a word: a title, a first name, or both.
+    $before = { param($words, $at) $names = @(); for ($i = $at - 1; $i -ge 0 -and !$words[$i].Mark -and [char]::IsUpper($words[$i].Text[0]); $i--) { $names = @($words[$i].Text) + $names }; , [string[]]$names }
+    $pronounce = {
+        param([string] $Sentence)
+        $result = $Frontend.Pronounce.Invoke($Sentence); $state.Sentence++; if (!$result.Complete -or !$result.KokoroPhones) { return $result }
+        $words = Split-StudentWords $Sentence
+        foreach ($m in $called.Matches($Sentence)) { $state.Last = [StudentPerson]@{ Names = @($m.Groups['name'].Value) }; $people.Add($state.Last) }
+        $m = $surname.Match($Sentence); if ($m.Success -and $state.Last -and !$state.Last.Surname) { $state.Last.Surname = $m.Groups['name'].Value }
+        $m = $like.Match($Sentence)
+        if ($m.Success) {
+            $name = $m.Groups['name'].Value; $person = $null; $names = [string[]]@()
+            if ($name) {
+                $at = -1; for ($i = 0; $i -lt $words.Count; $i++) { if ($words[$i].At -eq $m.Groups['name'].Index) { $at = $i } }
+                # The name is the last of a run: Anna Read, pronounced.
+                while ($at -ge 0 -and $at + 1 -lt $words.Count -and !$words[$at + 1].Mark -and [char]::IsUpper($words[$at + 1].Text[0])) { $at++ }
+                $name = $words[$at].Text; $names = & $before $words $at
+                if ($state.Last -and $state.Last.Surname -ceq $name -and (!$names.Count -or @($names.Where({ $state.Last.Names -ccontains $_ })).Count)) { $person = $state.Last }
+                if (!$person) { $person = $people.Find([Predicate[StudentPerson]] { param($p) $p.Surname -ceq $name -and @($names.Where({ $p.Names -ccontains $_ })).Count }) }
+                if (!$person) { $person = [StudentPerson]@{ Names = $names; Surname = $name }; $people.Add($person) }
+            } else { $person = $state.Last }      # "It was pronounced like reed": the person being spoken of
+            if ($person -and $person.Surname -and ($phones = & $sound $m.Groups['like'].Value)) {
+                foreach ($old in $person.Statements) { $old.Replaced = $true }; $state.Last = $person
+                $person.Statements += [StudentStatement]@{ Spelling = $person.Surname; Sound = $phones; Like = $m.Groups['like'].Value; Text = $Sentence; Sentence = $state.Sentence; Person = $person }
+            }
+        }
+        $edits = [Collections.Generic.List[object]]::new(); $decisions = [Collections.Generic.List[object]]::new(); $phones = [string]$result.KokoroPhones; $tokens = @{}; foreach ($t in $result.Tokens) { $tokens[[int]$t.SourceStart] = $t }
+        for ($i = 0; $i -lt $words.Count; $i++) {
+            $text = $words[$i].Text; $bare = $text -creplace "'s$", ''; if ($words[$i].Mark -or ![char]::IsUpper($text[0])) { continue }
+            $known = @($people.Where({ $_.Surname -ceq $bare -and $_.Statements.Count })); if (!$known.Count) { continue }
+            # Read the letter is not a person. A first word is a name only with what a person does after it, or a possessive.
+            $start = !$i -or ($words[$i - 1].Mark -and $words[$i - 1].Text -cmatch '[.!?:"\u201C]'); $next = $i + 1 -lt $words.Count ? $words[$i + 1].Lower : ''
+            if ($start -and $bare -ceq $text -and $next -cnotmatch '^(was|had|is|has|did|would|could|said|and)$|.ed$') { continue }
+            $names = & $before $words $i; $held = @($known.Where({ $p = $_; @($names.Where({ $p.Names -ccontains $_ })).Count })); if (!$held.Count) { $held = $known }
+            $says = @($held.ForEach({ $_.Statements[-1] })); $token = $tokens[$words[$i].At]; $was = $token ? [string]$token.Pron : ''
+            $choice = [pscustomobject]@{ Word = $text; At = $words[$i].At; Was = $was; Spoken = $was; Basis = 'statement'; Status = 'InsufficientEvidence'; Because = $says.ForEach({ $_.Text }); Sentence = $says.ForEach({ $_.Sentence }); Alternatives = $says }; $decisions.Add($choice)
+            if (@($says.Sound | Sort-Object -Unique -CaseSensitive).Count -gt 1) { if ($state.Last -and $held.Contains($state.Last) -and $state.Near -eq $state.Sentence - 1) { $says = @($state.Last.Statements[-1]) } else { continue } }
+            $state.Last = $says[0].Person; $state.Near = $state.Sentence; $spoken = $says[0].Sound
+            if ($bare -cne $text) { $spoken += $spoken -cmatch '[szʃʒʧʤ]$' ? 'ᵻz' : $spoken -cmatch '[ptkfθ]$' ? 's' : 'z' }
+            $choice.Status = 'Resolved'; if (!$was -or $null -eq $token.EmissionStart -or $phones.Substring($token.EmissionStart, $was.Length) -cne $was) { $choice.Status = 'NotAligned'; continue }
+            $choice.Spoken = $spoken; if ($spoken -ceq $was) { continue }
+            $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = 'Statement'
+        }
+        Edit-StudentPhones $result $edits
+        $result | Add-Member -NotePropertyName Names -NotePropertyValue $decisions -Force; $result
+    }.GetNewClosure()
+    $forget = { $people.Clear(); $state.Sentence = -1; $state.Last = $null; $state.Near = -2 }.GetNewClosure(); & $forget
+    [pscustomobject]@{ Pronounce = [Func[string, object]]$pronounce; People = $people; Forget = $forget; Vocab = $Frontend.Vocab; Styles = $Frontend.Styles }
 }
 # END PRONUNCIATION CANDIDATE
 

@@ -16,4 +16,7 @@ foreach ($case in
     $ok = $said -ceq $case[3]; if (!$ok) { $script:failed++ }; "$($ok ? 'ok' : 'FAILED') $count words after '$($case[1])': '$($case[2])' $($case[0]) is $said$($word.PSObject.Properties['Because'] ? ", because of '$($word.Because)' in sentence $($word.Sentence + 1)" : '')"
 }
 $again = @($front.Pronounce.Invoke('The bass was huge.').Decisions.Where({ $_.Word -ceq 'bass' }))[0]; $ok = $again.Spoken.Replace('ˈ', '') -ceq 'bAs'; if (!$ok) { $script:failed++ }; "$($ok ? 'ok' : 'FAILED') nothing is remembered once the passage ends"
+# Names and meanings remembered in one reading.
+$both = Open-StudentPassage (Open-StudentNames $front) $table ([IO.File]::ReadAllText("$PSScriptRoot/passage-clues.txt"))
+$r = @(& $both.Read (@('Major Read, pronounced like red, loved fishing for trout.') + $middle + 'Major Read said the bass was huge.'))[-1]; $ok = $r.KokoroPhones.Contains('ɹˈɛd') -and $r.KokoroPhones.Contains('bˈæs'); if (!$ok) { $script:failed++ }; "$($ok ? 'ok' : 'FAILED') both at once: $($r.KokoroPhones)"
 "$script:failed failed"; if ($script:failed) { exit 1 }

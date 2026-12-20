@@ -167,3 +167,17 @@ It knows three words: bass, bow and lead. These have the same part of speech eit
 The sealed sentences chose none of the clues, but the second rule was added after seeing them, so that row is no longer independent. The misleading clue is the worst case: a clear sentence about the other meaning, then one whose own words are not enough.
 
 Clues are sparse. With the word itself taken out of a sealed sentence and about 500 ordinary words after it, the right sound was remembered in 41 of 155 tries (31 sentences, five fillers each), the wrong one in 2, and nothing in 112. "Tear", "row", "sewer" and "wind" are not covered.
+
+## What the passage says about a name
+
+`Open-StudentNames` listens for a sentence that says how a name sounds ("His surname was Read, pronounced like the color red"), says that word, and keeps its sound with the person. A title or first name picks between two people with one spelling. A correction replaces the statement before it, which is kept. When two people fit, the name keeps its usual reading as InsufficientEvidence. `Forget` ends the story, so nothing passes to the next one. `Test-Names.ps1` runs 13 beginnings with 480 words before the last line, and checks that "Read the sign" in between is left alone.
+
+The statements it understands are a few written patterns, so this is a rule I wrote and not one that was found. "Rhymes with" and spelled-out sounds are not understood.
+
+**In Providence.** The same objects were put to it as questions, with no change to it. One match is Resolved, two people are Ambiguous and no statement is Blocked, and the answer names the path it came by. Three things are missing for this use:
+
+- It does not know that a correction is later. Two statements about one person are Ambiguous until one is released.
+- Releasing the replaced statement leaves the question Unbound instead of answered by the one that remains.
+- A saved field holds the relationships and the history but not the statement's words or sound, so a reloaded question is Unbound until the objects are given back.
+
+Three questions took 439 ms in a new process, so speech keeps the plain objects. Providence suits what should outlast the story.
