@@ -25,3 +25,4 @@
 /student/short-forms.csv -text
 /student/gestures/*.f32 binary
 /student/heart-levels.f32 binary
+/assets/** binary

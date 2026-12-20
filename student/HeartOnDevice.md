@@ -37,6 +37,25 @@ foreach ($case in 'styled1', 'styled2') {
 
 All three live sessions matched the pinned or archived hashes on every call. Both styled K/M/S transport blobs and WAVs also matched their archived bytes. All three sessions reported zero AAudio underruns, two successful payload unmaps and restored startup. The six-sentence run had 67 provisional contexts. On this handset its first text-to-PCM call took 1860.942 ms and the median of seven warm calls was 260.795 ms. The request time includes packing, workspace reset, FastRPC, and PCM validation. One-time mapping, process startup, deployment, and playback are measured separately.
 
+## Speak on the phone from a fresh clone
+
+Everything this needs is in the repository. You need PowerShell 7.7 and the phone with the debug build of the `dev.mansfieldplumbing.kokoro` app installed, attached over USB and unlocked. Building that app is described in the sections below. The big files are kept under `assets/` in parts under 45 MiB, and joining them gives the same bytes, checked against `Kokoroku.psd1`.
+
+```powershell
+git clone https://github.com/MansfieldPlumbing/Kokoroku.git
+cd Kokoroku
+./Restore-KokorokuAssets.ps1                                   # into ../Kokoroku-Heart-release-assets
+./Build-Kokoroku.ps1 -OutputDirectory ../Kokoroku-pair          # Kokoroku.ps1 and Kokoroku.dll
+./Test-Kokoroku.ps1 -Package ../Kokoroku-pair
+$a = '../Kokoroku-Heart-release-assets'
+./student/Invoke-HeartUtterance.ps1 -Text 'Yes, of course.' -Composition Preferred -HeartDirectory ../Kokoroku-pair `
+    -CpuPackage ../Kokoroku-pair/Kokoroku.dll -ScalesPath "$a/android-reference/vector/scales.bin" `
+    -PackingPath "$a/android-reference/packing.json" -Adb "$a/android-reference/adb.ps1" `
+    -GeneratorAssembly "$a/Android-Resident-Generator.dll" -OutputDirectory ../phone-yes
+```
+
+`-GeneratorAssembly "$a/hexagon-sound/fast/Generator-128x.dll"` uses the faster generator. Several passages, one per line, are said as one document with `-Document 4 -Workers 4`. A whole chapter needs `-TimeoutSeconds 420`. The PC still prepares each passage's coefficients, so the phone is not standalone yet. The heard result is `Heart.wav` in the output folder.
+
 ## The packed Kokoroku on the phone, 2026-12-20
 
 `Invoke-HeartUtterance.ps1 -Composition <name>` stages the two files from `Build-Kokoroku.ps1` and runs every stage before the generator on the phone. `-Document <passes>` takes several passages in `-Text` and says them as one document. `-Workers` runspaces prepare the coming passages while the DSP renders the current one, and each second pass takes turns instead, as the control. All passes must give the same PCM.

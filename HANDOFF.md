@@ -18,6 +18,8 @@ Resources are read from `Kokoroku-Heart-release-assets` beside the checkout, or 
 
 `Shipping` is the default and is unchanged. `Baseline` is the earlier `-Voice Baseline`. `Preferred` joins the parts the ear has preferred and is a candidate. Both of the first two match the old launcher byte for byte on the pinned sentences in `References`.
 
+On another PC, `./Restore-KokorokuAssets.ps1` puts back every resource that is packed, every voice pack and everything the phone needs, from the parts under `assets/`. Then build the pair as below. [Speaking on the phone from a fresh clone](student/HeartOnDevice.md#speak-on-the-phone-from-a-fresh-clone).
+
 # One script and one assembly
 
 ```powershell

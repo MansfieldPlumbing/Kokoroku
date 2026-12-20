@@ -210,6 +210,21 @@
         HeartLevels = @{ In = 'Repository'; File = 'student/heart-levels.f32'; Kind = 'Relationship'; SHA256 = 'B65E317B62209B2B2B7297E82796EEB9B8E18B6B1357D0E925AF777F0FBD81AD'
             Source = 'How each level inside the Hexagon generator follows a sentence''s length, voicing and pitch, from the CPU generator on 164 sentences in the Preferred voice'
             Producer = 'Assets hexagon-sound, Learn.ps1, Short.ps1, Fit.ps1 and Pack.ps1' }
+        AndroidGenerator = @{ In = 'Assets'; File = 'Android-Resident-Generator.dll'; Kind = 'Realization'; SHA256 = '2BA5870F58C2171ABBD84E74754A6AF52617AD62B1AB7EBB8383020762B9585C'
+            Source = 'The resident depth-first generator for SM8550, variant section-hmx-group-loop, with its weights and tables'
+            Producer = 'student/HeartOnDevice.md, Rebuild the resident program and package' }
+        AndroidGeneratorFast = @{ In = 'Assets'; File = 'hexagon-sound/fast/Generator-128x.dll'; Kind = 'Realization'; SHA256 = 'D5C1B773ED535434CB518192D4EC220C00CAEF6C5870B72F5595BF53AEE5DBB4'
+            Source = 'As AndroidGenerator, variant section-rounded-high: 94 ms a call against 104. Not told apart by ear on laptop speakers'
+            Producer = 'The same recipe with the section-rounded-high patches' }
+        AndroidScales = @{ In = 'Assets'; File = 'android-reference/vector/scales.bin'; Kind = 'Machinery'; SHA256 = '3461183C298395DD3F128026DEE3DFC8CAA2ECBF69C83EB499D095BB604DB611'
+            Source = 'The 512 channel scales the phone packs the field with'
+            Producer = 'Assets android-reference' }
+        AndroidPacking = @{ In = 'Assets'; File = 'android-reference/packing.json'; Kind = 'Machinery'; SHA256 = '148D34D8A050E8EF0C8D8599F26C85F1C0E7DF15145254861AF73555CA9D9115'
+            Source = 'Where the generator keeps its level records, ratios and coefficients'
+            Producer = 'New-KokoroGenerator60x16RunSteps in Invoke-HexagonDevelopment.ps1' }
+        Adb = @{ In = 'Assets'; File = 'android-reference/adb.ps1'; Kind = 'Machinery'; SHA256 = '3AAEAFB0DD3397461AE6B490E48005CF797CC271CE6A2A62EA2022BDEC89875A'
+            Source = 'The PowerShell ADB client pinned by lib/manifest.json'
+            Producer = 'Pwsh scripts/adb.ps1' }
         HeartRecovered = @{ In = 'Assets'; File = 'consolidation/voices/Heart-recovered.f32'; Kind = 'Voice'; SHA256 = 'FC621683FCD968AEF72EFD641420AF9736E64145942D73CAEEEEA84CEBB93622'
             Source = '256 numbers found from 27 s of stock Heart, with the length of every sound given'
             Producer = 'Assets voice-acquisition/scripts/acquire.py' }
