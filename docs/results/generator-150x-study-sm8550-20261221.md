@@ -301,3 +301,49 @@ the same weights fetched half as often.
 
 Next experiment: let the chunked section take 8-tile blocks (two tiles per worker unit), if its VTCM layout fits. Expect
 most of the remaining 7 ms of DMA waiting back.
+
+## Work that could disappear, 2026-12-21 (investigation, nothing changed)
+
+Hardware counters on the control build (`section-rounded-high` with `-ProfileTiming` and event set A of
+`generator60x-pmu-sm8550-20261007.md`: library `71234885…`, 94.84 ms instrumented, PCM `44064819…`). The counters are
+machine-wide, so a category's counts include every thread running during it. The clock is 1.48 GHz.
+
+| Category | ms | Cycles | HVX packets (all threads) | VTCM outstanding |
+| --- | ---: | ---: | ---: | ---: |
+| 256 section | 34.84 | 51.5 M | 26.5 M | 3.2 M |
+| of which the four-thread fill | 5.66 | 8.4 M | 13.9 M | 0.9 M |
+| 128 lockstep | 43.33 | 64.1 M | 77.4 M | 11.2 M |
+
+**The fill's packing.** Counted with the emitter's own `Group-HexagonPackets`, the 128-channel fill loop issues 20.5
+packets per 64-value vector for 37 instructions. Its 13 multiplies, one per packet, set a floor of 13. Three
+instructions have no packet class, so each ends the scheduling run and sits alone: `phase-pack` (`vasr` narrowing),
+`vasr-h` and `vmpy-ww-h-h`. Static counts of the same instructions:
+
+| Packing | Packets per vector |
+| --- | ---: |
+| As built (three per packet) | 20.5 |
+| Shifts classified | 18.5 |
+| Shifts classified, four per packet | 17.25 |
+| Also the pair multiply classified (its second register must be tracked) | 16.75 |
+| Multiply floor | 13 |
+
+Same instructions, same arithmetic: a scheduling change. The 256 section's four-thread fill runs at its static count
+(13.9 M packets for about 680,000 vectors is 20.4 per vector, at 2.4 cycles a packet per thread), so packets do turn into
+time there.
+
+**The 128 lockstep fill runs slower than its packets.** About 509,000 vectors per worker at 20.5 packets and 2.4 cycles
+is about 17 ms; the workers' `Fill` interval is 23.4 to 24.3 ms. The same body is 7 ms per worker slower in the
+lockstep. Two suspects: per-call overhead (one tile per call: the constants are rebuilt and each channel block runs only
+four loop iterations), and VTCM contention from the matrix running at the same time (VTCM-outstanding cycles are 17.5%
+of the lockstep's cycles, against 10% in the four-thread fill). Instrumenting the fill's own cycles would separate them.
+
+**Layout round trips between convolutions.** Combine writes a biased 16-bit tile; the next fill reads it and writes the
+two byte planes HMX reads. The fill already writes the matrix's layout directly. What could go:
+- After a first convolution of a pair, its output is read only by the next fill. A fused combine and fill per crouton
+  would drop that tile's store, its load and two `vxor` per vector, and one join per stage. After the second convolution
+  the residual must still be stored, but the fill could take it from registers.
+- Fill and combine are elementwise per crouton, so they need no tile boundaries. The history copies and ring guard
+  copies are the only operations tied to tile edges.
+
+**Croutons across workers.** A four-tile 256 block is 32 croutons. Splitting them 11, 11 and 10 keeps whole four-tile
+HMX calls. The brigade's join waits total about 1.9 ms per call, so an even split can win at most about that.
