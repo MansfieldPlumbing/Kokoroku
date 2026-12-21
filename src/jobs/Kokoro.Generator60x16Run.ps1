@@ -1703,11 +1703,12 @@ function New-KokoroGenerator60x16RunSteps {
         if($ValidPcmSpans){ $s.Add(@{Op='label';Name=$noiseEnd}) }
     }
     # A computed source's steps in a span: noise_convs over its tiles, then noise_res steps from its saved state.
-    $sourceSpan={param([int]$c0,[int]$c1,[int]$j0,[int]$j1,[int]$stepCount)
+    $sourceSpan={param([int]$c0,[int]$c1,[int]$j0,[int]$j1,[int]$stepCount,[switch]$Generic)
         if($c1 -gt $c0){ & $spanNoise $c0 $c1 }
         if($j1 -gt $j0){
             if($j0 -eq 0){ . $sectionInit } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes; & $sync }
-            . $sectionRun $j0 $j1 $runName
+            # In the span loop a resident source's lockstep run takes its first step at run time, as the 128-channel run does.
+            if($Generic -and $sectionSchedule -eq 'Backward'){ . $backwardRun $j0 $j1 $runName -Runtime } else { . $sectionRun $j0 $j1 $runName }
             if($j1 -lt $stepCount){ & $sync; & $dma 25 $stateSlot 18 $stateFrom $stateBytes }
         }
     }
@@ -1764,7 +1765,7 @@ function New-KokoroGenerator60x16RunSteps {
         if($Source){
             . $bindSpan $sourceSectionOf[0] $span.Index; $sourceAt=$finalOffset; $sourceBase=25; & $mark 'Boundary' 'Noise256'
             if($span.C1 -gt $span.C0){ & $spanNoise $span.C0 $span.C1; if($StopAfterSpanStage -eq 'Noise256'){ $spanStopped=$true; return } }
-            . $sourceSpan $span.C0 $span.C0 $span.R0 $span.R1 $slowSteps; if($span.R1 -gt $span.R0 -and $StopAfterSpanStage -eq 'Source256'){ $spanStopped=$true; return }
+            . $sourceSpan $span.C0 $span.C0 $span.R0 $span.R1 $slowSteps -Generic:$Generic; if($span.R1 -gt $span.R0 -and $StopAfterSpanStage -eq 'Source256'){ $spanStopped=$true; return }
         }
         else { $sourceBase=20; $sourceAt=$sourceStreams[0].InputOffset }
         . $bindSpan 0 $span.Index; $slowMean=$finalOffset
@@ -1780,7 +1781,7 @@ function New-KokoroGenerator60x16RunSteps {
         if($Source){
             . $bindSpan $sourceSectionOf[1] $span.Index; $sourceAt=$finalOffset; $sourceBase=25; & $mark 'Boundary' 'Noise128'
             if($span.G1 -gt $span.G0){ & $spanNoise $span.G0 $span.G1; if($StopAfterSpanStage -eq 'Noise128'){ $spanStopped=$true; return } }
-            . $sourceSpan $span.G0 $span.G0 $span.H0 $span.H1 $fastSteps; if($span.H1 -gt $span.H0 -and $StopAfterSpanStage -eq 'Source128'){ $spanStopped=$true; return }
+            . $sourceSpan $span.G0 $span.G0 $span.H0 $span.H1 $fastSteps -Generic:$Generic; if($span.H1 -gt $span.H0 -and $StopAfterSpanStage -eq 'Source128'){ $spanStopped=$true; return }
         }
         else { $sourceBase=20; $sourceAt=$sourceStreams[1].InputOffset }
         . $bindSpan 1 $span.Index; $chainOffset=$slowMean
@@ -1809,8 +1810,12 @@ function New-KokoroGenerator60x16RunSteps {
         for($j=$spanHere.J0;$j -lt $spanHere.J1;$j++){ if(& $edgeStep $j){ return (& $no "256-channel step $j at an edge") } }
         if($Source){
             . $bind $sourceSectionOf[0]
-            # A resident source's lockstep runs take their steps as constants, not at run time.
-            foreach($i in $sourceSectionOf.Values){ . $bind $i; if($sectionSchedule -eq 'Backward'){ return (& $no 'resident source section') } }
+            # A resident source's lockstep runs take their first step at run time: an even run, on the previous span's parity.
+            foreach($pair in @('R0','R1'),@('H0','H1')){
+                if($spanHere.PSObject.Properties.Name -notcontains $pair[0]){ continue }
+                $a0=$spanHere.($pair[0]); $a1=$spanHere.($pair[1])
+                if($a1 -gt $a0 -and (($a1-$a0) % 2 -or ($a0 % 2) -ne ($spanBefore.($pair[0]) % 2))){ return (& $no "odd resident source run $($pair[0])") }
+            }
             . $bind $sourceSectionOf[0]
             if($spanHere.C0 -lt 1 -or $spanHere.C1 -ge $tiles){ return (& $no 'noise_convs.0 at an edge') }
             for($j=$spanHere.R0;$j -lt $spanHere.R1;$j++){ if(& $edgeStep $j){ return (& $no "noise_res.0 step $j at an edge") } }
