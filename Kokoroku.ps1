@@ -2623,6 +2623,57 @@ function Set-StudentGain([float[]] $Audio, [float[]] $Gain) {
     for ($i = 0; $i -lt $Audio.Length; $i++) { $goal = $Gain[[Math]::Min($Gain.Length - 1, [int][Math]::Floor($i / 300))]; if ($level -lt $goal) { $level = [Math]::Min($goal, $level + $step) } elseif ($level -gt $goal) { $level = [Math]::Max($goal, $level - $step) }; if ($level -ne 1) { $Audio[$i] *= $level } }
 }
 
+# A start that is held on purpose. Between two words stands a space, and there the voice is already on its way into the next word:
+# its throat and mouth are set for the first sound and its pitch and level are climbing. Time added to that space holds the climb,
+# and what is heard is the start of the word drawn out or caught. Level and Pitch are the climb itself, 80 values a second, and
+# they are what tells the kinds apart: high and even is a drawn-out start, lower is a stammer, lowest and rising late is a
+# hesitation. The next word gives the sound. Ticks is how much time was added, 25 ms each; Amount turns it up or down from there.
+# The kinds are takes that were heard and kept, in student/gestures/hesitations.psd1.
+class StudentHesitation {
+    StudentHesitation() {}
+    [string] $Kind = 'Hesitation'   # Hesitation, Stammer or Drawn
+    [string] $Word                  # the word that is held, as it is written
+    [int] $Nth = 1                  # which one, when the text has the word more than once
+    [double] $Amount = 1            # 0 leaves the word alone, 1 is the take that was kept, 2 adds twice the time
+    [int] $At = -1                  # filled in when it is said: the space that was held, counted in phones
+    [int] $Ticks                    # filled in when it is said: the time added
+    [float[]] $Level
+    [float[]] $Pitch
+}
+
+# The takes by kind, from the text of hesitations.psd1.
+function Read-StudentHesitations([string] $Text) {
+    $kept = [Management.Automation.Language.Parser]::ParseInput($Text, [ref]$null, [ref]$null).EndBlock.Statements[0].PipelineElements[0].Expression.SafeGetValue(); $kinds = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    foreach ($h in $kept.Heard) { if ($h.Kind -cne 'Unnamed') { $kinds[$h.Kind] = [pscustomobject]@{ Added = $h.Ticks - $h.Learned; Level = [float[]]$h.Energy; Pitch = [float[]]$h.Pitch } } }
+    , $kinds
+}
+
+# Finds the word in what was read and adds the time to the space before it. Seen counts words over the pieces of one text.
+function Set-StudentHesitations([object[]] $Asked, $Kinds, $Read, [int[]] $Durations, $Seen) {
+    $phones = [string]$Read.KokoroPhones; $from = 0
+    foreach ($token in $Read.Tokens) {
+        $said = [string]$token.Pron; if (!$said -or [string]$token.Word -cnotmatch '[\p{L}\p{N}]') { continue }; $at = $phones.IndexOf($said, $from, [StringComparison]::Ordinal); if ($at -lt 0) { continue }; $from = $at + $said.Length
+        $word = ([string]$token.Word).Replace([char]0x2019, [char]39); $n = 0; $null = $Seen.TryGetValue($word, [ref]$n); $Seen[$word] = $n + 1
+        foreach ($h in $Asked) {
+            if ($h.Word.Replace([char]0x2019, [char]39) -cne $word -or $h.Nth -ne $Seen[$word]) { continue }
+            # The opening edge stands before the first word. It is silent, and time there would only be silence.
+            if ($at -eq 0 -or $phones[$at - 1] -cne ' ') { throw "A hesitation needs a space before '$($h.Word)', and there is none." }
+            $kind = $Kinds[$h.Kind]; $h.At = $at - 1; $h.Ticks = [int][Math]::Round($h.Amount * $kind.Added); $h.Level = $kind.Level; $h.Pitch = $kind.Pitch; $Durations[$at] += $h.Ticks
+        }
+    }
+}
+
+# Gives each held space its climb, stretched over the time it has. The last quarter runs into where the word itself begins.
+function Set-StudentClimbs([object[]] $Asked, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy) {
+    foreach ($h in $Asked) {
+        if ($h.At -lt 0 -or !$h.Ticks) { continue }; $start = 0; for ($i = 0; $i -le $h.At; $i++) { $start += 2 * $Durations[$i] }; $count = 2 * $Durations[$h.At + 1]; $last = $start + $count - 1
+        foreach ($which in 0, 1) {
+            $climb = $which ? $h.Pitch : $h.Level; $curve = $which ? $Pitch : $Energy; $off = $curve[$last] - $climb[-1]
+            for ($i = 0; $i -lt $count; $i++) { $x = $i * ($climb.Length - 1) / ($count - 1); $a = [int][Math]::Floor($x); $b = [Math]::Min($a + 1, $climb.Length - 1); $curve[$start + $i] = $climb[$a] + ($x - $a) * ($climb[$b] - $climb[$a]) + $off * [Math]::Max(0, 4.0 * $i / ($count - 1) - 3) }
+        }
+    }
+}
+
 # Words from their parts: a known word, pieces put before or after it, and words joined to words.
 # A piece says how it is spelled, what spelling it replaced, what sound it removes, what it adds, and what it does to stress.
 # Every result keeps its parts as objects, so a longer word is built on the shorter one's result rather than on its letters.
@@ -2929,8 +2980,8 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
                 $stem = $stem.Replace("'", ''); $plain = $stem.Length -gt 1; foreach ($c in $stem.ToCharArray()) { if ($c -lt [char]97 -or $c -gt [char]122) { $plain = $false } }
                 if ($plain) {
                     $alone = @($inner.Invoke("$stem.").Tokens.Where({ $_.Word -ceq $stem }))[0]; $cut = $lead ? -1 : $lower.IndexOfAny([char[]](39, 0x2019)); $sound = $alone -and $alone.PronunciationSource -cnotin 'Phonics', 'Spelled', 'Acronym' ? [string]$alone.Pron : $Learned.Read($stem)
-                    # One consonant before the mark, as in B'Elanna: what follows the mark is a syllable of its own, so its vowel is not swallowed.
-                    if ($cut -eq 1 -and $stem.Length -gt 3 -and 'aeiou'.IndexOf($stem[1]) -ge 0 -and $sound.Length -gt 2 -and 'əɪᵻ'.IndexOf($sound[1]) -ge 0) { $sound = $sound.Substring(0, 1) + 'æɛɪɑʌ'['aeiou'.IndexOf($stem[1])] + $sound.Substring(2) }
+                    # One consonant before the mark, as in B'Elanna: what follows the mark is a syllable of its own, so its vowel is not swallowed, and it keeps some weight beside the main stress.
+                    if ($cut -eq 1 -and $stem.Length -gt 3 -and 'aeiou'.IndexOf($stem[1]) -ge 0 -and $sound.Length -gt 2 -and 'əɪᵻ'.IndexOf($sound[1]) -ge 0) { $sound = $sound.Substring(0, 1) + 'ˌ' + 'æɛɪɑʌ'['aeiou'.IndexOf($stem[1])] + $sound.Substring(2) }
                     $spoken = $lead + $sound; if ($owned) { $spoken = $Kernel::Ending($spoken, 'S') }
                     if (([string]$result.KokoroPhones).Substring($token.EmissionStart, $was.Length) -cne $was) { continue }
                     $built.Add([pscustomobject]@{ Word = $token.Word; Was = $was; Spoken = $spoken; Parts = $null; Why = $Learned.Why($stem) }); $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = 'Apostrophe'; continue
@@ -3741,18 +3792,19 @@ function Open-StudentPhrases($Frontend, [type] $Lexicon) {
 
 # How long the voice rests between words, in ticks of 25 ms, where its timing tables are too short. They were learned from single
 # sentences, so they pass over the end of one inside a passage. A turn between speakers rests longest. Phones is what the front
-# end asked for, one symbol for each spoken one, so a dash still counts as a dash here. The rest goes on the last space, or on
-# the last mark when there is none.
+# end asked for, one symbol for each spoken one, so a dash still counts as a dash here. The rest goes on the mark that asks for
+# it, which is quiet. The space before a word is not: the voice is already on its way into that word, and time put there holds
+# the start of it. StudentHesitation does that on purpose.
 function Set-StudentRests([string] $Phones, [int[]] $Durations) {
     $marks = " .,!?;:$([char]34)$([char]0x201C)$([char]0x201D)$([char]0x2014)$([char]0x2026)()"; $i = 0
     while ($i -lt $Phones.Length) {
         if ($marks.IndexOf($Phones[$i]) -lt 0) { $i++; continue }
-        $j = $i; $end = $false; $quote = $false; $break = $false; $comma = $false; $rest = 0; $at = -1
+        $j = $i; $end = $false; $quote = $false; $break = $false; $rest = 0; $at = -1; $rank = 0
         while ($j -lt $Phones.Length -and $marks.IndexOf($Phones[$j]) -ge 0) {
-            $c = [int]$Phones[$j]; if ($c -in 33, 46, 63) { $end = $true } elseif ($c -in 34, 0x201C, 0x201D) { $quote = $true } elseif ($c -in 0x2014, 0x2026, 58, 59) { $break = $true } elseif ($c -eq 44) { $comma = $true }
-            $rest += $Durations[$j + 1]; if ($c -eq 32) { $at = $j }; $j++
+            $c = [int]$Phones[$j]; $asks = 1; if ($c -in 33, 46, 63) { $end = $true; $asks = 4 } elseif ($c -in 34, 0x201C, 0x201D) { $quote = $true } elseif ($c -in 0x2014, 0x2026, 58, 59) { $break = $true; $asks = 3 } elseif ($c -eq 44) { $asks = 2 } elseif ($c -eq 32) { $asks = 0 }
+            $rest += $Durations[$j + 1]; if ($asks -gt $rank) { $at = $j; $rank = $asks }; $j++
         }
-        $least = $end ? ($quote ? 26 : 18) : $break ? 12 : $quote ? 10 : 0; if ($at -lt 0) { $at = $j - 1 }
+        $least = $end ? ($quote ? 26 : 18) : $break ? 12 : $quote ? 10 : 0
         if ($i -gt 0 -and $j -lt $Phones.Length -and $rest -lt $least) { $Durations[$at + 1] += $least - $rest }
         $i = $j
     }
@@ -4578,7 +4630,7 @@ function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]
     return , ($Style.Kernel::Coefficients($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $Style.Steps, $Style.Levels, $VoiceRow, $Pitch))
 }
 
-function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}) {
+function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null) {
     $choose = $System.Composition; $watch = [Diagnostics.Stopwatch]::StartNew(); $lap = { param($n) $Clock[$n] += $watch.Elapsed.TotalMilliseconds; $watch.Restart() }
     $front = Open-KokorokuPronunciation $System $choose.Pronunciation; $package = Open-KokorokuPackage $System
     $kernel = Open-KokorokuKernel $System 'StudentProsody' 'StudentAcousticField'; $model = Use-KokorokuPart $System 'Model' { Open-StudentHeart $package }
@@ -4609,13 +4661,13 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}) {
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
     elseif ($ours) { $table = Use-KokorokuPart $System "Timing:$($choose.Timing)" { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { Set-StudentRests ([string]$read.KokoroPhones) $durations } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
-    & $lap 'Timing'
+    if ($Hesitations) { Set-StudentHesitations $Hesitations.Asked $Hesitations.Kinds $read $durations $Hesitations.Seen }; & $lap 'Timing'
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
     else {
         $curves = $kernel::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }
         $ticks = [int]($curves.Length / 2); $pitch = [float[]]::new($ticks); $energy = [float[]]::new($ticks); [Array]::Copy($curves, 0, $pitch, 0, $ticks); [Array]::Copy($curves, $ticks, $energy, 0, $ticks)
     }
-    if ($choose.Pitch -ceq 'Steady') { $pitch = $split.Kernel::Smooth($pitch) }; & $lap 'Pitch'
+    if ($choose.Pitch -ceq 'Steady') { $pitch = $split.Kernel::Smooth($pitch) }; if ($Hesitations) { Set-StudentClimbs $Hesitations.Asked.Where({ $_.At -ge 0 -and !$Hesitations.Done.Contains($_) }) $durations $pitch $energy; foreach ($h in $Hesitations.Asked) { if ($h.At -ge 0) { $null = $Hesitations.Done.Add($h) } } }; & $lap 'Pitch'
     if ($decoder) { $field = Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy }
         elseif ($choose.Field -ceq 'Stock') { $field = [float[]](Invoke-KokorokuStock $System $phones $style $durations $pitch $energy).Features }
         elseif ($choose.Field -ceq 'Split') { $field = $split.Kernel::Play($tokens, $durations, $split.Kernel::Add($rows, $factors, $split.Rows), $pitch, $energy, $split.Steady, $split.Columns) }
@@ -4625,10 +4677,17 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}) {
 }
 
 # Text to speech with everything that was decided on the way. Without Sound it stops before the generator.
-function Invoke-KokorokuSpeech($System, [string] $Text, [bool] $Sound = $true) {
-    $clock = [ordered]@{}; $pieces = [Collections.Generic.List[object]]::new(); $speak = { param($t) $p = Invoke-KokorokuStages $System $t $clock; $pieces.Add($p); $p }.GetNewClosure()
+function Invoke-KokorokuSpeech($System, [string] $Text, [bool] $Sound = $true, $Hold = $null) {
+    $hesitations = $null
+    if ($Hold) {
+        $kinds = Use-KokorokuPart $System 'Hesitations' { Read-StudentHesitations ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'Hesitations'))) }
+        $asked = [StudentHesitation[]]@(foreach ($h in @($Hold)) { $made = [StudentHesitation]@{ Kind = $h.Kind ?? 'Hesitation'; Word = $h.Word; Nth = $h.Nth ?? 1; Amount = $h.Amount ?? 1 }; if (!$kinds.ContainsKey($made.Kind)) { throw "No hesitation $($made.Kind). The kinds are $(@($kinds.Keys | Sort-Object) -join ', ')." }; if ($made.Amount -lt 0 -or $made.Amount -gt 4) { throw 'Amount goes from 0 to 4.' }; $made })
+        $hesitations = @{ Asked = $asked; Kinds = $kinds; Seen = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal); Done = [Collections.Generic.HashSet[object]]::new() }
+    }
+    $clock = [ordered]@{}; $pieces = [Collections.Generic.List[object]]::new(); $speak = { param($t) $p = Invoke-KokorokuStages $System $t $clock $hesitations; $pieces.Add($p); $p }.GetNewClosure()
     $laughs = if ($System.Composition.Gestures -ceq 'Laughs') { Use-KokorokuPart $System 'Laughs' { @{ Short = Read-StudentGestureInput (Read-KokorokuResource $System 'LaughShort'); Long = Read-StudentGestureInput (Read-KokorokuResource $System 'LaughLong'); Style = [float[]](Open-KokorokuVoice $System $System.Composition.Voice)[0..127] } } }
     $made = if ($laughs) { ConvertTo-StudentGesturedInput $Text $speak $laughs } else { & $speak $Text }
+    foreach ($h in $hesitations.Asked) { if ($h -and $h.At -lt 0) { throw "'$($h.Word)' is not in the text $($h.Nth) time$($h.Nth -gt 1 ? 's' : '')." } }
     $audio = $null
     if ($Sound) {
         $generator = Open-KokorokuGenerator $System; $watch = [Diagnostics.Stopwatch]::StartNew()
@@ -4643,9 +4702,9 @@ function Invoke-KokorokuSpeech($System, [string] $Text, [bool] $Sound = $true) {
     $hash = { param($v) if ($null -ne $v) { $b = [byte[]]::new(4 * $v.Length); [Buffer]::BlockCopy($v, 0, $b, 0, $b.Length); [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b)) } }
     [pscustomobject]@{
         PSTypeName = 'Kokoroku.Speech'; Text = $Text; Phones = ($pieces.Phones -join ' '); Words = @(@($pieces).ForEach({ & $have $_ 'Words' })); Pronunciations = $said.ToArray(); Numbers = @(@($pieces).ForEach({ & $have $_ 'Numbers' }))
-        Gestures = @(if ($made.PSObject.Properties['Gestures']) { $made.Gestures }); Timing = $timing.ToArray(); Pitch = $made.F0; Energy = [float[]]@(@($pieces).ForEach({ $_.N })); Field = $made.Field; Style = $made.Style; Audio = $audio; Seconds = $made.F0.Length / 80
+        Gestures = @(if ($made.PSObject.Properties['Gestures']) { $made.Gestures }); Hesitations = @(if ($hesitations) { $hesitations.Asked }); Timing = $timing.ToArray(); Pitch = $made.F0; Energy = [float[]]@(@($pieces).ForEach({ $_.N })); Field = $made.Field; Style = $made.Style; Audio = $audio; Seconds = $made.F0.Length / 80
         Status = ($pieces | Measure-Object { $_.Unsupported.Length } -Sum).Sum ? 'PROVISIONAL_CONTEXT_BACKOFF' : 'PROVISIONAL_SUPPORTED'; Milliseconds = $clock
-        Provenance = [pscustomobject]@{ Text = $Text; Composition = [ordered]@{} + $System.Composition; Source = $System.SourceSHA256; Package = $System.Manifest.Resources.Package.SHA256; Field = & $hash $made.Field; Audio = & $hash $audio }
+        Provenance = [pscustomobject]@{ Text = $Text; Hesitations = @(if ($hesitations) { $hesitations.Asked | Select-Object Kind, Word, Nth, Amount }); Composition = [ordered]@{} + $System.Composition; Source = $System.SourceSHA256; Package = $System.Manifest.Resources.Package.SHA256; Field = & $hash $made.Field; Audio = & $hash $audio }
     }
 }
 
@@ -4673,6 +4732,8 @@ function New-KokorokuSystem($Manifest, [string] $Root, [string] $Assets, [string
     foreach ($name in $Manifest.Voices.Keys | Sort-Object) {
         $voice = [pscustomobject]@{ PSTypeName = 'Kokoroku.Voice'; Name = $name; Status = $Manifest.Voices[$name].Status; About = $Manifest.Voices[$name].About; System = $made }
         $voice | Add-Member ScriptMethod Speak { param([string] $Text) Invoke-KokorokuSpeech (Select-Kokoroku $this.System @{ Voice = $this.Name }) $Text $true }
+        # Speech with some starts held: $voice.Hesitate('Is it safe?', @{ Kind = 'Hesitation'; Word = 'it'; Amount = 1 })
+        $voice | Add-Member ScriptMethod Hesitate { param([string] $Text, $Hold, [bool] $Sound = $true) Invoke-KokorokuSpeech (Select-Kokoroku $this.System @{ Voice = $this.Name }) $Text $Sound $Hold }
         $voice | Add-Member ScriptMethod Analyze { param([string] $Text) Invoke-KokorokuSpeech (Select-Kokoroku $this.System @{ Voice = $this.Name }) $Text $false }; $made.Voices[$name] = $voice
     }
     $made | Add-Member ScriptMethod With { param($Change) if ($Change -is [string]) { $Change = $this.Manifest.Compositions[$Change] ?? $(throw "No composition $Change.") }; Select-Kokoroku $this $Change }
@@ -4680,7 +4741,7 @@ function New-KokorokuSystem($Manifest, [string] $Root, [string] $Assets, [string
     $made | Add-Member ScriptMethod Explain { param($Speech, [string] $Word) $Speech.Pronunciations.Where({ $_.Word -ceq $Word }); $Speech.Words.Where({ $_.Text -ceq $Word }) | Select-Object Text, Types, Pronunciations, Evidence, Status; $Speech.Numbers.Where({ $_.Written -ceq $Word }) | Select-Object Written, Role, Said, Evidence }
     $made | Add-Member ScriptMethod Read { param([string[]] $Sentences) & (Open-KokorokuPronunciation $this 'Objects').Passage.Read $Sentences }
     $made | Add-Member ScriptMethod Save { param($Speech, [string] $Path) & (Open-KokorokuGenerator $this) { param($p, $a) Write-OfflineWave $p $a } $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) $Speech.Audio }
-    $made | Add-Member ScriptMethod Replay { param($Provenance) $again = Invoke-KokorokuSpeech (Select-Kokoroku $this $Provenance.Composition) $Provenance.Text ($null -ne $Provenance.Audio); [pscustomobject]@{ SameField = $again.Provenance.Field -ceq $Provenance.Field; SameAudio = $again.Provenance.Audio -ceq $Provenance.Audio; SameSource = $again.Provenance.Source -ceq $Provenance.Source; Speech = $again } }
+    $made | Add-Member ScriptMethod Replay { param($Provenance) $again = Invoke-KokorokuSpeech (Select-Kokoroku $this $Provenance.Composition) $Provenance.Text ($null -ne $Provenance.Audio) $Provenance.Hesitations; [pscustomobject]@{ SameField = $again.Provenance.Field -ceq $Provenance.Field; SameAudio = $again.Provenance.Audio -ceq $Provenance.Audio; SameSource = $again.Provenance.Source -ceq $Provenance.Source; Speech = $again } }
     $made | Add-Member ScriptMethod Check { param([string] $Name) Test-KokorokuResource $this $Name $true }
     $made | Add-Member ScriptMethod Stock { param([string] $Phones, [float[]] $Style, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy) Invoke-KokorokuStock $this $Phones $Style $Durations $Pitch $Energy }
     $made | Add-Member ScriptMethod Open { param([string] $Name) , (Read-KokorokuResource $this $Name) }

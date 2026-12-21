@@ -220,4 +220,30 @@ Three questions took 439 ms in a new process, so speech keeps the plain objects.
 - The two laughs in `gestures/` are generator inputs found by search, so that the unchanged generator reproduces two laughs from Scott's `paralinguistics.mp3`. That recording is probably itself generated. Each is the same laugh every time.
 - The laugh rule is hand-written English. Its 15 test sentences were written by the same author.
 - Splitting at the laugh means the words on each side do not see each other when their readings are chosen.
-- Nothing calls this by default. Run `Test-Gestures.ps1`.
+- `Preferred` uses it. Run `Test-Gestures.ps1`.
+
+## Holding the start of a word
+
+`StudentHesitation` holds the start of a word on purpose. It is off unless asked for:
+
+```powershell
+$voice.Hesitate('Is the treasure safe? I think we should leave.', @{ Kind = 'Hesitation'; Word = 'we'; Amount = 1 })
+```
+
+It began as a mistake. A longer rest between speakers was put on the last space before a word. That space is not silent: the voice is already on its way into the word, so its pitch and level climb there while the first sound is being formed. Holding it drew out or repeated the start of the word, with nothing in the text asking for it.
+
+| Kept take | Space before the word | Time there, before and after | Pitch while held | Level while held |
+|---|---|---|---|---|
+| `Hesitation`, "i-i-is the treasure safe?" | before "Is" | 50 to 525 ms | 74 to 110 Hz for the first half, then up to 183 | 0 to 3.2, then up to 6.7 |
+| `Stammer`, "n-n-n-no" | before "No" | 50 to 500 ms | 85 to 122 Hz for the first half, then up to 196 | 1.4 to 4.2, then up to 8.4 |
+| `Drawn`, "ahhh-I'm ready" | before "I'm" | 75 to 500 ms | 118 to 169 Hz for the first half, then up to 224 | 2.4 to 4.7, then up to 8.7 |
+
+So a kind is a climb in pitch and level, and an amount is time. The next word gives the sound. In the hesitation the pitch is low enough that single pulses can be told apart, which is what is heard as "i-i-i". `Amount` 1 adds as much time as the kept take, 0 adds none, and 4 is the most. The first word of a text cannot be held, because no space stands before it. A word that is not in the text is refused.
+
+The numbers and the clip are in [gestures/hesitations.psd1](gestures/hesitations.psd1). Commit 256fd82 makes the clip again to the last bit. Asked for on the same words today, the pitch and level are the same and the sound is close but not identical: the start of "is" is somewhat louder.
+
+- Three takes by one voice in one clip. Which kind is which was judged by one listener.
+- On other words it has been measured, not yet judged by ear.
+- A kind keeps its climb on every word. A word that opens with a stop, such as "but", has less to hold than one that opens with a vowel, "n" or "m".
+
+A rest is now put on the mark that asks for it, which stays quiet.

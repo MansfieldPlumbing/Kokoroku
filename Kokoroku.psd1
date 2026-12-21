@@ -195,7 +195,7 @@
         PassageClues = @{ Pack = $true; In = 'Repository'; File = 'student/passage-clues.txt'; Kind = 'Relationship'; SHA256 = 'CFCA0192E7578034997DE0E9394F43ADA1DBA22EE8234DCD9B6AA464D57F851A'
             Source = 'Words that point to one meaning of bass, bow and lead'
             Producer = 'student/Learn-PassageClues.ps1' }
-        WordPieces = @{ Pack = $true; In = 'Repository'; File = 'student/word-pieces.csv'; Kind = 'Relationship'; SHA256 = '077EEE43C95C5ED8080CD634338FD8B51C78B98EE2676934E5349A837993D79D'
+        WordPieces = @{ Pack = $true; In = 'Repository'; File = 'student/word-pieces.csv'; Kind = 'Relationship'; SHA256 = '900844F0730712E716B5EA991325DB28B1CC44A79A50D2396B1716A2CFF5423E'
             Source = 'Beginnings and endings and how they change a word'
             Producer = 'Written by hand, see student/WordParts.md' }
         WordStress = @{ Pack = $true; In = 'Repository'; File = 'student/word-stress.txt'; Kind = 'Relationship'; SHA256 = 'C35B99A88A2E830857AAB8C27E59B85132DEEB7146644B8CDABD7AF93FAB53B4'
@@ -210,6 +210,8 @@
         ShortForms = @{ Pack = $true; In = 'Repository'; File = 'student/short-forms.csv'; Kind = 'Relationship'; SHA256 = 'E6C31F8C6731C6FBBE26889A66D8008794FB165414C8A63831685F00E8896DCD'
             Source = 'Chat short forms'
             Producer = 'Written by hand' }
+        Hesitations = @{ Pack = $true; In = 'Repository'; File = 'student/gestures/hesitations.psd1'; Kind = 'Relationship'; SHA256 = 'FB4215FB50891AF60BB7A884E1646FC47120ADE6F4C2F543416EE2B2CA50BC7C'
+            Source = 'Three starts the voice held in one clip on 2026-12-21, kept by ear' }
         LaughShort = @{ Pack = $true; In = 'Repository'; File = 'student/gestures/laugh-short.f32'; Kind = 'Voice'; SHA256 = '06646FA2D9D71DA9ECFC8ABE13F356C2E79B12CB0F5896782D1D99C4F45FD5F4'
             Source = 'Generator input that reproduces a laugh in the authors paralinguistics.mp3. That recording is probably itself generated'
             Producer = 'Assets generator-reach/scripts/lol.py' }
