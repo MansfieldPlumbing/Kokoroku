@@ -376,3 +376,28 @@ issue-bound in the lockstep, which matches the unexplained 7 ms above.
 **Fill packets of four broke the PCM.** The packer's resource model accepts a four-instruction packet that the hardware
 executes differently. That is a real deficiency of the packer's V73 model; finding the rule needs the SDK assembler's
 packet check. Until then, three per packet in the fill is the qualified limit.
+
+## Where the lockstep fill's time goes, 2026-12-21
+
+**Matrix traffic is not it.** A diagnostic build of `emitter-packet-classes` with the lockstep's matrix calls removed
+(output wrong by design, library `5128546C…`, against `E4519800…` with them, both with counters):
+
+| Per worker | With the matrix | Without |
+| --- | ---: | ---: |
+| Fill | 21.84 to 22.66 ms | 20.85 to 21.44 ms |
+| Combine | 7.86 to 8.24 ms | 6.89 to 6.96 ms |
+
+Matrix contention costs about 1 ms of fill and 1 ms of combine per worker.
+
+**Per-call setup is not it either.** Laid out by the packer, one fill call for one tile issues 19 packets of setup,
+then for each of four channel blocks 16 packets of block and tile overhead and 4 iterations of 72 loop packets: about
+1,235 packets for 64 vectors, 19.3 per vector. Overhead is 7%.
+
+**It is stalls inside the loop.** About 509,000 vectors per worker at 19.3 packets is 9.8 M packets; 21.1 ms at 1.48 GHz
+is 31.2 M cycles, **3.2 cycles per packet** against the single-thread issue rate of 2. The same body in the 256 section's
+four-thread fill runs at about 2.4. The packer has no latency model: it places every consumer in the packet right
+after its producer (`Group-HexagonPackets` tracks only order). LLVM's V73 itineraries give the operand stages a
+latency-aware scheduler would use (for example multiplies `[9, 5, 5]`, shifts `[9, 5, 2]`, ALU `[9, 7, 7]`, all with
+HVX forwarding). A scheduler that spaces dependent instructions and overlaps iterations (software pipelining) is
+aimed at that 1.2 cycles per packet: up to about 8 ms per worker if it reached 2.0, before also closing the packing gap
+to 13.
