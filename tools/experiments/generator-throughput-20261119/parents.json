@@ -9,6 +9,7 @@
   "section-rounded-bias": "section-rounded-ring",
   "section-rounded-high": "section-rounded-ring",
   "section-branch-brigade": "section-rounded-high",
+  "emitter-packet-classes": "section-rounded-high",
   "section-rounded-ring": "section-rounded-loops",
   "section-rounded-loops": "section-rounded-keep256",
   "section-rounded-keep256": "section-cordic-abs",

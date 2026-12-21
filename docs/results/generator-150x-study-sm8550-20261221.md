@@ -347,3 +347,32 @@ two byte planes HMX reads. The fill already writes the matrix's layout directly.
 
 **Croutons across workers.** A four-tile 256 block is 32 croutons. Splitting them 11, 11 and 10 keeps whole four-tile
 HMX calls. The brigade's join waits total about 1.9 ms per call, so an even split can win at most about that.
+
+## The packer's missing classes, 2026-12-21
+
+`emitter-packet-classes` (parent `section-rounded-high`) changes only `Group-HexagonPackets`' tables in
+`Invoke-HexagonDevelopment.ps1`:
+- `phase-pack` (`V6_vasrwh`) and `vasr-h` (`V6_vasrh`) join the shift class. LLVM's V73 itineraries give both
+  `SLOT0123` and `CVI_SHIFT`.
+- `vmpy-ww-h-h` (`V6_vmpyhv`) joins the multiply class: `SLOT23`, `CVI_MPY01`, type `CVI_VX_DV`.
+- A pair destination now counts as writing both registers, and a register written literally in a template (`r7`
+  in `phase-pack`) counts as read. Before, only `{x}` fields were tracked; unclassified instructions never shared a
+  packet, so this did not matter.
+
+The fill loop goes from 20.5 to 18.0 packets per vector. The SDK assembler is not installed on this machine, so the phone's
+PCM check is the only check of the packets.
+
+Lighthouse fixture, 13 runs each, alternated:
+
+| Build | Library | Warm median | PCM |
+| --- | --- | ---: | --- |
+| Control | `8BB0ABBB…` | 91.068, 91.316 ms | `44064819…`, every run |
+| **Classes** | `CBC5157F…` | **89.971, 89.327 ms** | `44064819…`, every run |
+| Classes, fill packets of four | `1710E1C7…` | | **mismatch**, stopped |
+
+The classes save about 1.5 ms. The static count predicted about 3 ms of fill time; the fill is not purely
+issue-bound in the lockstep, which matches the unexplained 7 ms above.
+
+**Fill packets of four broke the PCM.** The packer's resource model accepts a four-instruction packet that the hardware
+executes differently. That is a real deficiency of the packer's V73 model; finding the rule needs the SDK assembler's
+packet check. Until then, three per packet in the fill is the qualified limit.

@@ -1,0 +1,25 @@
+diff --git a/Invoke-HexagonDevelopment.ps1 b/Invoke-HexagonDevelopment.ps1
+index de7e779..a9acfb3 100644
+--- a/Invoke-HexagonDevelopment.ps1
++++ b/Invoke-HexagonDevelopment.ps1
+@@ -762,8 +762,8 @@ function Get-InstructionSet {
+ $script:PacketClasses = @{}
+ foreach ($op in 'vload') { $script:PacketClasses[$op] = @{ Kind='VLoad'; Slots=@(1,0) } }
+ foreach ($op in 'vstore') { $script:PacketClasses[$op] = @{ Kind='VStore'; Slots=@(0) } }
+-foreach ($op in 'vmpyo-w-h-rnd','vmpy-h-rnd-sat','vmpye-w-uh','vmpyo-acc-w-h-rnd-sat-shift','vmpyie-w-uh') { $script:PacketClasses[$op] = @{ Kind='Mpy'; Slots=@(3,2) } }
+-foreach ($op in 'vasr-w-acc','vasl-w','vasr-w','vlsr-uw','vasl-h') { $script:PacketClasses[$op] = @{ Kind='Shift'; Slots=@(3,2,1,0) } }
++foreach ($op in 'vmpyo-w-h-rnd','vmpy-h-rnd-sat','vmpye-w-uh','vmpyo-acc-w-h-rnd-sat-shift','vmpyie-w-uh','vmpy-ww-h-h') { $script:PacketClasses[$op] = @{ Kind='Mpy'; Slots=@(3,2) } }
++foreach ($op in 'vasr-w-acc','vasl-w','vasr-w','vlsr-uw','vasl-h','vasr-h','phase-pack') { $script:PacketClasses[$op] = @{ Kind='Shift'; Slots=@(3,2,1,0) } }
+ foreach ($op in 'vsplat') { $script:PacketClasses[$op] = @{ Kind='Alu'; Slots=@(3,2) } }
+ foreach ($op in 'vshuffo-b','vshuffe-h','vsat-h-w','vabs-w','vadd-w','vadd-h','vadd-h-sat','vsub-h','vand','vor','vxor','vmax-w','vmin-w','vabs-h-sat') { $script:PacketClasses[$op] = @{ Kind='Alu'; Slots=@(3,2,1,0) } }
+ foreach ($op in 'addi','add','sub','imm','lo','hi') { $script:PacketClasses[$op] = @{ Kind='Scalar'; Slots=@(3,2,1,0) } }
+@@ -782,6 +782,9 @@ function Get-HexagonStepRegisters {
+         $name = $m.Groups[1].Value + $Step[$m.Groups[2].Value]
+         if ($m.Index -lt $split) { $writes.Add($name); if ($accumulate -or $m.Groups[3].Success) { $reads.Add($name) } } else { $reads.Add($name) }
+     }
++    # A pair destination v{d1}:{d} writes both registers; a register named in the template itself (r7) is read.
++    if ($record.ContainsKey('AsmEvenD')) { $writes.Add("v$($Step.d + 1)"); $writes.Add("v$($Step.d)"); if ($accumulate) { $reads.Add("v$($Step.d + 1)"); $reads.Add("v$($Step.d)") } }
++    foreach ($m in [regex]::Matches($asm.Substring($split), '\br(\d+)\b')) { $reads.Add('r' + $m.Groups[1].Value) }
+     [pscustomobject]@{ Reads=$reads.ToArray(); Writes=$writes.ToArray() }
+ }
+ 
