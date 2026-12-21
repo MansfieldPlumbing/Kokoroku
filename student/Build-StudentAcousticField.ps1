@@ -9,8 +9,8 @@ param(
     [Parameter(Mandatory)][string] $Compiler,
     [Parameter(Mandatory)][string] $RuntimeDirectory,
     [Parameter(Mandatory)][string] $OutputPath,
-    # StudentTiming is the timing candidate's kernel, StudentFieldSplit the baseline voice's field, StudentWordParts the words built from parts, StudentSmallDecoder and StudentTextOperation the small decoder, StudentGeneratorStyle the Hexagon generator's coefficients.
-    [ValidateSet('StudentAcousticField', 'StudentTiming', 'StudentFieldSplit', 'StudentWordParts', 'StudentSmallDecoder', 'StudentTextOperation', 'StudentGeneratorStyle')][string] $ClassName = 'StudentAcousticField'
+    # StudentTiming is the timing candidate's kernel, StudentFieldSplit the baseline voice's field, StudentWordParts the words built from parts, StudentLearner the reading rules, StudentSmallDecoder and StudentTextOperation the small decoder, StudentGeneratorStyle the Hexagon generator's coefficients.
+    [ValidateSet('StudentAcousticField', 'StudentTiming', 'StudentFieldSplit', 'StudentWordParts', 'StudentLearner', 'StudentSmallDecoder', 'StudentTextOperation', 'StudentGeneratorStyle')][string] $ClassName = 'StudentAcousticField'
 )
 $ErrorActionPreference = 'Stop'
 $compilerPath = (Resolve-Path -LiteralPath $Compiler).Path
@@ -31,6 +31,7 @@ try {
         $contracts.Members | Select-Object Name, ParameterNames
         # PSC emits every class in a source file, so compile the declaration that was inspected.
         $declaration = $unit.Ast.Extent.Text
+        if ($ClassName -ceq 'StudentLearner') { $declaration = $api.SelectUnit('StudentRule').Ast.Extent.Text + "`n" + $declaration }
         if ($ClassName -ceq 'StudentWordParts') { $declaration = (@('StudentWordPiece', 'StudentWord' | ForEach-Object { $api.SelectUnit($_).Ast.Extent.Text }) + $declaration) -join "`n" }
     } finally { $runtime.Close() }
 } finally { $api.CloseSession() }

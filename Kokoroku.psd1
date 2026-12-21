@@ -22,8 +22,8 @@
             Readings = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'Retained readings and 237 corrected words over Shipping. Better on every set measured, with named regressions. student/HeartPronunciationCandidate.md'
                 Open = 'Not the default until chosen' }
-            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms')
-                About = 'Readings, then names, words as objects, words from their parts, and numbers by their role. student/WordParts.md'
+            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules')
+                About = 'Readings, then names, words as objects, words from their parts or by learned rules, and numbers by their role. student/WordParts.md, student/Learning.md'
                 Open = 'The layers were each checked alone, not together on a sealed set. Slower: plain PowerShell' }
         }
         Timing = @{
@@ -168,6 +168,9 @@
         WordPartsKernel = @{ Pack = $true; In = 'Assets'; File = 'word-parts/build/StudentWordParts-pull.dll'; Kind = 'Realization'; SHA256 = 'CA371ED30D2897F8366582E644ABFD4C1944E7C6675411B557155A23E98BB4D3'
             Source = 'StudentWordParts in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
+        LearnerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentLearner.dll'; Kind = 'Realization'; SHA256 = '69CAE3A53E3BFC2ED1517F321382DFFE7D35801C1C49E83E0F8D71D484E4C437'
+            Source = 'StudentRule and StudentLearner in Kokoroku.ps1, compiled by PSC'
+            Producer = 'student/Build-StudentAcousticField.ps1' }
         SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '511CBBE0363361E6662850435EE587D91567B960B46F10E7063518EF51349603'
             Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
@@ -198,6 +201,9 @@
         WordStress = @{ Pack = $true; In = 'Repository'; File = 'student/word-stress.txt'; Kind = 'Relationship'; SHA256 = 'C35B99A88A2E830857AAB8C27E59B85132DEEB7146644B8CDABD7AF93FAB53B4'
             Source = 'Stress rules by ending, and the words they miss, from Webster 1913 and Moby'
             Producer = 'student/Read-WordSources.ps1' }
+        ReadingRules = @{ Pack = $true; In = 'Repository'; File = 'student/reading-rules.txt'; Kind = 'Relationship'; SHA256 = '521A5841CD12D47D01E4CE51EFD4EFA4705570B77BBA64B8176AEB7F82B5AD50'
+            Source = 'Letter rules and their exceptions, learned from the readings in the released lexicon'
+            Producer = 'student/Learn-ReadingRules.ps1' }
         ShortForms = @{ Pack = $true; In = 'Repository'; File = 'student/short-forms.csv'; Kind = 'Relationship'; SHA256 = '5EB3B9B57685B7675EC3447124B7CE669B5DD3956D4D2926DC0CC78774CBF63B'
             Source = 'Chat short forms'
             Producer = 'Written by hand' }
@@ -295,5 +301,6 @@
         @{ Name = 'Baseline'; File = 'student/Test-HeartBaseline.ps1'; Arguments = @{ PackagePath = 'Package' }; Covers = 'Pitch Steady, Field Split' }
         @{ Name = 'Timing'; File = 'student/Test-HeartTiming.ps1'; Arguments = @{ PackagePath = 'Package' }; Covers = 'Timing Context, Composition, Compact' }
         @{ Name = 'WordParts'; File = 'student/Test-WordParts.ps1'; Arguments = @{ PackagePath = 'Package'; KernelPath = 'WordPartsKernel' }; Covers = 'Pronunciation Objects' }
+        @{ Name = 'ReadingRules'; File = 'student/Test-ReadingRules.ps1'; Arguments = @{ Package = 'Package'; KernelPath = 'LearnerKernel' }; Covers = 'Pronunciation Objects' }
     )
 }

@@ -20,6 +20,7 @@
 # Kokoroku.psd1 records their digests.
 /student/names.txt -text
 /student/passage-clues.txt -text
+/student/reading-rules.txt -text
 /student/word-pieces.csv -text
 /student/word-stress.txt -text
 /student/short-forms.csv -text

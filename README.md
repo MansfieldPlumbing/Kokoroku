@@ -1,5 +1,7 @@
 # Kokoroku
 
+**Intrinsically motivated insight learning through representational restructuring and analogical transfer.** That is what the front end is working towards. It learns its own reading rules from examples, keeps the exceptions, and can say why it reads a word as it does. Choosing its own subjects, inventing new kinds of fact and carrying what it learns from one subject to another are not built yet. [How the front end learns](student/Learning.md) says what each part of the sentence means and how much of it exists.
+
 **124.15× peak, 122.82× sustained real time, end to end from text on a OnePlus 11.** The experimental document stream rendered the 64-passage first chapter of *Alice's Adventures in Wonderland* (661.600 seconds of speech) in 5.329 and 5.444 seconds across two warm runs with `-Workers 5`, using one DSP invocation per run. All three passes, including the cold pass, produced identical PCM SHA-256 hashes. The earlier 571.425-second fixture reached 118.2× peak. [Generator study](docs/results/generator-150x-study-sm8550-20261221.md).
 
 ## Build it and hear it
