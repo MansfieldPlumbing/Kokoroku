@@ -21,7 +21,7 @@ To speak on a phone, follow [Speak on the phone from a fresh clone](student/Hear
 
 | Chip | Hexagon | VTCM | Status |
 | --- | --- | ---: | --- |
-| Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified. About 106x real time on a whole chapter with the faster generator, sound matched to the PC by ear and by measurement. |
+| Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified. Generator 128x real time (134–136x experimental); 107.6x end to end on a whole chapter, sound matched to the PC by ear and by measurement. |
 | Snapdragon 8s Gen 3 (SM8635), e.g. moto razr 2024+ | v75 | 4 MiB | **Not supported yet.** The app and DSP program load, but the generator needs 7.6 MiB of VTCM. The smallest layout the existing settings produce is 5.4 MiB. |
 
 The generator must stay the same depth-first generator on every phone. Supporting 4 MiB VTCM phones is open work: it needs a layout of that same generator that fits in 4 MiB, with the same arithmetic and the same audio, qualified against the PC.
@@ -34,7 +34,7 @@ Kokoroku is an independent implementation of [Kokoro-82M](https://github.com/hex
 
 Its generator runs depth-first, keeping small activation windows close to the matrix hardware rather than materializing whole-utterance intermediate tensors. The result is a speech-generation engine written *for* the DSP, not a wrapper around a general-purpose inference runtime.
 
-**Measured on Snapdragon 8 Gen 2 (SM8550): approximately 107× real-time DSP generator throughput**, with exact PCM equivalence to the project's integer layer-by-layer reference. No Adreno GPU is used. HMX is a dedicated matrix accelerator on the Hexagon DSP.
+**Measured on Snapdragon 8 Gen 2 (SM8550): 128× real-time DSP generator throughput today, 134–136× with the December 21 experimental build, and 107.6× end to end from text on a whole chapter**, with exact PCM equivalence to the project's integer layer-by-layer reference. No Adreno GPU is used. HMX is a dedicated matrix accelerator on the Hexagon DSP.
 
 > **Project status:** Active systems research and reproducible hardware experiments. This repository is not yet a turnkey Android TTS library or a polished end-user release.
 
