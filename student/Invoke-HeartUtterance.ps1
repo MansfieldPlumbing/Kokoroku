@@ -9,6 +9,9 @@ param(
     [ValidatePattern('^[A-Za-z]*$')][string] $Composition,
     # Passages in Text are then said as one document this many times, overlapped and not.
     [ValidateRange(0, 100)][int] $Document,
+    [switch] $StreamDocument,
+    [switch] $Silent,
+    [string] $DeviceModel,
     [ValidateRange(1, 6)][int] $Workers = 1,
     [string] $ScalesPath = "$HeartDirectory/scales.bin",
     # How the voice's signal levels follow a sentence's length, voicing and pitch, in place of the generator's fixed levels.
@@ -129,7 +132,14 @@ if (!$onPhone) { [IO.File]::WriteAllBytes("$dest/heart-style.bin",[byte[]]@(@($p
 Copy-Item -LiteralPath "$HeartDirectory/Kokoroku.dll",$ScalesPath -Destination $dest
 if ($Composition) { Copy-Item -LiteralPath "$HeartDirectory/Kokoroku.ps1" -Destination $dest }
 Get-FileHash -LiteralPath (@($CpuPackage,$GeneratorAssembly,$PackingPath) + @($onPhone ? @() : "$dest/heart-style.bin") + @("$dest/heart.txt","$dest/Kokoroku.dll","$dest/scales.bin")) | Export-Csv "$dest/inputs.csv"
-& "$PSScriptRoot/../tools/Invoke-GeneratorTailProbe.ps1" -EmissionDirectory $dest -FixtureDirectory $dest -GeneratorAssembly (Resolve-Path $GeneratorAssembly).Path -StudentHeart -HeartStyle -SharedWorkspace -ResidentPayloads -CapturePcm -Composition $Composition -Document $Document -Workers $Workers -Runs $Runs -TimeoutSeconds $TimeoutSeconds -Soc $Soc -PhoneStyle:$onPhone -Adb $Adb | Tee-Object -FilePath "$dest/phone.log"
+$probeOptions = @{
+    EmissionDirectory = $dest; FixtureDirectory = $dest; GeneratorAssembly = (Resolve-Path $GeneratorAssembly).Path
+    StudentHeart = $true; HeartStyle = $true; SharedWorkspace = $true; ResidentPayloads = $true; CapturePcm = $true
+    Composition = $Composition; Document = $Document; Workers = $Workers; Runs = $Runs; TimeoutSeconds = $TimeoutSeconds
+    Soc = $Soc; PhoneStyle = $onPhone; Adb = $Adb; Silent = ($Silent -or $StreamDocument); StreamDocument = $StreamDocument.IsPresent
+}
+if ($DeviceModel) { $probeOptions.DeviceModel = $DeviceModel }
+& "$PSScriptRoot/../tools/Invoke-GeneratorTailProbe.ps1" @probeOptions | Tee-Object -FilePath "$dest/phone.log"
 $log = Get-Content "$dest/phone.log" -Raw
 if (!$log.Contains('Passed=True') -or !$log.Contains('StartupRestored=True') -or
     !$log.Contains('HeartStyleSHA256=') -or !$log.Contains('XRunCount=0')) { throw 'Incomplete Heart playback' }

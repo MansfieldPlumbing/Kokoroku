@@ -147,6 +147,8 @@ $script:Instructions = @(
     @{ Op='add-pc';         Pattern='0110101001001001PP0iiiiii00ddddd'; Rule='Unsigned'; Min=0; Max=63; Message='add(pc) immediate out of range (0..63)'; Asm='r{d} = add(pc,#{i})'; Source='SDK 6.4.0.2' }
     @{ Op='callr';          Pattern='01010000101sssssPP00000000000000'; Asm='callr r{s}'; Source='SDK 6.4.0.2' }
     @{ Op='syncht';         Pattern='1010100001000000PP00000000000000'; Asm='syncht'; Source='SDK 6.4.0.2' }
+    @{ Op='dccleana';       Pattern='10100000000sssssPP00000000000000'; Asm='dccleana(r{s})'; Source='LLVM Hexagon system-inst.s' }
+    @{ Op='dcinva';         Pattern='10100000001sssssPP00000000000000'; Asm='dcinva(r{s})'; Source='LLVM Hexagon system-inst.s' }
     @{ Op='allocframe';     Pattern='1010000010011101PP000iiiiiiiiiii'; Rule='Frame'; Asm='allocframe(#{Bytes})'; Source='SDK 6.4.0.2' }
     @{ Op='dealloc-return'; Pattern='1001011000011110PP00000000011110'; Asm='dealloc_return'; Source='SDK 6.4.0.2' }
     @{ Op='load-d';         Pattern='10010ii1110sssssPPiiiiiiiiiddddd'; Rule='Offset'; Scale=8; Min=-8192; Max=8184; Message='Double word offset out of range or unaligned'; Pairs='d'; PairMessage='Load-d destination register pair must be even and 0..30'; Asm='r{d1}:{d} = memd(r{s}+#{Offset})'; Source='SDK 6.4.0.2' }

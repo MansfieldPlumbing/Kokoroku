@@ -86,6 +86,9 @@ function New-KokoroGenerator60x16RunSteps {
         [ValidateSet('Accumulate','Export','Constants')][string]$AdaInMode='Accumulate',
         # Capacity-sized residual stage with a live int32 frame count appended to the input.
         [switch]$RuntimeFrames,
+        # Append the requested PCM sample count. Stop after the first complete span that covers it.
+        [switch]$ValidPcmSpans,
+        [switch]$DocumentStream,
         [ValidateCount(8,8)][ValidateRange(0,1023)][int[]]$PmuEvents,
         # Diagnosis: end after stage StopAfterStage (b*6 + s) with its output (C after a first half, R after a
         # second half) in the final-tensor slot.
@@ -223,6 +226,13 @@ function New-KokoroGenerator60x16RunSteps {
     if($Schedule -ne 'Layer' -and $HvxThreads -lt 3){ throw 'Depth-first schedules dispatch over at least three HVX threads.' }
     if($RuntimeFrames -and ($Whole -or $Source -or $Decoder -or $Front -or $Tail -or $StopAfterStage -ge 0)) {
         throw 'Runtime frames currently admit complete residual stages only.'
+    }
+    if($ValidPcmSpans -and !($Whole -and $Source -and $Tail -and $Schedule -eq 'Backward' -and $ResidentSourceChannels.Count -gt 0)) {
+        throw 'Valid PCM spans require the whole backward generator with a resident source and tail.'
+    }
+    if($DocumentStream){
+        if(!$ValidPcmSpans -or !$HostCoefficients -or $PmuEvents){throw 'Document stream needs supplied coefficients and valid PCM spans.'}
+        . (Join-Path $PSScriptRoot 'Kokoro.ResidentPayload.ps1')
     }
     . (Join-Path $PSScriptRoot 'Kokoro.ResBlockRun.ps1')
     foreach($file in '../kernels/Kokoro.GeneratorFront16.ps1','Kokoro.GeneratorTail16Run.ps1','../kernels/Kokoro.LeakyRelu16.ps1','../kernels/Kokoro.TailSpectrum16.ps1','../kernels/Kokoro.HmxConvPlanes.ps1','../kernels/Kokoro.PlaneCombine.ps1','../kernels/Kokoro.AdaInMoments16.ps1','../kernels/Kokoro.AdaInTurnsCoefficients.ps1','../kernels/Kokoro.AdaInSnakeTurns.ps1','../kernels/Kokoro.BranchMean16.ps1','../hexagon/Kokoro.DmaCopy.ps1','../kernels/Kokoro.StftWindow16.ps1','../kernels/Kokoro.StftPolar16.ps1','Kokoro.HarmonicStft16Run.ps1','../kernels/Kokoro.HarmonicSource16.ps1','Kokoro.HarmonicSource16Run.ps1','../kernels/Kokoro.HarPhaseMajor16.ps1','../kernels/Kokoro.AdaInLeaky16.ps1','../kernels/Kokoro.Decoder16.ps1','Kokoro.DecoderRun16.ps1') { . (Join-Path $PSScriptRoot $file) }
@@ -624,6 +634,9 @@ function New-KokoroGenerator60x16RunSteps {
     $anyChunked=@(for($i=0;$i -lt $sections.Count;$i++){ . $bind $i; if($sectionSchedule -eq 'Chunked'){ $i } }).Count -gt 0
     $runtimeFramesOffset=$totalInput
     if($RuntimeFrames){$totalInput+=4}
+    $validPcmOffset=$totalInput
+    if($ValidPcmSpans){$totalInput+=4}
+    if($DocumentStream){$totalInput+=4}
     # Site tables live in DDR. Only the active site's ratios occupy the existing
     # moments scratch; K/M/S retain their existing addresses and extent.
     $siteByRecord=[Collections.Generic.Dictionary[long,object]]::new()
@@ -649,6 +662,11 @@ function New-KokoroGenerator60x16RunSteps {
     if($HostCoefficients -and $AdaInMode -ne 'Constants'){throw 'HostCoefficients needs the Constants AdaIN mode.'}
     $hostCoefficientsOffset=$totalParameters
     if($HostCoefficients){$totalParameters+=$kmsAt}
+    if($DocumentStream){
+        $streamTablesOffset=[long]([math]::Ceiling($totalInput/128.0)*128)
+        $streamPcmOffset=$streamTablesOffset+$totalParameters
+        $streamSlotBytes=[long]([math]::Ceiling((128+$streamPcmOffset+320*$fastTiles)/4096.0)*4096)
+    }
     # Controller contact inputs: per stage P_K[C] then P_M[C] (int32), then one controller word per tile.
     $contactOffset=$totalParameters
     if($ControllerContact){$totalParameters+=18L*8*$Channels+$controllerBytes}
@@ -1070,6 +1088,28 @@ function New-KokoroGenerator60x16RunSteps {
         { param($body,$offsets,$strides,$count) & $parallel $body $offsets @() $count -Strides $strides }
     }
     & $poolStart
+    if($DocumentStream){
+        & $ptr 4 20 $validPcmOffset
+        $s.Add(@{Op='dcinva';s=4}); $s.Add(@{Op='syncht'}); $s.Add(@{Op='load';d=4;s=4;Offset=4})
+        $s.Add(@{Op='store';s=29;t=4;Offset=52})
+        $s.Add(@{Op='store';s=29;t=20;Offset=56})
+        $s.Add(@{Op='store';s=29;t=23;Offset=60})
+        $s.Add(@{Op='label';Name='document_next'})
+        $s.Add(@{Op='load';d=4;s=29;Offset=52}); $s.Add(@{Op='imm';d=5;i=1})
+        $s.Add(@{Op='eq';d=0;s=4;t=5}); $s.Add(@{Op='jump-p';u=0;Label='document_wait'})
+        & $jump 'document_render'
+        $s.Add(@{Op='label';Name='document_wait'}); & $call 'body_stream_wait'
+        $s.Add(@{Op='imm';d=5;i=0}); $s.Add(@{Op='eq';d=0;s=0;t=5})
+        $s.Add(@{Op='jump-p';u=0;Label='document_done'}); & $jump 'document_render'
+        $s.Add(@{Op='label';Name='document_done'}); & $call 'document_exit'
+        $s.Add(@{Op='label';Name='document_render'})
+    }
+    if($ValidPcmSpans){
+        & $ptr 4 20 $validPcmOffset; $s.Add(@{Op='load';d=4;s=4;Offset=0}); $s.Add(@{Op='store';s=23;t=4;Offset=96})
+        & $ptr 5 25 ($poolOffset+16)
+        $s.Add(@{Op='store';s=5;t=4;Offset=0}); $s.Add(@{Op='syncht'})
+        & $imm 4 $fastTiles; $s.Add(@{Op='store';s=23;t=4;Offset=100})
+    }
     $stopped=$false
     if($Decoder){ & $mark 'Boundary' 'Decoder'; $decJob=Add-KokoroDecoder16JobSteps -Steps $s -Calls $calls -Frames $decIn -InputBase 20 -InputOffset $decInOff -WeightsBase 21 -WeightsOffset $decWOff -TablesBase 22 -TablesOffset $decPOff -OutputBase 25 -OutputOffset $decSlot -Moments $DecoderMoments; & $mark 'Decoder' 'Setup'; & $mark 'Unmarked' -site 30; & $sync }
     if($Source){
@@ -1305,7 +1345,33 @@ function New-KokoroGenerator60x16RunSteps {
     # Steps j0 .. j1 - 1 of the bound section: a step that needs edge treatment unrolled at its block, each run of
     # uniform steps as a loop over r17 whose body is `period` steps (ring slot parities), steps the period leaves over
     # unrolled. step: {param($block, $parity)}.
+    # Compare in output samples. Every worker takes the same exit after an entire ring period.
+    $checkExtent={param([string]$exitLabel,[int]$threshold,[int]$stride=0)
+        $continueLabel=& $label
+        & $ptr 4 25 ($poolOffset+16)
+        $s.Add(@{Op='load';d=4;s=4;Offset=0})
+        & $imm 5 $threshold
+        if($stride){
+            & $imm 6 $stride
+            $s.Add(@{Op='mpyi';d=6;s=17;t=6})
+            $s.Add(@{Op='add';d=5;s=5;t=6})
+            $s.Add(@{Op='imm';d=6;i=0})
+            $s.Add(@{Op='max';d=5;s=5;t=6})
+        }
+        $s.Add(@{Op='gtu';d=0;s=4;t=5})
+        $s.Add(@{Op='jump-p';u=0;Label=$continueLabel})
+        if($sectionSchedule -eq 'Chunked' -and $AsyncWeights){ $s.Add(@{Op='dmwait';d=0}) }
+        & $call $exitLabel
+        $s.Add(@{Op='label';Name=$continueLabel})
+    }
     $stepRange={param([int]$j0,[int]$j1,[scriptblock]$step,[int]$period)
+        if($ValidPcmSpans){
+            $rangeDone=& $label
+            $samplesPerTile=if($Channels -eq 256){960}else{160}
+            # Drain the delayed residual outputs and leave context for both fronts and the tail.
+            $halo=if($sec.Source){12}else{8}
+            if($j0*$batch -gt $halo){ & $checkExtent $rangeDone (($j0*$batch-$halo)*$samplesPerTile) }
+        }
         $j=$j0
         while($j -lt $j1){
             if(& $edgeStep $j){ & $step $j ($j % 2); $j++; continue }
@@ -1318,12 +1384,16 @@ function New-KokoroGenerator60x16RunSteps {
                 $outerRepeat=$dmaRepeat; $dmaRepeat=$outerRepeat*[long](($loopEnd-$j)/$period)
                 for($i=0;$i -lt $period;$i++){ & $step $null (($j+$i) % 2); $s.Add(@{Op='addi';d=17;s=17;i=1}) }
                 $dmaRepeat=$outerRepeat
+                if($ValidPcmSpans){
+                    & $checkExtent $rangeDone (-$halo*$samplesPerTile) ($batch*$samplesPerTile)
+                }
                 & $imm 15 $loopEnd; $s.Add(@{Op='eq';d=0;s=17;t=15}); $s.Add(@{Op='jump-p';u=0;Label=$stepsDone}); & $jump $steps
                 $s.Add(@{Op='label';Name=$stepsDone})
             }
             for($k=$loopEnd;$k -lt $end;$k++){ & $step $k ($k % 2) }
             $j=$end
         }
+        if($ValidPcmSpans){$s.Add(@{Op='label';Name=$rangeDone})}
     }
     # Runtime: the steps start at r3 and number r4 (the dispatch's register argument and segment count), all uniform,
     # an even count starting on the parity of j0.
@@ -1522,6 +1592,7 @@ function New-KokoroGenerator60x16RunSteps {
     # stream and writes the section input to the workspace (r25 + r0Slot) at its tiles.
     # 256-channel front over decoder tiles d0 .. d1 - 1: LeakyReLU(0.1) of x, the ten ups[0] phases, interleave.
     $spanFront0={param([int]$d0,[int]$d1)
+        if($ValidPcmSpans){ $frontEnd=& $label; if($d0){ & $checkExtent $frontEnd (960*(10*$d0-8)) } }
         $F=$spanFront; $n=$d1-$d0; $first=[math]::Max(0,$d0-1); $last=[math]::Min($decTiles,$d1+1)
         $t0=10*$d0; $t1=[math]::Min($tiles,10*$d1)
         & $wsCheck 'x' $span.Index 'Read' $first $last; if($Source){ & $wsCheck 'Source256.Final' $span.Index 'Read' $t0 $t1 }; & $wsCheck 'Main256.Input' $span.Index 'Write' $t0 $t1
@@ -1552,6 +1623,7 @@ function New-KokoroGenerator60x16RunSteps {
         }
         if($t1 -eq $tiles){ & $padRows ($F.Sum+($tiles-1-$t0)*16384L) 0x8000 }
         & $sync; & $dma 25 ($r0Slot+$t0*16384L) 18 $F.Sum (($t1-$t0)*16384L)
+        if($ValidPcmSpans){ $s.Add(@{Op='label';Name=$frontEnd}) }
     }
     # 128-channel front over 256-channel mean tiles s0 .. s1 - 1 (mean at chainOffset): LeakyReLU(0.1), the three ups[1]
     # phase pairs, interleave, the reflection of frame 0 at the start. Tables and the three phase pairs' weights load once;
@@ -1563,7 +1635,12 @@ function New-KokoroGenerator60x16RunSteps {
         & $dma 18 $F.Tables 22 $frontParameterOffset 65536
         $slots=@($F.Weights,$F.Weights1,$F.Weights2)
         for($c=0;$c -lt 3;$c++){ & $dma 18 $slots[$c] 21 ($frontWeightOffset+49152+$c*393216L) 393216 }
-        for($p0=$s0;$p0 -lt $s1;$p0+=$frontPieceTiles){ & $frontPiece1 $p0 ([math]::Min($s1,$p0+$frontPieceTiles)) $slots }
+        $frontEnd=& $label
+        for($p0=$s0;$p0 -lt $s1;$p0+=$frontPieceTiles){
+            if($ValidPcmSpans -and $p0){ & $checkExtent $frontEnd (160*(6*$p0-8)) }
+            & $frontPiece1 $p0 ([math]::Min($s1,$p0+$frontPieceTiles)) $slots
+        }
+        $s.Add(@{Op='label';Name=$frontEnd})
     }
     $frontPiece1={param([int]$s0,[int]$s1,[long[]]$slots)
         $F=$spanFront; $n=$s1-$s0; $first=[math]::Max(0,$s0-1); $last=[math]::Min($upTiles,$s1+1)
@@ -1603,6 +1680,10 @@ function New-KokoroGenerator60x16RunSteps {
     # noise_convs of the bound source section over its tiles c0 .. c1 - 1, from har in the workspace with a tile of halo
     # each side (zero past either end), in batches; the sum goes to the section's input in the workspace.
     $spanNoise={param([int]$c0,[int]$c1)
+        if($ValidPcmSpans){
+            $noiseEnd=& $label
+            if($c0){ & $checkExtent $noiseEnd (($c0-12)*$(if($Channels -eq 256){960}else{160})) }
+        }
         $F=$spanFront; $n=$c1-$c0; $harTile=if($Channels -eq 256){16384L}else{4096L}
         & $wsCheck "Source$Channels.Input" $span.Index 'Write' $c0 $c1
         & $dma 18 $F.Weights 21 $sec.ConvWeights $(if($Channels -eq 256){393216L}else{49152L}); & $dma 18 $F.Tables 22 $sec.ConvTables $(if($Channels -eq 256){163840L}else{65536L})
@@ -1619,6 +1700,7 @@ function New-KokoroGenerator60x16RunSteps {
         }
         if($c1 -eq $tiles){ & $padRows ($F.Sum+($tiles-1-$c0)*[long]$tileBytes) 0x8000 }
         & $sync; & $dma 25 ($r0Slot+$c0*[long]$tileBytes) 18 $F.Sum ($n*[long]$tileBytes)
+        if($ValidPcmSpans){ $s.Add(@{Op='label';Name=$noiseEnd}) }
     }
     # A computed source's steps in a span: noise_convs over its tiles, then noise_res steps from its saved state.
     $sourceSpan={param([int]$c0,[int]$c1,[int]$j0,[int]$j1,[int]$stepCount)
@@ -1631,10 +1713,20 @@ function New-KokoroGenerator60x16RunSteps {
     }
     # The tail over output tiles t0 .. t1 - 1 of the bound section's final tensor.
     $tailRange={param([int]$t0,[int]$t1)
+        if($ValidPcmSpans -and $t0){ & $checkExtent 'valid_pcm_exit' (160*$t0) }
+        if($ValidPcmSpans){ & $imm 5 $t1; $s.Add(@{Op='store';s=23;t=5;Offset=100}) }
+        if($DocumentStream){
+            $normalOutput=& $label
+            $s.Add(@{Op='load';d=4;s=29;Offset=52}); & $imm 5 0
+            $s.Add(@{Op='eq';d=0;s=4;t=5}); $s.Add(@{Op='jump-p';u=0;Label=$normalOutput})
+            & $ptr 23 20 ($streamPcmOffset-$pcmOffset)
+            $s.Add(@{Op='label';Name=$normalOutput})
+        }
         # The tail reads two tiles of halo each side (Add-KokoroGeneratorTail16JobSteps: conv_post and the spectrum).
         & $wsCheck 'Main128.Final' $span.Index 'Read' ([math]::Max(0,$t0-2)) ([math]::Min($tiles,$t1+2))
         & $mark 'Boundary' 'Tail'; & $sync
         Add-KokoroGeneratorTail16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $Frames -InputBase 25 -InputOffset $finalOffset -WeightsBase 21 -WeightsOffset $tailWeightOffset -TablesBase 22 -TablesOffset $tailParameterOffset -PcmBase 23 -PcmOffset $pcmOffset -FirstTile $t0 -EndTile $t1 -LabelPrefix "t16r$t0"
+        if($DocumentStream){$s.Add(@{Op='load';d=23;s=29;Offset=60})}
     }
     # Spans ($spans): per span the 256-channel front and section, then the 128-channel front, section and tail. A
     # section's first steps start from its initial state; later ones restore the state its previous steps saved.
@@ -1892,6 +1984,19 @@ function New-KokoroGenerator60x16RunSteps {
     }
     if($Tail){ . $tailSteps }
     }
+    if($ValidPcmSpans){$s.Add(@{Op='label';Name='valid_pcm_exit'})}
+    if($DocumentStream){
+        $s.Add(@{Op='load';d=4;s=29;Offset=52}); $s.Add(@{Op='imm';d=5;i=1})
+        $s.Add(@{Op='eq';d=0;s=4;t=5}); $s.Add(@{Op='jump-p';u=0;Label='document_publish'})
+        & $jump 'document_exit'
+        $s.Add(@{Op='label';Name='document_publish'}); & $call 'body_stream_publish'
+        $s.Add(@{Op='load';d=4;s=29;Offset=56})
+        $s.Add(@{Op='sub';d=5;s=20;t=4})
+        & $imm 6 $streamSlotBytes
+        $s.Add(@{Op='sub';d=5;s=6;t=5}); $s.Add(@{Op='add';d=20;s=4;t=5})
+        & $call 'document_next'
+        $s.Add(@{Op='label';Name='document_exit'})
+    }
     & $poolStop
     & $mark 'Boundary' 'Exit'
     if($PmuEvents){
@@ -1903,6 +2008,11 @@ function New-KokoroGenerator60x16RunSteps {
     $s.Add(@{Op='imm';d=0;i=$(if($Tail -or $GenericHarness -or -not $withMean){1}else{19})});$s.Add(@{Op='store';s=23;t=0;Offset=44})
     foreach($r in 16,18,20,22,24,26){$s.Add(@{Op='load-d';d=$r;s=29;Offset=(($r-16)*4)})}
     $s.Add(@{Op='dealloc-return'})
+
+    if($DocumentStream){
+        Add-KokoroDocumentStreamBodies -Steps $s -ValidPcmOffset $validPcmOffset -PcmOffset $streamPcmOffset -TablesOffset $streamTablesOffset `
+            -MaxSamples (5*($sections[1].Frames-1)) -CoefficientsOffset $hostCoefficientsOffset -CoefficientsBytes $kmsAt
+    }
 
     $bodies=[Collections.Generic.List[object]]::new()
     for($section=0;$section -lt $sections.Count;$section++){
@@ -2066,6 +2176,12 @@ function New-KokoroGenerator60x16RunSteps {
     . $bind (@(for($i=0;$i -lt $sections.Count;$i++){ if(-not $sections[$i].Source){ $i } })[-1])
     $resultLayout=[ordered]@{Frames=$Frames;Tiles=$tiles;InputBytes=$totalInput;WeightBytes=$totalWeights;ParameterBytes=$totalParameters;OutputBytes=$totalOutput;VtcmBytes=$vtcmTotal;Samples=$(if($Tail){5*($Frames-1)}else{1});PcmOffset=$(if($Tail){$pcmOffset}else{256});BranchStride=$stride;FinalWorkspaceOffset=$finalOffset;CoefficientOffset=$coefOffset;ScratchOffset=$scratchOffset;CompletedStages=$(6*$branches+[int]$withMean);BatchTiles=$batch;HvxThreads=$HvxThreads;Regions=$layout.Regions}
     $resultLayout.AdaInMode=$AdaInMode
+    if($ValidPcmSpans){$resultLayout.ValidPcmOffset=$validPcmOffset}
+    if($DocumentStream){
+        $resultLayout.StreamSlotBytes=$streamSlotBytes
+        $resultLayout.StreamTablesOffset=$streamTablesOffset
+        $resultLayout.StreamPcmOffset=$streamPcmOffset
+    }
     $resultLayout.WeightRegions=$weightRegions.ToArray()
     $resultLayout.SourceStreams=@($sourceStreams | Where-Object { $null -ne $_ })
     $resultLayout.Spans=$spans

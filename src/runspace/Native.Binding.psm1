@@ -93,8 +93,11 @@ $bindExport = {
 }.GetNewClosure()
 
 $newSharedPayload = {
-    param([IntPtr]$Library, [byte[]]$Bytes, [IntPtr]$Source = [IntPtr]::Zero, [int]$Length = 0, [IO.Stream]$Stream = $null)
-    $payloadBytes = if ($null -ne $Stream) {
+    param([IntPtr]$Library, [byte[]]$Bytes, [IntPtr]$Source = [IntPtr]::Zero, [int]$Length = 0, [IO.Stream]$Stream = $null, [int]$AllocationBytes = 0)
+    $payloadBytes = if ($AllocationBytes -gt 0) {
+        if ($null -ne $Bytes -or $Source -ne [IntPtr]::Zero -or $Length -ne 0 -or $null -ne $Stream) { throw 'Choose allocation or a payload source.' }
+        $AllocationBytes
+    } elseif ($null -ne $Stream) {
         if ($null -ne $Bytes -or $Source -ne [IntPtr]::Zero -or $Length -ne 0) { throw 'Choose one shared payload source.' }
         $remaining = $Stream.Length - $Stream.Position
         if ($remaining -lt 1 -or $remaining -gt [int]::MaxValue) { throw 'Invalid resource extent.' }
@@ -107,7 +110,7 @@ $newSharedPayload = {
         $Length
     }
     # FastRPC d2475196 inc/rpcmem.h and inc/remote.h: system heap 25,
-    # uncached CPU allocation, static CDSP mapping. Payload is immutable after map.
+    # Uncached CPU allocation, static CDSP mapping. Live protocols maintain DSP cache visibility explicitly.
     $allocate = & $bindExport $Library 'rpcmem_alloc' ([IntPtr]) ([Type[]]@([int],[uint32],[int]))
     $free = & $bindExport $Library 'rpcmem_free' ([void]) ([Type[]]@([IntPtr]))
     $toFd = & $bindExport $Library 'rpcmem_to_fd' ([int]) ([Type[]]@([IntPtr]))
@@ -120,7 +123,9 @@ $newSharedPayload = {
     $remoteAddress = [uint64]0
     $mapped = $false
     try {
-        if ($null -ne $Stream) {
+        if ($AllocationBytes -gt 0) {
+            # The live caller initializes the protocol and any scratch it uses.
+        } elseif ($null -ne $Stream) {
             $chunk = [byte[]]::new([math]::Min(131072, $payloadBytes))
             for ($offset = 0; $offset -lt $payloadBytes; $offset += $count) {
                 $count = [math]::Min($chunk.Length, $payloadBytes - $offset)

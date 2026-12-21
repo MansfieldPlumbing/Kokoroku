@@ -56,6 +56,23 @@ try {
         foreach ($key in 'Tiles','InputBytes','OutputBytes','PcmOffset','Samples') {
             $kv[$key] = $embedded.RootElement.GetProperty($key).GetInt64()
         }
+        $validPcmField = [Text.Json.JsonElement]::new()
+        if ($embedded.RootElement.TryGetProperty('ValidPcmOffset', [ref]$validPcmField)) {
+            $kv['ValidPcmOffset'] = $validPcmField.GetInt32()
+        }
+        $documentStreamField = [Text.Json.JsonElement]::new()
+        $hasStreamEntry = $embedded.RootElement.TryGetProperty('DocumentStream', [ref]$documentStreamField) -and $documentStreamField.GetBoolean()
+        if ($kv.ContainsKey('StreamDocument') -and $hasStreamEntry) {
+            $slotBytes = $embedded.RootElement.GetProperty('StreamSlotBytes').GetInt32()
+            $tablesAt = $embedded.RootElement.GetProperty('StreamTablesOffset').GetInt32()
+            $pcmAt = $embedded.RootElement.GetProperty('StreamPcmOffset').GetInt32()
+            if ($tablesAt -lt $kv.InputBytes -or $pcmAt -ne $tablesAt + 1703936 -or $slotBytes -lt 128 + $pcmAt + 320 * $kv.Tiles) {
+                throw 'Invalid stream slot layout.'
+            }
+        }
+        if ($kv.ContainsKey('StreamDocument') -and !$hasStreamEntry) {
+            throw 'Embedded generator lacks the document stream entry.'
+        }
         $managedResident = $kv.ContainsKey('ResidentPayloads')
         if ($managedResident -and !$embedded.RootElement.GetProperty('ResidentPayloads').GetBoolean()) { throw 'Embedded generator lacks resident payload entry.' }
         $embedded.Dispose()
@@ -409,9 +426,14 @@ try {
     if (-not $serve -and -not $speech -and -not $procedural) {
     $heartMode = $kv.ContainsKey('StudentHeart')
     $styled = $heartMode -and $kv.ContainsKey('HeartStyle')
+    $streamDocument = $kv.ContainsKey('StreamDocument')
+    $validPcmOffset = if ($kv.ContainsKey('ValidPcmOffset')) { [int]$kv.ValidPcmOffset } else { -1 }
+    if ($validPcmOffset -ge 0 -and (!$styled -or $validPcmOffset -ne 1552128 -or $kv.InputBytes -ne $validPcmOffset + ($hasStreamEntry ? 8 : 4))) {
+        throw 'Unexpected Heart valid PCM field.'
+    }
     $phoneTables = $null
     if ($heartMode) {
-        if (!$managedResident -or $samples -ne 282600 -or $kv.InputBytes -ne 1552128) { throw 'Expected resident 942-frame generator' }
+        if (!$managedResident -or $samples -ne 282600 -or ($validPcmOffset -lt 0 -and $kv.InputBytes -ne 1552128)) { throw 'Expected resident 942-frame generator' }
         Write-KokoroProbeStage 'StudentLoad'
         # Composition: the two packed files, with every stage before the generator chosen by name.
         $heartSystem = $null
@@ -476,7 +498,8 @@ try {
     }
     if (!$kv.GeneratorAssembly) { $tbl = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'tables.bin')) }
     $inputBytes = if ($kv.InputBytes) { [long]$kv.InputBytes } else { $tiles * 8192L }
-    if ($act.Length -ne $inputBytes) { throw 'Input length' }
+    if ($act.Length -ne $inputBytes -and $act.Length -ne $validPcmOffset) { throw 'Input length' }
+    $invokeAct = if ($validPcmOffset -ge 0) { , [byte[]]::new($inputBytes) } else { , $act }
     $config = [BitConverter]::GetBytes([uint32]$tiles)
     $resident = $kv.ContainsKey('ResidentPayloads')
     $mappingMs = 0.0
@@ -558,6 +581,10 @@ try {
                 $samples = $frame * 300
             } elseif ($frame -ne 942) { throw "Expected 942 ticks, got $frame" }
         }
+        if ($validPcmOffset -ge 0) {
+            [Buffer]::BlockCopy($act, 0, $invokeAct, 0, $act.Length)
+            [BitConverter]::GetBytes([int]$samples).CopyTo($invokeAct, $validPcmOffset)
+        }
         $setupEntry = $phaseClock.ElapsedTicks
         if ($run -eq 0) {
             $useSharedWorkspace = $kv.ContainsKey('SharedWorkspace')
@@ -566,14 +593,18 @@ try {
                 $out = [byte[]]::new([math]::Min(1024,$outputBytes))
                 $allocateWorkspace = & $abi.BindExport $native 'rpcmem_alloc' ([IntPtr]) ([type[]]@([int],[uint32],[int]))
                 $freeWorkspace = & $abi.BindExport $native 'rpcmem_free' ([void]) ([type[]]@([IntPtr]))
-                $workspace = $allocateWorkspace.Invoke(25, [uint32]0, $outputBytes)
+                if ($streamDocument) {
+                    $streamWorkspace = & $abi.NewSharedPayload $native -AllocationBytes $outputBytes
+                    $sharedPayloads.Add($streamWorkspace)
+                    $workspace = $streamWorkspace.Pointer
+                } else { $workspace = $allocateWorkspace.Invoke(25, [uint32]0, $outputBytes) }
                 if ($workspace -eq [IntPtr]::Zero) { throw 'Workspace allocation failed.' }
                 $workspaceLibc = [Runtime.InteropServices.NativeLibrary]::Load('libc.so')
                 $clearWorkspace = & $abi.BindExport $workspaceLibc 'memset' ([IntPtr]) ([type[]]@([IntPtr],[int],[UIntPtr]))
                 $null = $clearWorkspace.Invoke($workspace, 0, [UIntPtr]::new([uint64]$outputBytes))
                 $lines.Add("SharedWorkspaceBytes=$outputBytes PcmBytes=$(2 * $samples) HeaderBytes=$($out.Length)")
             } else { $out = [byte[]]::new($outputBytes) }
-            $bufs = if ($resident) { @($config,$act,$out) } else { @($config, $act, $wts, $tbl, $out) }
+            $bufs = if ($resident) { @($config,$invokeAct,$out) } else { @($config, $invokeAct, $wts, $tbl, $out) }
             $argBlock = $Marshal::AllocHGlobal(16 * $bufs.Count); $allocations.Add($argBlock)
             for ($i = 0; $i -lt $bufs.Count; $i++) {
                 $sharedOutput = $useSharedWorkspace -and $i -eq $bufs.Count - 1
@@ -652,7 +683,8 @@ try {
             }
             $layerTimers = ' HmxLayerTicks=' + ($layerTicks -join ',')
         }
-        $lines.Add("Run=$run InvokeRc=$rc Stage=$stage Done=$done RegionTicks=$dt Timer48=$timer48 Timer56=$timer56 Timer64=$timer64 Timer72=$timer72 InvokeMs=$($sw.Elapsed.TotalMilliseconds.ToString('F3', $inv)) PcmSHA256=$hash$layerTimers")
+        $extentNote = if ($validPcmOffset -ge 0) { " ValidSamplesSeen=$([BitConverter]::ToInt32($out,96)) PcmTiles=$([BitConverter]::ToInt32($out,100))" }
+        $lines.Add("Run=$run InvokeRc=$rc Stage=$stage Done=$done RegionTicks=$dt Timer48=$timer48 Timer56=$timer56 Timer64=$timer64 Timer72=$timer72 InvokeMs=$($sw.Elapsed.TotalMilliseconds.ToString('F3', $inv)) PcmSHA256=$hash$layerTimers$extentNote")
         [IO.File]::WriteAllLines($receipt, $lines)
         if (-not $allOk) { throw 'Invocation or PCM parity failed; stopping before playback.' }
         if ($requestLifetime -and -not $silent) {
@@ -677,10 +709,59 @@ try {
         # one before them. Otherwise it prepares and then renders, with the same workers, buffers and calls. Every fourth pass
         # clears the workspace between calls, and all passes have to give the same PCM.
         $jobs = [Collections.Concurrent.BlockingCollection[object]]::new(); $blank = New-HeartGeneratorInput; $workers = [int]$kv.Workers
-        $inputs = @([pscustomobject]@{ Bytes = $act; Pointer = $Marshal::ReadIntPtr($argBlock, 16) }) + @(for ($i = 0; $i -lt $workers; $i++) { $more = New-HeartGeneratorInput; [pscustomobject]@{ Bytes = $more; Pointer = & $pin $more } })
+        $inputs = @([pscustomobject]@{ Bytes = $act; Pointer = $Marshal::ReadIntPtr($argBlock, 16) }) + @(for ($i = 0; $i -lt $workers; $i++) { $more = [byte[]]$blank.Clone(); [pscustomobject]@{ Bytes = $more; Pointer = & $pin $more } })
         $workerState = [initialsessionstate]::CreateDefault2()
         # The app adds its commands after its runspace opens, so the others are given the same ones.
         foreach ($command in Get-Command -CommandType Cmdlet) { if (!@($workerState.Commands[$command.Name]).Count) { $workerState.Commands.Add([Management.Automation.Runspaces.SessionStateCmdletEntry]::new($command.Name, $command.ImplementingType, $null)) } }
+        if ($streamDocument) {
+            $mailbox = & $abi.NewSharedPayload $native -AllocationBytes (2 * $slotBytes)
+            $sharedPayloads.Add($mailbox)
+            $slots = @(foreach ($offset in 0, $slotBytes) {
+                $state = [IntPtr]::Add($mailbox.Pointer, $offset)
+                $data = [IntPtr]::Add($state, 128)
+                $Marshal::Copy($phoneTables, 0, [IntPtr]::Add($data, $tablesAt), $phoneTables.Length)
+                $Marshal::WriteInt32($data, $validPcmOffset + 4, 1)
+                [pscustomobject]@{
+                    State = $state
+                    Data = $data
+                    Coefficients = [IntPtr]::Add($data, $tablesAt + 1593344)
+                    Pcm = [IntPtr]::Add($data, $pcmAt)
+                    Samples = 0
+                }
+            })
+            $consume = { param($slot)
+                $wait = [Diagnostics.Stopwatch]::StartNew()
+                while ($Marshal::ReadInt32($slot.State) -ne -2) {
+                    if ($streamRunning.IsCompleted) { throw 'DSP returned before publishing PCM.' }
+                    if ($wait.Elapsed.TotalSeconds -gt 10) { throw 'DSP did not publish PCM for the ready input.' }
+                    [Threading.Thread]::Sleep(1)
+                }
+                [Threading.Thread]::MemoryBarrier()
+                $dspWaitTicks += $Marshal::ReadInt32($slot.State, 8)
+                $executedTiles += $Marshal::ReadInt32($slot.State, 12)
+                $requiredTiles += [long][Math]::Ceiling($slot.Samples / 160.0)
+                if ($i -lt $passages.Length) { $capacityWaitMs += $wait.Elapsed.TotalMilliseconds }
+                $bytes = [byte[]]::new(2 * $slot.Samples)
+                $Marshal::Copy($slot.Pcm, $bytes, 0, $bytes.Length)
+                $said.Add($bytes)
+                $rendered.Add($wait.Elapsed.TotalMilliseconds)
+                if ($said.Count -eq 1) { $firstMs = $documentClock.Elapsed.TotalMilliseconds }
+            }
+            $streamConfig = [byte[]]::new(28)
+            [Buffer]::BlockCopy($config, 0, $streamConfig, 0, 20)
+            [BitConverter]::GetBytes([uint32]$mailbox.RemoteAddress).CopyTo($streamConfig, 20)
+            [BitConverter]::GetBytes([uint32]$streamWorkspace.RemoteAddress).CopyTo($streamConfig, 24)
+            $streamArgs = $Marshal::AllocHGlobal(48); $allocations.Add($streamArgs)
+            $streamBuffers = @($streamConfig, [byte[]]::new(4), [byte[]]::new(4))
+            for ($i = 0; $i -lt $streamBuffers.Count; $i++) {
+                $Marshal::WriteIntPtr($streamArgs, 16 * $i, (& $pin $streamBuffers[$i]))
+                $Marshal::WriteInt64($streamArgs, 16 * $i + 8, $streamBuffers[$i].Length)
+            }
+            $streamSpace = [runspacefactory]::CreateRunspace($workerState)
+            $streamSpace.Open()
+            $streamShell = [powershell]::Create(); $streamShell.Runspace = $streamSpace
+            $null = $streamShell.AddScript({ param($Invoke, $Arguments) $Invoke.DynamicInvoke($Arguments) }).AddArgument($invoke).AddArgument([object[]]@($handle, $scalars, $streamArgs))
+        }
         $crew = @(for ($i = 0; $i -lt $workers; $i++) {
         $worker = [powershell]::Create(); $workerSpace = [runspacefactory]::CreateRunspace($workerState); $workerSpace.Open(); $worker.Runspace = $workerSpace
         $null = $worker.AddScript({
@@ -704,29 +785,96 @@ try {
         }
         $finish = { param($job)
             $at = 110624 * $job.Index
+            $validSamples = [int](300 * $job.Ticks)
+            if ($validSamples -lt 1 -or $validSamples -gt 282600) { throw 'Invalid generator sample count.' }
             if ($documentStyles) { $Marshal::Copy($documentStyles, $at + 32, [IntPtr]::Add($sharedTables.Pointer, 1593344), 110592) } else { $Marshal::Copy($job.Kms, 0, [IntPtr]::Add($sharedTables.Pointer, 1593344), 110592) }
-            $Marshal::WriteIntPtr($argBlock, 16, $job.Input.Pointer); if ($pass % 4 -eq 3) { $null = $clearWorkspace.Invoke($workspace, 0, [UIntPtr]::new([uint64]$outputBytes)) }
-            $call = [Diagnostics.Stopwatch]::StartNew(); $code = [int]$invoke.DynamicInvoke($invokeArguments); $rendered.Add($call.Elapsed.TotalMilliseconds); $Marshal::Copy($workspace, $out, 0, $out.Length)
-            if ($code -or [BitConverter]::ToInt32($out, 36) -ne 7 -or [BitConverter]::ToInt32($out, 44) -ne 1) { throw "Generator returned $code" }
-            $bytes = [byte[]]::new(600 * $job.Ticks); $Marshal::Copy([IntPtr]::Add($workspace, $pcmOffset), $bytes, 0, $bytes.Length); , $bytes
+                if ($validPcmOffset -ge 0) {
+                    [Buffer]::BlockCopy($job.Input.Bytes, 0, $invokeAct, 0, $validPcmOffset)
+                    [BitConverter]::GetBytes($validSamples).CopyTo($invokeAct, $validPcmOffset)
+                } else { $Marshal::WriteIntPtr($argBlock, 16, $job.Input.Pointer) }
+                if ($pass % 4 -eq 3) { $null = $clearWorkspace.Invoke($workspace, 0, [UIntPtr]::new([uint64]$outputBytes)) }
+                $call = [Diagnostics.Stopwatch]::StartNew(); $code = [int]$invoke.DynamicInvoke($invokeArguments); $rendered.Add($call.Elapsed.TotalMilliseconds)
+            if ($code -or $Marshal::ReadInt32($workspace, 36) -ne 7 -or $Marshal::ReadInt32($workspace, 44) -ne 1) { throw "Generator returned $code" }
+            $bytes = [byte[]]::new(2 * $validSamples); $Marshal::Copy([IntPtr]::Add($workspace, $pcmOffset), $bytes, 0, $bytes.Length); , $bytes
         }
         $documentHash = $null; $lines.Add("Document=$($passages.Length) passages Workers=$workers")
-        for ($pass = 0; $pass -lt 2 * [int]$kv.Document; $pass++) {
-            $overlap = $pass % 2 -eq 0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0
+        $passes = [int]$kv.Document * ($streamDocument ? 1 : 2)
+        try {
+        for ($pass = 0; $pass -lt $passes; $pass++) {
+            $overlap = $streamDocument -or $pass % 2 -eq 0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0
             $rendered = [Collections.Generic.List[double]]::new(); $ahead = [Collections.Generic.Queue[object]]::new(); $asked = 0; $deep = $overlap ? $workers : 0
             $documentClock = [Diagnostics.Stopwatch]::StartNew()
+            if ($streamDocument) {
+                foreach ($slot in $slots) { $Marshal::WriteInt32($slot.State, 0) }
+                $dspWaitTicks = $executedTiles = $requiredTiles = 0L
+                $capacityWaitMs = 0.0
+                $Marshal::WriteInt32($mailbox.Pointer, 64, 0)
+                [Threading.Thread]::MemoryBarrier()
+            }
             for ($i = 0; $i -lt $passages.Length; $i++) {
                 while ($asked -lt $passages.Length -and $asked -le $i + $deep) { $ahead.Enqueue((& $prepare $asked ($asked % $inputs.Count))); $asked++; if (!$i -and $asked -ge [math]::Max(1, $deep)) { break } }
                 $job = $ahead.Dequeue(); & $render $job
                 while ($deep -and $asked -lt $passages.Length -and $asked -le $i + $deep) { $ahead.Enqueue((& $prepare $asked ($asked % $inputs.Count))); $asked++ }
-                $said.Add((& $finish $job)); $prepared.Add($job.Ms); if (!$i) { $firstMs = $documentClock.Elapsed.TotalMilliseconds }
+                try {
+                    $prepared.Add($job.Ms)
+                    if ($streamDocument) {
+                        $slot = $slots[$i % 2]
+                        if ($i -ge 2) { . $consume $slot }
+                        $slot.Samples = 300 * $job.Ticks
+                        if ($slot.Samples -lt 1 -or $slot.Samples -gt 282600) { throw 'Invalid stream extent.' }
+                        $Marshal::Copy($job.Input.Bytes, 0, $slot.Data, $validPcmOffset)
+                        $Marshal::Copy($job.Kms, 0, $slot.Coefficients, 110592)
+                        $Marshal::WriteInt32($slot.Data, $validPcmOffset, $slot.Samples)
+                        [Threading.Thread]::MemoryBarrier()
+                        $Marshal::WriteInt32($slot.State, $slot.Samples)
+                        if (!$i) { $streamRunning = $streamShell.BeginInvoke() }
+                    } else {
+                        $said.Add((& $finish $job))
+                        if (!$i) { $firstMs = $documentClock.Elapsed.TotalMilliseconds }
+                    }
+                }
+                finally { $job.Done.Dispose() }
+            }
+            if ($streamDocument) {
+                while ($said.Count -lt $passages.Length) { . $consume $slots[$said.Count % 2] }
+                $Marshal::WriteInt32($slots[$passages.Length % 2].State, -1)
+                [Threading.Thread]::MemoryBarrier()
+                $streamResult = $streamShell.EndInvoke($streamRunning)
+                $streamRunning = $null
+                if ($streamResult.Count -ne 1 -or [int]$streamResult[0]) { throw "DSP stream did not complete: $streamResult" }
             }
             $documentMs = $documentClock.Elapsed.TotalMilliseconds; $documentBytes = [Linq.Enumerable]::Sum([int[]]@($said).ForEach({ $_.Length }))
             $whole = [byte[]]::new($documentBytes); $at = 0; foreach ($bytes in $said) { [Buffer]::BlockCopy($bytes, 0, $whole, $at, $bytes.Length); $at += $bytes.Length }
             $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($whole)); $documentHash ??= $hash; if ($hash -cne $documentHash) { $allOk = $false; throw 'The document changed between passes' }
-            $lines.Add("DocumentPass=$pass Overlap=$overlap Ms=$($documentMs.ToString('F3',$inv)) Seconds=$(($documentBytes/48000.0).ToString('F3',$inv)) FirstMs=$($firstMs.ToString('F3',$inv)) Cleared=$($pass % 4 -eq 3) Generator=$(([Linq.Enumerable]::Average($rendered)).ToString('F1',$inv)) Prepare=$(([Linq.Enumerable]::Average($prepared)).ToString('F1',$inv)) Each=$(@($prepared).ForEach({ $_.ToString('F1',$inv) }) -join ',') SHA256=$hash")
+            $invocations = $streamDocument ? 1 : $passages.Length
+            if ($streamDocument) {
+                $lines.Add("StreamPass=$pass RequiredPcmTiles=$requiredTiles RenderedPcmTiles=$executedTiles DspInputWaitMs=$(($dspWaitTicks/19200.0).ToString('F3',$inv)) ProducerCapacityWaitMs=$($capacityWaitMs.ToString('F3',$inv))")
+            }
+            $generatorMetric = $streamDocument ? 'ConsumerWaitMs' : 'Generator'
+            $lines.Add("DocumentPass=$pass Overlap=$overlap Invocations=$invocations Ms=$($documentMs.ToString('F3',$inv)) Seconds=$(($documentBytes/48000.0).ToString('F3',$inv)) FirstMs=$($firstMs.ToString('F3',$inv)) Cleared=$(!$streamDocument -and $pass % 4 -eq 3) $generatorMetric=$(([Linq.Enumerable]::Average($rendered)).ToString('F1',$inv)) Prepare=$(([Linq.Enumerable]::Average($prepared)).ToString('F1',$inv)) Each=$(@($prepared).ForEach({ $_.ToString('F1',$inv) }) -join ',') SHA256=$hash")
         }
-        $jobs.CompleteAdding(); foreach ($one in $crew) { $null = $one.Shell.EndInvoke($one.Working); $one.Shell.Dispose(); $one.Space.Dispose() }; $Marshal::WriteIntPtr($argBlock, 16, $inputs[0].Pointer)
+        } finally {
+            try {
+                if ($streamDocument) {
+                    try {
+                        if ($null -ne $streamRunning) {
+                            $Marshal::WriteInt32($mailbox.Pointer, 64, 1)
+                            [Threading.Thread]::MemoryBarrier()
+                            $null = $streamShell.EndInvoke($streamRunning)
+                        }
+                    } finally { $streamShell.Dispose(); $streamSpace.Dispose() }
+                }
+            } finally {
+                $jobs.CompleteAdding()
+                foreach ($one in $crew) {
+                    try { $null = $one.Shell.EndInvoke($one.Working) }
+                    finally { $one.Shell.Dispose(); $one.Space.Dispose() }
+                }
+                foreach ($pending in $ahead) { $pending.Done.Dispose() }
+                $jobs.Dispose()
+                $Marshal::WriteIntPtr($argBlock, 16, $inputs[0].Pointer)
+            }
+        }
         [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, 'tail-pcm.bin'), $whole); $lines.Add("CapturePcmSHA256=$documentHash")
     }
     if ($requestLifetime) {
@@ -781,7 +929,7 @@ finally {
     }
     if ($null -ne $mappedWeights) { $mappedWeights.Close() }
     if ($opened) { $null = $close.DynamicInvoke([object[]]@($handle)) }
-    if ($workspace -ne [IntPtr]::Zero) { $freeWorkspace.Invoke($workspace) }
+    if ($workspace -ne [IntPtr]::Zero -and $null -eq $streamWorkspace) { $freeWorkspace.Invoke($workspace) }
     if ($workspaceLibc -ne [IntPtr]::Zero) { [Runtime.InteropServices.NativeLibrary]::Free($workspaceLibc) }
     foreach ($g in $pins) { $g.Free() }
     foreach ($a in $allocations) { $Marshal::FreeHGlobal($a) }

@@ -45,6 +45,8 @@ param(
     [ValidatePattern('^[A-Za-z]*$')][string] $Composition,
     # Say every line of heart.txt as one document this many times, overlapped and not.
     [ValidateRange(0, 100)][int] $Document,
+    [switch] $StreamDocument,
+    [ValidatePattern('^[a-zA-Z0-9 _-]+$')][string] $DeviceModel,
     # How many runspaces prepare passages for a document.
     [ValidateRange(1, 6)][int] $Workers = 1,
     # The phone makes each passage's generator coefficients from its text, instead of reading heart-style.bin.
@@ -52,6 +54,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 if ($HeartStyle -and !$StudentHeart) { throw 'Heart style requires StudentHeart' }
+if ($StreamDocument -and (!$Document -or !$PhoneStyle -or !$SharedWorkspace -or !$Silent)) { throw 'StreamDocument needs a silent phone-style document with shared workspace.' }
 if ($PhoneStyle -and (!$HeartStyle -or !$Composition)) { throw 'Phone style needs HeartStyle and a composition' }
 if ($StudentHeart -and (!$GeneratorAssembly -or !$SharedWorkspace -or !$ResidentPayloads -or !$CapturePcm)) {
     throw 'Student Heart needs the managed resident generator, shared workspace and PCM capture.'
@@ -84,7 +87,8 @@ if (!$GeneratorAssembly -and ([long]$layout.Tiles -lt 1 -or [long]$layout.Tiles 
 }
 if ([IO.Path]::GetFileName($Adb) -cne 'adb.ps1' -or -not (Test-Path -LiteralPath $Adb)) { throw 'Pass -Adb, the pinned PowerShell ADB client (Get-KokoroAdbClient).' }
 $serials = @(& $Adb devices -Api | Where-Object { $_.IsAccessible -or $_.Connected } | ForEach-Object { [string]$_.Index } |
-    Where-Object { ([string](& $Adb shell -Api -Device $_ 'getprop ro.soc.model').Stdout).Trim() -eq $Soc })
+    Where-Object { ([string](& $Adb shell -Api -Device $_ 'getprop ro.soc.model').Stdout).Trim() -eq $Soc -and
+        (!$DeviceModel -or ([string](& $Adb shell -Api -Device $_ 'getprop ro.product.model').Stdout).Trim() -ceq $DeviceModel) })
 if ($serials.Count -ne 1) { throw "Expected exactly one attached $Soc device, found $($serials.Count)." }
 $serial = $serials[0]
 # push copies a file; every other operation is one device shell command, sent as a single string so its flags never
@@ -114,6 +118,7 @@ if ($GeneratorAssembly) {
     if ($HeartStyle) { [IO.File]::AppendAllText($spec, "HeartStyle=True`n") }
     if ($PhoneStyle) { [IO.File]::AppendAllText($spec, "PhoneStyle=True`n") }
     if ($Document) { [IO.File]::AppendAllText($spec, "Document=$Document`nWorkers=$Workers`n") }
+    if ($StreamDocument) { [IO.File]::AppendAllText($spec, "StreamDocument=True`n") }
     if ($Composition) { [IO.File]::AppendAllText($spec, "Composition=$Composition`n") }
 }
 if ($CapturePcm) {

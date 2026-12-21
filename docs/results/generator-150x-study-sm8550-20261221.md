@@ -1,5 +1,27 @@
 # Toward 150x on SM8550: where today's generator spends its time
 
+## 116.3× from text to PCM on the OnePlus 11
+
+OnePlus 11 CPH2451, SM8550, 571.425 seconds of speech. The earlier fixed-window path reached 74.4× warm.
+The experimental stream held one FastRPC invocation and one worker pool open for the chapter.
+Four CPU workers prepared inputs while the DSP consumed them. The generator stopped early on valid spans.
+The two buffers still carry passage records. Continuous tile streaming remains open.
+
+| Document pass | Wall time | Real time |
+| --- | ---: | ---: |
+| Initial | 12.432 s | 46.0× |
+| Warm 1 | 5.018 s | 113.9× |
+| Warm 2 | 4.913 s | 116.3× |
+
+Warm pass 2 rendered 116,290 PCM tiles for 85,746 required. DSP input wait was 33 ms and producer capacity wait was 3,519 ms.
+These waits overlap other work. All passes matched the reference PCM SHA-256
+`456A288A7F969A6C3D6ED0F926A3D0E25AB5B91CC437655FFD7160E692419387`.
+
+Measured with the pipelined-fill study build plus the document stream changes on f7b6134.
+Export with `-ResidentPayloads -ValidPcmSpans -DocumentStream`. Use the matching generator and payloads
+with the on-phone chapter probe, `-Document 3 -Workers 4 -Runs 2 -StreamDocument -Silent -DeviceModel CPH2451`.
+The following study records the earlier fixed-window experiments and projections.
+
 A study of the production `section-rounded-high` generator. Nothing in it was changed. The question was what
 stands between today's 108x end to end and 150x, with identical PCM.
 
@@ -454,16 +476,38 @@ The pipelined fill saves about 410 ms on the chapter, 5%, with the same audio.
 
 ## Toward 130x end to end: stop generating silence (plan, 2026-12-21)
 
-Scott's goal: 130x end to end on a chapter. On story chapter 1 the front end is already pipelined: 144 ms per passage
-on the CPU, run by four workers behind the generator, so it is off the critical path. The chapter is generator-bound:
-86 calls x 87.4 ms + 0.2 s for the first passage = 7.7 s. Front-end work cannot move it.
+Scott's goal is 120–130x end to end through a single open stream. In the chapter benchmark, a passage is one
+line of text split at punctuation to fit the generator's fixed input. Four CPU workers prepare those lines ahead
+of the DSP. The warm serial control takes 17.4–17.7 s and the overlapped path takes 7.69–7.73 s with identical
+PCM. In the fastest warm pass, 86 calls average 87.4 ms and account for about 7.52 s of the 7.69 s. The remaining
+0.17 s includes first-input preparation, any queue waits, and host work outside the timed invocation. At 120x,
+571.425 s of speech needs to finish in 4.76 s.
+
+A silent rerun on the attached Razr+ (SM8550), from `f7b6134` with the `pair-comma` package and
+`Generator-pipe.dll` (`33053782…`), reproduced the full PCM hash. Warm overlapped passes took 7.715–7.716 s
+with 87.3–87.5 ms per host invocation. Warm serial controls took 17.529–17.778 s. The isolated probe's median
+DSP region was 87.976 ms. These are separate timing boundaries.
+
+The OnePlus 11 (CPH2451, SM8550) is the qualification device for the stream. The same pinned artifacts and
+silent chapter benchmark produced the same PCM on that phone in 7.677–7.760 s warm (73.6–74.4x), with
+87.5–87.7 ms per host invocation. Its warm serial control took 17.567–17.744 s.
+
+The weights and workspace already stay mapped and the FastRPC handle stays open. The document runner still
+writes one coefficient block, submits one blocking FastRPC invocation and pulls PCM for each line. The DSP
+depth-first schedule operates within that invocation. For one open stream, use an ordered queue in the mapped
+workspace. The producer publishes valid feature tiles with the corresponding coefficients and boundary records.
+One DSP invocation consumes the queue and publishes PCM before end of input. Preserve the current pronunciation
+context, voice row, level coefficients, seed and boundary state when checking byte parity. A continuous-history
+voice across those boundaries would be a separate audio change. `Invoke-KokorokuStages` currently rejects over
+510 phoneme characters and selects a voice row by phoneme length. That limits a frontend unit under today's
+contract. The DSP can consume many such units in one invocation.
 
 Every call makes a full 11.775 s window. Story passages average 6.6 s (56% fill) and Alice's 10.3 s (88%). Stopping
 after the last tile a passage needs would take the story to about 130x and Alice to about 127x with the pipelined
 generator, with the same arithmetic and the same valid samples (every convolution is causal and AdaIN's coefficients
 are supplied; see "The least computation for N samples").
 
-Two forms:
+Variable-work experiments for the existing per-passage ABI:
 
 1. **Runtime frames (the right one).** `New-KokoroGenerator60x16RunSteps -RuntimeFrames` already reads the frame count
    at run time, but only for complete residual stages: it throws for `-Whole`, `-Source`, `-Front` and `-Tail`
@@ -474,5 +518,6 @@ Two forms:
    be 6m + 1) and pick the shortest that holds each passage. Needs one packing and one skel per length in the
    runner.
 
-The gate for either: for each passage, the shorter run's valid samples equal the full window's byte for byte, then
-the whole chapter's PCM matches `456A288A…`.
+The gate for either is byte equality for each passage's valid samples, then chapter PCM `456A288A…`. The stream
+also needs to demonstrate one FastRPC invocation for the chapter and PCM publication before end of input. Time
+host queue waits and DSP input starvation separately from the chapter's warm text-to-PCM wall time.

@@ -5,10 +5,13 @@ param(
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$ResidentPayloads,
     [switch]$ProfileTiming,
+    [switch]$ValidPcmSpans,
+    [switch]$DocumentStream,
     # The section-branch-brigade variant's schedule (its checkout must carry that patch).
     [switch]$Brigade
 )
 $ErrorActionPreference = 'Stop'
+if ($DocumentStream -and (!$ResidentPayloads -or !$ValidPcmSpans)) { throw 'Document stream requires resident payloads and valid PCM spans.' }
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new emission directory.' }
 $destination = (New-Item -ItemType Directory -Path $OutputDirectory).FullName
 . (Join-Path $Checkout 'Invoke-HexagonDevelopment.ps1')
@@ -33,12 +36,14 @@ $options = @{
     PowerVotes = @('HvxPower','CoreMax','HmxPower')
 }
 if ($Brigade) { $options.Brigade = $true }
+if ($ValidPcmSpans) { $options.ValidPcmSpans = $true }
+if ($DocumentStream) { $options.DocumentStream = $true }
 if ($ProfileTiming) { $options.PmuEvents = @(0,0,0,0,0,0,0,0) }
 $job = New-KokoroGenerator60x16RunSteps @options
 $steps = $job.Steps
 if ($ResidentPayloads) {
     . (Join-Path $Checkout 'src/jobs/Kokoro.ResidentPayload.ps1')
-    $steps = Add-KokoroResidentPayloadEntry -Steps $steps -Layout $job.Layout
+    $steps = Add-KokoroResidentPayloadEntry -Steps $steps -Layout $job.Layout -DocumentStream:$DocumentStream
 }
 $definition = @{
     Steps = $steps
@@ -48,6 +53,13 @@ $definition = @{
 $null = Invoke-HexagonEmission -Kernel Definition -Definition $definition -OutputDirectory $destination
 $layout = [pscustomobject]$job.Layout | Select-Object PcmOffset,Tiles,OutputBytes,Samples,InputBytes,@{Name='Speech';Expression={'True'}},@{Name='Runs';Expression={9}}
 if ($ResidentPayloads) { $layout | Add-Member -NotePropertyName ResidentPayloads -NotePropertyValue $true }
+if ($ValidPcmSpans) { $layout | Add-Member -NotePropertyName ValidPcmOffset -NotePropertyValue $job.Layout.ValidPcmOffset }
+if ($DocumentStream) {
+    $layout | Add-Member -NotePropertyName DocumentStream -NotePropertyValue $true
+    foreach ($key in 'StreamSlotBytes','StreamTablesOffset','StreamPcmOffset') {
+        $layout | Add-Member -NotePropertyName $key -NotePropertyValue $job.Layout[$key]
+    }
+}
 $layout | ConvertTo-Json | Set-Content (Join-Path $destination 'runner-layout.json')
 if ($ProfileTiming) {
     $job.Layout.PmuProfile | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $destination 'profile-layout.json')
