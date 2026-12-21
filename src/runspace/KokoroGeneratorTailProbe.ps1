@@ -28,6 +28,8 @@ $managedProgram = $null
 $mappedWeights = $null
 try {
     $kv = @{}; foreach ($l in [IO.File]::ReadAllLines([IO.Path]::Combine($dir, 'spec.txt'))) { $p = $l.Split('=', 2); if ($p.Count -eq 2) { $kv[$p[0]] = $p[1] } }
+    # Silent: verify and time only; nothing reaches the speaker.
+    $silent = $kv.ContainsKey('Silent')
     $load = { param([string]$Name, [object[]]$Arguments)
         $ast = [Management.Automation.Language.Parser]::ParseFile([IO.Path]::Combine($root, $Name), [ref]$null, [ref]$null)
         $ast.GetScriptBlock().InvokeReturnAsIs($Arguments) }
@@ -303,7 +305,7 @@ try {
         }
         
         $lines.Add("SpeechWav=speech.wav SHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($wave))))")
-        if ($allOk) {
+        if ($allOk -and -not $silent) {
             $audio = & $load 'Audio.AAudio.psm1' @($abi)
             $stream = & $audio.Open 24000 1
             $playClock = [Diagnostics.Stopwatch]::StartNew()
@@ -392,7 +394,7 @@ try {
                 [IO.File]::WriteAllLines($receipt, $lines)
             }
             $lines.Add("SpeechWav=speech.wav SHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($wave))))")
-            if ($allOk) {
+            if ($allOk -and -not $silent) {
                 $audio = & $load 'Audio.AAudio.psm1' @($abi)
                 $stream = & $audio.Open 24000 1
                 $playClock = [Diagnostics.Stopwatch]::StartNew()
@@ -407,6 +409,7 @@ try {
     if (-not $serve -and -not $speech -and -not $procedural) {
     $heartMode = $kv.ContainsKey('StudentHeart')
     $styled = $heartMode -and $kv.ContainsKey('HeartStyle')
+    $phoneTables = $null
     if ($heartMode) {
         if (!$managedResident -or $samples -ne 282600 -or $kv.InputBytes -ne 1552128) { throw 'Expected resident 942-frame generator' }
         Write-KokoroProbeStage 'StudentLoad'
@@ -429,10 +432,23 @@ try {
         }
         $heartText = [IO.File]::ReadAllLines([IO.Path]::Combine($dir,'heart.txt'))
         if ($styled) {
-            $heartStyle = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir,'heart-style.bin'))
             # A document is several passages with a style each. The first one warms up in the ordinary runs.
             $passages = $kv.ContainsKey('Document') ? $heartText : $null
-            if ($passages) { if (!$heartSystem -or $heartStyle.Length -ne 110624 * $passages.Length) { throw 'Expected one style for every passage' }; $documentStyles = $heartStyle; $heartStyle = $documentStyles[0..110623]; $heartText = @($passages[0]) }
+            if ($kv.ContainsKey('PhoneStyle')) {
+                # The phone makes each passage's generator coefficients itself, from the text, with nothing from the PC.
+                if (!$heartSystem) { throw 'Phone style needs a composition' }
+                $styleClock = [Diagnostics.Stopwatch]::StartNew()
+                $tableStream = $generator.GetMethod('OpenTables').Invoke($null, $null)
+                try { $phoneTables = [byte[]]::new($tableStream.Length); $tableStream.ReadExactly($phoneTables, 0, $phoneTables.Length) } finally { $tableStream.Dispose() }
+                $generatorStyle = Open-KokorokuGeneratorStyle $heartSystem $phoneTables; $styleOpenMs = $styleClock.Elapsed.TotalMilliseconds; $styleClock.Restart()
+                $firstMade = Invoke-KokorokuStages $heartSystem $heartText[0]; $firstStagesMs = $styleClock.Elapsed.TotalMilliseconds; $styleClock.Restart()
+                $firstKms = Get-KokorokuGeneratorCoefficients $generatorStyle $firstMade.Style $firstMade.F0
+                $firstDigest = [byte[]]::new(512); [Buffer]::BlockCopy($firstMade.Style, 0, $firstDigest, 0, 512)
+                $heartStyle = [byte[]]::new(110624); [Security.Cryptography.SHA256]::HashData($firstDigest).CopyTo($heartStyle, 0); $firstKms.CopyTo($heartStyle, 32)
+                $lines.Add("PhoneStyle=True OpenMs=$($styleOpenMs.ToString('F3',$inv)) FirstStagesMs=$($firstStagesMs.ToString('F3',$inv)) FirstCoefficientsMs=$($styleClock.Elapsed.TotalMilliseconds.ToString('F3',$inv)) FirstCoefficientsSHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($firstKms)))")
+                if ($passages) { $documentStyles = $null; $heartText = @($passages[0]) }
+            } else { $heartStyle = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir,'heart-style.bin')) }
+            if ($passages -and !$kv.ContainsKey('PhoneStyle')) { if (!$heartSystem -or $heartStyle.Length -ne 110624 * $passages.Length) { throw 'Expected one style for every passage' }; $documentStyles = $heartStyle; $heartStyle = $documentStyles[0..110623]; $heartText = @($passages[0]) }
             if ($heartText.Length -ne 1 -or $heartStyle.Length -ne 110624) { throw 'Expected one Heart style and utterance' }
             $styleHash = [Convert]::ToHexString($heartStyle,0,32)
         }
@@ -639,7 +655,7 @@ try {
         $lines.Add("Run=$run InvokeRc=$rc Stage=$stage Done=$done RegionTicks=$dt Timer48=$timer48 Timer56=$timer56 Timer64=$timer64 Timer72=$timer72 InvokeMs=$($sw.Elapsed.TotalMilliseconds.ToString('F3', $inv)) PcmSHA256=$hash$layerTimers")
         [IO.File]::WriteAllLines($receipt, $lines)
         if (-not $allOk) { throw 'Invocation or PCM parity failed; stopping before playback.' }
-        if ($requestLifetime) {
+        if ($requestLifetime -and -not $silent) {
             if ($null -eq $audio) {
                 $audio = & $load 'Audio.AAudio.psm1' @($abi)
                 $requestFloats = [float[]]::new($samples)
@@ -668,25 +684,27 @@ try {
         $crew = @(for ($i = 0; $i -lt $workers; $i++) {
         $worker = [powershell]::Create(); $workerSpace = [runspacefactory]::CreateRunspace($workerState); $workerSpace.Open(); $worker.Runspace = $workerSpace
         $null = $worker.AddScript({
-            param($Script, $Composition, $Jobs, $Scales, $Blank)
+            param($Script, $Composition, $Jobs, $Scales, $Blank, $Tables)
             $ErrorActionPreference = 'Stop'; . $Script; $system = Open-Kokoroku $Script '' $Composition; $kernel = Open-KokorokuKernel $system 'StudentProsody' 'StudentAcousticField'
             foreach ($job in $Jobs.GetConsumingEnumerable()) {
                 try {
                     $watch = [Diagnostics.Stopwatch]::StartNew(); [Buffer]::BlockCopy($Blank, 0, $job.Target, 0, $Blank.Length)
                     $made = Invoke-KokorokuStages $system $job.Text; $kernel::PackHeart($made.Field, $made.F0, $Scales, $job.Target, 0)
+                    if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style $made.F0 ; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
                     $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.Ms = $watch.Elapsed.TotalMilliseconds
                 } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $job.Done.Set() }
             }
-        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank)
+        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank).AddArgument($phoneTables)
         [pscustomobject]@{ Shell = $worker; Space = $workerSpace; Working = $worker.BeginInvoke() } })
         $prepare = { param($index, $slot) $job = [hashtable]::Synchronized(@{ Text = $passages[$index]; Index = $index; Input = $inputs[$slot]; Target = $inputs[$slot].Bytes; Done = [Threading.ManualResetEventSlim]::new(); Error = $null }); $jobs.Add($job); $job }
         $render = { param($job)
             while (!$job.Done.Wait(1000)) { foreach ($one in $crew) { if ($one.Working.IsCompleted) { $null = $one.Shell.EndInvoke($one.Working); throw 'A worker stopped.' } } }; if ($job.Error) { throw $job.Error }
             $at = 110624 * $job.Index; $digest = [byte[]]::new(512); [Buffer]::BlockCopy($job.Style, 0, $digest, 0, 512)
-            if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($digest)) -cne [Convert]::ToHexString($documentStyles, $at, 32)) { throw 'Generator style does not match the passage' }
+            if ($documentStyles -and [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($digest)) -cne [Convert]::ToHexString($documentStyles, $at, 32)) { throw 'Generator style does not match the passage' }
         }
         $finish = { param($job)
-            $at = 110624 * $job.Index; $Marshal::Copy($documentStyles, $at + 32, [IntPtr]::Add($sharedTables.Pointer, 1593344), 110592)
+            $at = 110624 * $job.Index
+            if ($documentStyles) { $Marshal::Copy($documentStyles, $at + 32, [IntPtr]::Add($sharedTables.Pointer, 1593344), 110592) } else { $Marshal::Copy($job.Kms, 0, [IntPtr]::Add($sharedTables.Pointer, 1593344), 110592) }
             $Marshal::WriteIntPtr($argBlock, 16, $job.Input.Pointer); if ($pass % 4 -eq 3) { $null = $clearWorkspace.Invoke($workspace, 0, [UIntPtr]::new([uint64]$outputBytes)) }
             $call = [Diagnostics.Stopwatch]::StartNew(); $code = [int]$invoke.DynamicInvoke($invokeArguments); $rendered.Add($call.Elapsed.TotalMilliseconds); $Marshal::Copy($workspace, $out, 0, $out.Length)
             if ($code -or [BitConverter]::ToInt32($out, 36) -ne 7 -or [BitConverter]::ToInt32($out, 44) -ne 1) { throw "Generator returned $code" }
@@ -738,7 +756,7 @@ try {
     if ($ticks.Count) { $sorted = $ticks.ToArray(); [Array]::Sort($sorted); $median = $sorted[[int][math]::Floor($sorted.Count / 2)]
         $lines.Add("MedianRegionTicks=$median MedianRegionMs=$(($median / 19200.0).ToString('F3', $inv)) AudioSeconds=$(($samples / 24000.0).ToString('F3', $inv))") }
     # Diagnostic jobs without PCM declare Samples=1: nothing to play.
-    if (-not $requestLifetime -and $allOk -and $null -ne $pcm -and $samples -gt 1) {
+    if (-not $silent -and -not $requestLifetime -and $allOk -and $null -ne $pcm -and $samples -gt 1) {
         $audio = & $load 'Audio.AAudio.psm1' @($abi)
         $stream = & $audio.Open 24000 1
         $floats = [float[]]::new($samples); for ($j = 0; $j -lt $samples; $j++) { $floats[$j] = [float]($pcm[$j] / 32768.0) }

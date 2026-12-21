@@ -9,8 +9,8 @@ param(
     [Parameter(Mandatory)][string] $Compiler,
     [Parameter(Mandatory)][string] $RuntimeDirectory,
     [Parameter(Mandatory)][string] $OutputPath,
-    # StudentTiming is the timing candidate's kernel, StudentFieldSplit the baseline voice's field, StudentWordParts the words built from parts, StudentSmallDecoder and StudentTextOperation the small decoder.
-    [ValidateSet('StudentAcousticField', 'StudentTiming', 'StudentFieldSplit', 'StudentWordParts', 'StudentSmallDecoder', 'StudentTextOperation')][string] $ClassName = 'StudentAcousticField'
+    # StudentTiming is the timing candidate's kernel, StudentFieldSplit the baseline voice's field, StudentWordParts the words built from parts, StudentSmallDecoder and StudentTextOperation the small decoder, StudentGeneratorStyle the Hexagon generator's coefficients.
+    [ValidateSet('StudentAcousticField', 'StudentTiming', 'StudentFieldSplit', 'StudentWordParts', 'StudentSmallDecoder', 'StudentTextOperation', 'StudentGeneratorStyle')][string] $ClassName = 'StudentAcousticField'
 )
 $ErrorActionPreference = 'Stop'
 $compilerPath = (Resolve-Path -LiteralPath $Compiler).Path

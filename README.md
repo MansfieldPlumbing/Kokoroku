@@ -21,7 +21,7 @@ To speak on a phone, follow [Speak on the phone from a fresh clone](student/Hear
 
 | Chip | Hexagon | VTCM | Status |
 | --- | --- | ---: | --- |
-| Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified. About 106x real time on a whole chapter with the faster generator, sound matched to the PC by ear and by measurement. |
+| Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified. Generator 128x real time (134–136x experimental); 107.6x end to end on a whole chapter, sound matched to the PC by ear and by measurement. |
 | Snapdragon 8s Gen 3 (SM8635), e.g. moto razr 2024+ | v75 | 4 MiB | **Not supported yet.** The app and DSP program load, but the generator needs 7.6 MiB of VTCM. The smallest layout the existing settings produce is 5.4 MiB. |
 
 The generator must stay the same depth-first generator on every phone. Supporting 4 MiB VTCM phones is open work: it needs a layout of that same generator that fits in 4 MiB, with the same arithmetic and the same audio, qualified against the PC.
@@ -34,7 +34,7 @@ Kokoroku is an independent implementation of [Kokoro-82M](https://github.com/hex
 
 Its generator runs depth-first, keeping small activation windows close to the matrix hardware rather than materializing whole-utterance intermediate tensors. The result is a speech-generation engine written *for* the DSP, not a wrapper around a general-purpose inference runtime.
 
-**Measured on Snapdragon 8 Gen 2 (SM8550): approximately 107× real-time DSP generator throughput**, with exact PCM equivalence to the project's integer layer-by-layer reference. No Adreno GPU is used. HMX is a dedicated matrix accelerator on the Hexagon DSP.
+**Measured on Snapdragon 8 Gen 2 (SM8550): 128× real-time DSP generator throughput today, 134–136× with the December 21 experimental build, and 107.6× end to end from text on a whole chapter**. Since November 20 the generator rounds activations between layers (approved by listening); every later build must reproduce that approved PCM byte for byte. The November 19 builds at 107–110× were exact to the project's integer layer-by-layer reference. No Adreno GPU is used. HMX is a dedicated matrix accelerator on the Hexagon DSP.
 
 > **Project status:** Active systems research and reproducible hardware experiments. This repository is not yet a turnkey Android TTS library or a polished end-user release.
 
@@ -62,6 +62,35 @@ The experimental **Heart indexed procedural frontend** is now banked on main. On
 These are frontend-only aggregate throughput figures, not speedups relative to the compact reference or end-to-end Snapdragon performance. Heart coverage, private generated resources, current resident-generator calibration, native coefficient admission, and device integration remain separate gates. See the [indexed checkpoint and verification receipts](student/heart-checkpoint/indexed/README.md).
 
 The next research objective is independent procedural acoustic generation without repeatedly executing AdaIN and Snake. Nine-voice reference-derived harmonic/noise resynthesis has produced encouraging informal listening results, but the acoustic controls still depend on teacher PCM; replay is not independent generation. See the [December 15–16 consolidated generator handoff](student/heart-checkpoint/PROCEDURAL-GENERATOR-HANDOFF-20261216.md). The existing qualified generator and default execution paths are unchanged.
+
+## December 21 generator study
+
+A study toward a faster generator, with the shipping generator unchanged. Every candidate is an isolated patch under
+`tools/experiments/generator-throughput-20261119/` and must give the approved PCM byte for byte. On SM8550 the
+generator region went from about 91 ms to **86.5–87.8 ms** for 11.775 s of speech, **134–136x real time**
+(against 107x for the November 19 candidate and 128x for today's generator), across three emitter changes that stack.
+On a whole 571 s chapter, end to end from text, that is 74.1x against 70.3x with identical PCM:
+
+| Change | What it does |
+| --- | --- |
+| `emitter-packet-classes` | The packer now knows every HVX operation's unit class, so more operations share a packet. |
+| `emitter-latency-model` | Multiplies and shifts wait two packets for a vector they read, as V73's pipeline requires. |
+| `section-pipelined-fill` | The activation fill keeps four vectors in flight at different stages, the method of the September R0Sub0 kernel that beat Hexagon Clang 2.2x. It reaches 13.06 packets per vector, the floor its 13 multiplies set. |
+
+What was found on the way:
+
+- **Five-unit packets.** A vector load or store also takes one of the four HVX units. The packer did not count that,
+  and the shipping generator holds 180 such packets, all in combine bodies. They still give the approved audio, but an
+  independent check with the pinned Hexagon assembler should decide them before a release. `emitter-unit-rule` fixes
+  the count.
+- **Cycles per packet is the next limit.** After pipelining, register-order stalls rose from 1.2 M to 7.0 M cycles. More
+  lanes in flight and more distinct registers are the next step.
+- **Testing uses real text.** Candidates are judged end to end on chosen text with `student/Invoke-HeartUtterance.ps1`,
+  such as a whole chapter, with the per-sentence levels. The old lighthouse fixture is retired.
+  `tools/Invoke-GeneratorTailProbe.ps1 -Silent` checks and times without playing.
+
+The emitter fixes are meant as reusable infrastructure for other models on Hexagon, not as fixes to one kernel. Details
+and every measurement: [generator study](docs/results/generator-150x-study-sm8550-20261221.md).
 
 ## What makes it different
 

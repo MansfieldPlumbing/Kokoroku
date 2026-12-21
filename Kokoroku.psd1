@@ -207,9 +207,15 @@
         LaughLong = @{ Pack = $true; In = 'Repository'; File = 'student/gestures/laugh-long.f32'; Kind = 'Voice'; SHA256 = '1C84AAB62F769B86F17C8C95189E1663A9EA02D68558DFCCCF1F6E978D21C084'
             Source = 'As LaughShort'
             Producer = 'Assets generator-reach/scripts/lol.py' }
-        HeartLevels = @{ In = 'Repository'; File = 'student/heart-levels.f32'; Kind = 'Relationship'; SHA256 = 'B65E317B62209B2B2B7297E82796EEB9B8E18B6B1357D0E925AF777F0FBD81AD'
+        HeartLevels = @{ Pack = $true; In = 'Repository'; File = 'student/heart-levels.f32'; Kind = 'Relationship'; SHA256 = 'B65E317B62209B2B2B7297E82796EEB9B8E18B6B1357D0E925AF777F0FBD81AD'
             Source = 'How each level inside the Hexagon generator follows a sentence''s length, voicing and pitch, from the CPU generator on 164 sentences in the Preferred voice'
             Producer = 'Assets hexagon-sound, Learn.ps1, Short.ps1, Fit.ps1 and Pack.ps1' }
+        GeneratorStyleKernel = @{ Pack = $true; In = 'Assets'; File = 'generator-style/StudentGeneratorStyle.dll'; Kind = 'Realization'; SHA256 = '26E4547E9ED36AF1768BEC392214888F782C997815133CFF330F1A49D48470DF'
+            Source = 'StudentGeneratorStyle in Kokoroku.ps1, compiled by PSC'
+            Producer = './student/Build-StudentAcousticField.ps1 -ClassName StudentGeneratorStyle -OutputPath <assets>/generator-style/StudentGeneratorStyle.dll' }
+        GeneratorSites = @{ Pack = $true; In = 'Repository'; File = 'student/heart-generator-sites.txt'; Kind = 'Machinery'; SHA256 = '9688933136E02045518DA24562AF8BE3A28CF0ED4301CB939D1DB43DD94BEC82'
+            Source = 'The Hexagon generator''s 48 AdaIN sites in coefficient order, from android-reference/packing.json'
+            Producer = 'Written once from the generator layout; the phone makes each passage''s coefficients from it' }
         AndroidGenerator = @{ In = 'Assets'; File = 'Android-Resident-Generator.dll'; Kind = 'Realization'; SHA256 = '2BA5870F58C2171ABBD84E74754A6AF52617AD62B1AB7EBB8383020762B9585C'
             Source = 'The resident depth-first generator for SM8550, variant section-hmx-group-loop, with its weights and tables'
             Producer = 'student/HeartOnDevice.md, Rebuild the resident program and package' }

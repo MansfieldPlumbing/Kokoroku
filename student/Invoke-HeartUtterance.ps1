@@ -20,7 +20,9 @@ param(
     [ValidateRange(2,121)][int] $Runs = 3,
     # How long the phone may take. A whole chapter takes longer than the default.
     [ValidateRange(10,600)][int] $TimeoutSeconds = 180,
-    [ValidateSet('SM8550', 'SM8635')][string] $Soc = 'SM8550'
+    [ValidateSet('SM8550', 'SM8635')][string] $Soc = 'SM8550',
+    # The PC makes each passage's generator coefficients, as before the phone made its own. Kept to compare the two.
+    [switch] $PreparedOnPc
 )
 $ErrorActionPreference = 'Stop'
 if (@($Text).Where({ !$_.Trim() -or $_ -match '[\r\n]' }).Count -or ($Text.Count -gt 1 -and !$Document)) { throw 'Expected one utterance' }
@@ -95,7 +97,8 @@ function Read-OfflineWeight([string] $Name) {
     return ,$values
 }
 $voice = $Composition ? (& (Resolve-Path "$HeartDirectory/Kokoroku.ps1").Path -Mode Api).With($Composition).Voices.Heart : $null
-$payloads = foreach ($Passage in $Text) {
+$onPhone = $Composition -and !$PreparedOnPc
+$payloads = foreach ($Passage in ($onPhone ? @() : $Text)) {
 if ($Composition) {
     $made = $voice.Analyze($Passage)
     if ($made.Pitch.Length -gt 942) { throw "The generator takes 942 ticks and this is $($made.Pitch.Length)." }
@@ -121,12 +124,12 @@ $payload = [byte[]]::new(32+$kms.Length)
 $kms.CopyTo($payload,32)
 , $payload
 }
-[IO.File]::WriteAllBytes("$dest/heart-style.bin",[byte[]]@(@($payloads).ForEach({ $_ })))
+if (!$onPhone) { [IO.File]::WriteAllBytes("$dest/heart-style.bin",[byte[]]@(@($payloads).ForEach({ $_ }))) }
 [IO.File]::WriteAllText("$dest/heart.txt",($Text -join "`n"))
 Copy-Item -LiteralPath "$HeartDirectory/Kokoroku.dll",$ScalesPath -Destination $dest
 if ($Composition) { Copy-Item -LiteralPath "$HeartDirectory/Kokoroku.ps1" -Destination $dest }
-Get-FileHash -LiteralPath $CpuPackage,$GeneratorAssembly,$PackingPath,"$dest/heart-style.bin","$dest/heart.txt","$dest/Kokoroku.dll","$dest/scales.bin" | Export-Csv "$dest/inputs.csv"
-& "$PSScriptRoot/../tools/Invoke-GeneratorTailProbe.ps1" -EmissionDirectory $dest -FixtureDirectory $dest -GeneratorAssembly (Resolve-Path $GeneratorAssembly).Path -StudentHeart -HeartStyle -SharedWorkspace -ResidentPayloads -CapturePcm -Composition $Composition -Document $Document -Workers $Workers -Runs $Runs -TimeoutSeconds $TimeoutSeconds -Soc $Soc -Adb $Adb | Tee-Object -FilePath "$dest/phone.log"
+Get-FileHash -LiteralPath (@($CpuPackage,$GeneratorAssembly,$PackingPath) + @($onPhone ? @() : "$dest/heart-style.bin") + @("$dest/heart.txt","$dest/Kokoroku.dll","$dest/scales.bin")) | Export-Csv "$dest/inputs.csv"
+& "$PSScriptRoot/../tools/Invoke-GeneratorTailProbe.ps1" -EmissionDirectory $dest -FixtureDirectory $dest -GeneratorAssembly (Resolve-Path $GeneratorAssembly).Path -StudentHeart -HeartStyle -SharedWorkspace -ResidentPayloads -CapturePcm -Composition $Composition -Document $Document -Workers $Workers -Runs $Runs -TimeoutSeconds $TimeoutSeconds -Soc $Soc -PhoneStyle:$onPhone -Adb $Adb | Tee-Object -FilePath "$dest/phone.log"
 $log = Get-Content "$dest/phone.log" -Raw
 if (!$log.Contains('Passed=True') -or !$log.Contains('StartupRestored=True') -or
     !$log.Contains('HeartStyleSHA256=') -or !$log.Contains('XRunCount=0')) { throw 'Incomplete Heart playback' }

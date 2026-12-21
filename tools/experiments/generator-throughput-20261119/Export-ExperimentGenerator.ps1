@@ -4,7 +4,9 @@ param(
     [Parameter(Mandatory)][string]$Checkout,
     [Parameter(Mandatory)][string]$OutputDirectory,
     [switch]$ResidentPayloads,
-    [switch]$ProfileTiming
+    [switch]$ProfileTiming,
+    # The section-branch-brigade variant's schedule (its checkout must carry that patch).
+    [switch]$Brigade
 )
 $ErrorActionPreference = 'Stop'
 if (Test-Path -LiteralPath $OutputDirectory) { throw 'Choose a new emission directory.' }
@@ -30,6 +32,7 @@ $options = @{
     VectorPackets = $true
     PowerVotes = @('HvxPower','CoreMax','HmxPower')
 }
+if ($Brigade) { $options.Brigade = $true }
 if ($ProfileTiming) { $options.PmuEvents = @(0,0,0,0,0,0,0,0) }
 $job = New-KokoroGenerator60x16RunSteps @options
 $steps = $job.Steps

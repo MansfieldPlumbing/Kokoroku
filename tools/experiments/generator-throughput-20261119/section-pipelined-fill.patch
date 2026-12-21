@@ -1,0 +1,128 @@
+diff --git a/Invoke-HexagonDevelopment.ps1 b/Invoke-HexagonDevelopment.ps1
+index 2310716..93ef24f 100644
+--- a/Invoke-HexagonDevelopment.ps1
++++ b/Invoke-HexagonDevelopment.ps1
+@@ -816,9 +816,11 @@ function Group-HexagonPackets {
+         foreach ($step in $run) {
+             $class = $script:PacketClasses[$step.Op]; $regs = Get-HexagonStepRegisters $step
+             $at = 0
+-            $early = $Latency -and $class.Kind -in 'Mpy','Shift'
++            $early = $Latency -and $class.Kind -in 'Mpy','Shift'
++            # Schedule search only: KOKORO_GAP_EARLY and KOKORO_GAP_LATE override the gaps (2 and 1).
++            $gapEarly = if ($env:KOKORO_GAP_EARLY) { [int]$env:KOKORO_GAP_EARLY } else { 2 }; $gapLate = if ($env:KOKORO_GAP_LATE) { [int]$env:KOKORO_GAP_LATE } else { 1 }
+             foreach ($r in $regs.Reads) { if ($lastWrite.ContainsKey($r)) {
+-                $gap = if ($early -and $r -like 'v*' -and $r -notin $regs.Writes -and $lastVector.ContainsKey($r)) { 2 } else { 1 }
++                $gap = if ($early -and $r -like 'v*' -and $r -notin $regs.Writes -and $lastVector.ContainsKey($r)) { $gapEarly } elseif ($Latency -and $r -like 'v*' -and $lastVector.ContainsKey($r)) { $gapLate } else { 1 }
+                 $at = [Math]::Max($at, $lastWrite[$r] + $gap) } }
+             foreach ($r in $regs.Writes) {
+                 if ($lastWrite.ContainsKey($r)) { $at = [Math]::Max($at, $lastWrite[$r] + 1) }
+diff --git a/src/jobs/Kokoro.Generator60x16Run.ps1 b/src/jobs/Kokoro.Generator60x16Run.ps1
+index b7bb161..286af71 100644
+--- a/src/jobs/Kokoro.Generator60x16Run.ps1
++++ b/src/jobs/Kokoro.Generator60x16Run.ps1
+@@ -1912,7 +1912,7 @@ function New-KokoroGenerator60x16RunSteps {
+     $bodies=[Collections.Generic.List[object]]::new()
+     for($section=0;$section -lt $sections.Count;$section++){
+     if($sections.Count -gt 1){ . $bind $section }
+-    $bodies.Add(@("body_turns$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurns$sfx" -ControllerContact:$ControllerContact))))
++    $bodies.Add(@("body_turns$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurns$sfx" -ControllerContact:$ControllerContact -Pipelined))))
+     if($AdaInMode -eq 'Constants'){
+         $bodies.Add(@("body_constant$sfx",@(New-KokoroAdaInConstantCoefficientsLoopSteps -Channels $Channels -Turns -LabelPrefix "turnsconstant$sfx")))
+     } else {
+@@ -1957,7 +1957,7 @@ function New-KokoroGenerator60x16RunSteps {
+         }
+         # Fill: source ring tile, conv-input tiles (high, low), K/M/S, count, mirror delta; the input ring is shared by the
+         # branches (stride 0). Combines: planes, target ring tile, record, count, residual source.
+-        if($sectionSchedule -eq 'Backward'){ $bodies.Add(@("body_turns_mirror$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -ControllerContact:$ControllerContact -MirrorDelta (-$ringBytes))))) }
++        if($sectionSchedule -eq 'Backward'){ $bodies.Add(@("body_turns_mirror$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -ControllerContact:$ControllerContact -Pipelined -MirrorDelta (-$ringBytes))))) }
+         $bodies.Add(@("body_combine_residual_separate$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidualseparate$sfx" -SeparateResidual))))
+         foreach($sharing in @(@('shared',0L),@('branch',$ringBytes))){
+             $bodies.Add((& $branchBodies "body_turnsB_$($sharing[0])$sfx" "body_turns$sfx" @($sharing[1],$fillBytes,$fillBytes,(6L*$kmsBytes),0L,0L)))
+diff --git a/src/kernels/Kokoro.AdaInSnakeTurns.ps1 b/src/kernels/Kokoro.AdaInSnakeTurns.ps1
+index 85ee222..a4c65b0 100644
+--- a/src/kernels/Kokoro.AdaInSnakeTurns.ps1
++++ b/src/kernels/Kokoro.AdaInSnakeTurns.ps1
+@@ -24,7 +24,10 @@ function New-KokoroAdaInSnakeTurnsSteps {
+     # with the Q31 multiply used for K * x; v = 0 leaves K and M exactly the base values. r16 is saved and restored.
+     # -MirrorDelta: nonzero, every output vector is also stored at its address plus this byte delta (the guard copy of a
+     # ring's last tiles). With either option r16 to r18 are saved and restored.
+-    param([ValidateSet(128,256)][int]$Channels=128,[ValidateSet(22,24)][int]$TurnsBits=24,[string]$LabelPrefix='adainsnaketurns',[switch]$NoReturn,[switch]$ControllerContact,[long]$MirrorDelta=0,[switch]$HighPlaneOnly)
++    param([ValidateSet(128,256)][int]$Channels=128,[ValidateSet(22,24)][int]$TurnsBits=24,[string]$LabelPrefix='adainsnaketurns',[switch]$NoReturn,[switch]$ControllerContact,[long]$MirrorDelta=0,[switch]$HighPlaneOnly,
++        # -Pipelined: each tile's 16 row pairs per channel block run straight-line, a new row pair starting every quarter of
++        # the chain, so four are in flight at different phases (bank = row pair mod 4); same instructions per row pair.
++        [switch]$Pipelined)
+     $frame = $ControllerContact -or $MirrorDelta -ne 0
+     if ($frame -and $NoReturn) { throw 'The controller contact and mirrored stores restore r16 to r18 on return.' }
+     # Shift registers: fraction of both rows (right, QT-16) and (1-cos)/(2 pi)
+@@ -76,8 +79,10 @@ function New-KokoroAdaInSnakeTurnsSteps {
+             }
+         }
+         $width=4
++        if (-not $Pipelined) {
+         $s.Add(@{Op='imm';d=14;i=(16/$width)})
+         $s.Add(@{Op='loop0-r';s=14;Label=$pair}); $s.Add(@{Op='label';Name=$pair})
++        }
+         $innerStart=$s.Count
+         $s.Add(@{Op='vload';d=0;s=5;Offset=0})
+         $s.Add(@{Op='vxor';d=0;s=0;t=31})                       # signed halfwords
+@@ -119,7 +124,48 @@ function New-KokoroAdaInSnakeTurnsSteps {
+             if ($MirrorDelta) { $s.Add(@{Op='add';d=17;s=13;t=18}); $s.Add(@{Op='vstore';s=17;t=10;Offset=0}) }
+         }
+         # Generate the original row-pair operations once, then schedule four independent inputs.
+-        if($width -eq 4){
++        if($Pipelined){
++            $body=@($s.GetRange($innerStart,$s.Count-$innerStart))
++            $s.RemoveRange($innerStart,$body.Count)
++            $map=0,1,2,2,0,1,3,4,1,3,1,3,2
++            $banks=@(@(2,0,3,1,4),@(5,6,9,7,8),@(12,10,13,11,17),@(20,18,21,19,30))
++            # One row pair's operations on bank b; the 128-channel rounding constant goes in the bank's fifth register,
++            # free once the output is saturated.
++            $one={param([int]$b)
++                $out=[Collections.Generic.List[hashtable]]::new()
++                foreach($step in $body){
++                    if($LabelPrefix -notlike '*_c256' -and $step.Op -eq 'vand' -and $step.t -eq 29){
++                        $t=$banks[$b][4]
++                        $out.Add(@{Op='vasr-h';d=$t;s=28;t=11}); $out.Add(@{Op='vasr-h';d=$t;s=$t;t=10})
++                        $v=$banks[$b][$map[10]]; $out.Add(@{Op='vadd-h-sat';d=$v;s=$v;t=$t})
++                    }
++                    $copy=$step.Clone()
++                    if($step.Op -ne 'add'){
++                        $fields=switch -Regex ($step.Op){ '^vload$' { 'd'; break } '^vstore$' { 't'; break } '^vabs|^vasl-|^vasr-|^vlsr-' { 'd';'s'; break } default {'d';'s';'t'} }
++                        foreach($field in $fields){ $v=$step[$field]; if($v -lt $map.Count){$copy[$field]=$banks[$b][$map[$v]]} }
++                    }
++                    $out.Add($copy)
++                }
++                ,$out.ToArray() }
++            $chains=@(for($v=0;$v -lt 16;$v++){ ,(& $one ($v % 4)) })
++            $n=$chains[0].Count; $skew=[int][math]::Ceiling($n/4)
++            # Program order by start time: row pair v's k-th operation at v * skew + k. Each base pointer moves on by
++            # 512 after its fourth use, so every offset is 0..3 vectors.
++            $order=@(for($v=0;$v -lt 16;$v++){ for($k=0;$k -lt $n;$k++){ [pscustomobject]@{T=$v*$skew+$k;V=$v;K=$k} } }) | Sort-Object T,V
++            $uses=@{}
++            foreach($o in $order){
++                $step=$chains[$o.V][$o.K].Clone()
++                $base=$null
++                # With mirrored stores the guard copy's address is computed from the same base right after its store, so that
++                # base moves on after the address, and the guard store at r17 takes the same vector offset.
++                if($step.Op -in 'vload','vstore' -and $step.s -in 5,6,13){ $step.Offset=[long]$step.Offset+128*($o.V % 4); if(-not $MirrorDelta -or $step.Op -eq 'vload'){ $base=$step.s } }
++                if($step.Op -eq 'vstore' -and $step.s -eq 17){ $step.Offset=[long]$step.Offset+128*($o.V % 4) }
++                if($step.Op -eq 'add' -and $step.s -in 6,13){ $base=$step.s }
++                $s.Add($step)
++                if($null -ne $base){ $uses[$base]=1+$(if($uses.ContainsKey($base)){$uses[$base]}else{0}); if($uses[$base] % 4 -eq 0){ $s.Add(@{Op='addi';d=$base;s=$base;i=512}) } }
++            }
++        }
++        elseif($width -eq 4){
+             $body=$s.GetRange($innerStart,$s.Count-$innerStart)
+             $s.RemoveRange($innerStart,$body.Count)
+             # Each column names one temporary in a row pair. The two later pairs reuse
+@@ -157,8 +203,10 @@ function New-KokoroAdaInSnakeTurnsSteps {
+                 }
+             }
+         }
++        if (-not $Pipelined) {
+         $s.Add(@{Op='addi';d=5;s=5;i=(128*$width)}); $s.Add(@{Op='addi';d=6;s=6;i=(128*$width)}); $s.Add(@{Op='addi';d=13;s=13;i=(128*$width)})
+         $s.Add(@{Op='endloop0'})
++        }
+         $s.Add(@{Op='addi';d=5;s=5;i=($Channels*64-2048)}); $s.Add(@{Op='addi';d=6;s=6;i=($Channels*64-2048)}); $s.Add(@{Op='addi';d=13;s=13;i=($Channels*64-2048)})
+         $s.Add(@{Op='addi';d=15;s=15;i=-1})
+         $s.Add(@{Op='imm';d=14;i=0}); $s.Add(@{Op='gtu';d=0;s=15;t=14})

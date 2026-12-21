@@ -164,3 +164,4 @@ Two options on two local branches, neither used by the shipping or baseline voic
 
 Both come from `heart-baseline` and touch different parts of Kokoroku.ps1, except the compile script's list of classes.
 - 2026-12-20: README now has the full build-and-run steps and a phone table. SM8635 (4 MiB VTCM) is not supported yet: the generator needs 7.6 MiB, and it must stay the same depth-first generator (AGENTS.md).
+- 2026-12-20: The phone makes each passage's generator coefficients itself (StudentGeneratorStyle, compiled by PSC; Open-KokorokuGeneratorStyle). Same PCM bytes as PC-prepared on 'Yes, of course.' and Alice chapter 1. -PreparedOnPc keeps the old path. The kernel DLL is not yet in assets/ parts.
