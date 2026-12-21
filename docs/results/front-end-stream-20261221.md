@@ -15,9 +15,17 @@ its start, 3 % at 16, 1 % at 32, 0.1 % at 64. What it does to the field, over 98
 | **32** | **16** | **0.3 to 0.4 %** | **0.9 %** | **4 %** | **1.5x** |
 | 32 | 32 | 0.1 % | 0.2 % | 1 % | 2x |
 
-In place, off by default: set `Ahead = 16` on the decoder's `Text`. Blocks are counted from the start of the text, so where the text
-is cut changes nothing: sounds finished before a cut were identical with and without the rest in 9 of 9 tries. The most it waits
-for is 32 + 16 + 6 sounds. Still to do: the forward pass begins afresh at each call, so it needs its state handed in and out.
+In place, off by default: set `Ahead = 16` on the decoder's `Text`. Or feed the text in pieces as it comes:
+
+```powershell
+$stream = New-StudentTextStream $decoder.Text
+$numbers = Step-StudentTextStream $stream $tokens        # 512 for each token now finished, often none
+$numbers = Step-StudentTextStream $stream @() -End       # the rest
+```
+
+The forward pass hands its state from piece to piece, and blocks are counted from the start of the text, so where it is cut changes
+nothing: texts of 1 to 700 sounds cut 42 ways, down to one sound at a time, gave the whole text's numbers to the last bit. The most
+it waits for is 32 + 16 + 6 sounds. Today's timing, pitch and voice row still work a passage at a time.
 
 ## The agreed 3-second level does not suit the decoder
 

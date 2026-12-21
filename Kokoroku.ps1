@@ -2458,11 +2458,13 @@ class StudentTextOperation {
     }
 
     # One direction. The gates read the token's 512 numbers and the 256 cells' last outputs side by side. trace, when it
-    # has room, keeps the 1,024 gate sums of each token and the outputs each step began with.
-    static [void] Recur([float[]] $source, [int] $count, [float[]] $weights, [int] $rank, [float[]] $bias, [int] $direction, [float[]] $output, [float[]] $trace, [float[]] $before) {
+    # has room, keeps the 1,024 gate sums of each token and the outputs each step began with. carry, when it has room, holds
+    # the 256 last outputs and the 256 cells: the pass goes on from them and leaves its own there for the next piece.
+    static [void] Recur([float[]] $source, [int] $count, [float[]] $weights, [int] $rank, [float[]] $bias, [int] $direction, [float[]] $output, [float[]] $trace, [float[]] $before, [float[]] $carry) {
         [float[]] $gates = [float[]]::new(1024)
         [float[]] $inputs = [float[]]::new(768)
         [float[]] $cell = [float[]]::new(256)
+        if ($carry.Length -gt 0) { [Array]::Copy($carry, 0, $inputs, 512, 256); [Array]::Copy($carry, 256, $cell, 0, 256) }
         [System.Runtime.Intrinsics.Vector512[float]] $one = [System.Runtime.Intrinsics.Vector512]::Create([float]1)
         [System.Runtime.Intrinsics.Vector512[float]] $two = [System.Runtime.Intrinsics.Vector512]::Create([float]2)
         [float[]] $middle = [float[]]::new([Math]::Max(1, $rank))
@@ -2487,6 +2489,7 @@ class StudentTextOperation {
                 [System.Runtime.Intrinsics.Vector512]::CopyTo($held, $output, 512 * $t + 256 * $direction + $c)
             }
         }
+        if ($carry.Length -gt 0) { [Array]::Copy($inputs, 512, $carry, 0, 256); [Array]::Copy($cell, 0, $carry, 256, 256) }
     }
 
     # Half precision as stored, in little-endian pairs. Finite values only. PSC does not yet convert System.Half.
@@ -2529,26 +2532,58 @@ function Read-StudentText([type] $Kernel, [byte[]] $Bytes) {
     [pscustomobject]@{ Kernel = $Kernel; Ahead = 0; Block = 32; Symbols = $symbols; Ranks = $ranks; Table = $blocks[0]; Gain = $blocks[1]; Shift = $blocks[2]; Weights = $blocks[3, 5, 7, 9]; Bias = $blocks[4, 6, 8, 10] }
 }
 
-# 512 numbers for each token. Half of them come from a pass that reads backward from the end of the text. With Ahead above 0 no end
-# is needed: tokens are read in blocks counted from the start, each by a pass that begins Ahead tokens past it. A token's numbers
-# then depend on nothing later than its block's end, Ahead, and the 6 the windows see, so text that is still to come changes none
-# of them. 16 ahead moves the field by about 0.3 % on Alice (docs/results/front-end-stream-20261221.md). 0 is the whole pass.
-function Get-StudentTextNumbers($Text, [int[]] $Tokens) {
-    $count = $Tokens.Length; $rows = [int[]]::new($count); $none = [float[]]::new(0); $make = $Text.Kernel
-    for ($i = 0; $i -lt $count; $i++) { $rows[$i] = [Array]::IndexOf($Text.Symbols, $Tokens[$i]); if ($rows[$i] -lt 0) { throw "FAIL_INSUFFICIENT_DATA at token $i (id $($Tokens[$i])): the small text encoder has no row for it" } }
+# What the three windows make of each token. A window reads two tokens on each side, so the three read six.
+function Get-StudentTextWindows($Text, [int[]] $Tokens, [int] $First = 0) {
+    $count = $Tokens.Length; $rows = [int[]]::new($count); $make = $Text.Kernel
+    for ($i = 0; $i -lt $count; $i++) { $rows[$i] = [Array]::IndexOf($Text.Symbols, $Tokens[$i]); if ($rows[$i] -lt 0) { throw "FAIL_INSUFFICIENT_DATA at token $($First + $i) (id $($Tokens[$i])): the small text encoder has no row for it" } }
     $x = $make::Look($rows, $Text.Table, $Text.Symbols.Length); $make::Normalize($x, $count, $Text.Gain, $Text.Shift, 0)
     foreach ($i in 0, 1) { $x = $make::Window($x, $count, $Text.Weights[$i], $Text.Ranks[$i], $Text.Bias[$i], 0); $make::Normalize($x, $count, $Text.Gain, $Text.Shift, $i + 1) }
+    , $x
+}
+
+# 512 numbers for each token. Half of them come from a pass that reads backward from the end of the text. With Ahead above 0 no end
+# is needed, and the text is one stream (Step-StudentTextStream). 16 ahead moves the field by about 0.3 % on Alice
+# (docs/results/front-end-stream-20261221.md). 0 is the whole pass.
+function Get-StudentTextNumbers($Text, [int[]] $Tokens) {
+    if ($Text.Ahead -gt 0) { return , (Step-StudentTextStream (New-StudentTextStream $Text) $Tokens -End) }
+    $count = $Tokens.Length; $none = [float[]]::new(0); $make = $Text.Kernel; $x = Get-StudentTextWindows $Text $Tokens
     $numbers = [float[]]::new(512 * $count); $back = [float[]]::new(2048); [Array]::Copy($Text.Bias[3], 0, $back, 1024, 1024)
-    $make::Recur($x, $count, $Text.Weights[2], $Text.Ranks[2], $Text.Bias[2], 0, $numbers, $none, $none)
-    if ($Text.Ahead -le 0) { $make::Recur($x, $count, $Text.Weights[3], $Text.Ranks[3], $back, 1, $numbers, $none, $none) }
-    else {
-        for ($from = 0; $from -lt $count; $from += $Text.Block) {
-            $own = [Math]::Min($Text.Block, $count - $from); $n = [Math]::Min($count - $from, $own + $Text.Ahead)
-            $part = [float[]]::new(512 * ($n + 4)); [Array]::Copy($x, 512 * ($from + 2), $part, 1024, 512 * $n); $made = [float[]]::new(512 * $n)
-            $make::Recur($part, $n, $Text.Weights[3], $Text.Ranks[3], $back, 1, $made, $none, $none)
-            for ($t = 0; $t -lt $own; $t++) { [Array]::Copy($made, 512 * $t + 256, $numbers, 512 * ($from + $t) + 256, 256) }
-        }
+    $make::Recur($x, $count, $Text.Weights[2], $Text.Ranks[2], $Text.Bias[2], 0, $numbers, $none, $none, $none)
+    $make::Recur($x, $count, $Text.Weights[3], $Text.Ranks[3], $back, 1, $numbers, $none, $none, $none)
+    , $numbers
+}
+
+# Text that arrives in pieces of any size, as one text. Tokens are finished in blocks counted from the start: the forward pass goes on
+# from where it was, and each block has a backward pass of its own that begins Ahead tokens past it. So a finished token never
+# changes, and where the pieces are cut changes nothing. What is kept does not grow with the text.
+function New-StudentTextStream($Text) {
+    $back = [float[]]::new(2048); [Array]::Copy($Text.Bias[3], 0, $back, 1024, 1024); $ahead = $Text.Ahead -gt 0 ? $Text.Ahead : 16
+    # Made is how many tokens are finished. Held begins at token From, six before the first whose windows are still to come.
+    [pscustomobject]@{ Text = $Text; Ahead = $ahead; Block = $Text.Block; Back = $back; Carry = [float[]]::new(512); Made = 0
+        Held = [Collections.Generic.List[int]]::new(); From = 0; Seen = 0; Windows = [Collections.Generic.List[float[]]]::new(); Ended = $false }
+}
+
+# Takes the next tokens and gives 512 numbers for each token that is now finished, which may be none. End says no more will come.
+function Step-StudentTextStream($Stream, [int[]] $Tokens, [switch] $End) {
+    if ($Stream.Ended) { throw 'The text has ended.' }
+    $text = $Stream.Text; $make = $text.Kernel; $none = [float[]]::new(0); foreach ($token in $Tokens) { $Stream.Held.Add($token) }
+    # Windows, for every token whose six to the right are here. Seen counts them, and Windows keeps those not finished yet.
+    $here = $Stream.From + $Stream.Held.Count; $sure = $End ? $here : $here - 6
+    if ($sure -gt $Stream.Seen -and ($End -or $sure - $Stream.Made -ge $Stream.Block + $Stream.Ahead)) {
+        $x = Get-StudentTextWindows $text $Stream.Held.ToArray() $Stream.From
+        for ($t = $Stream.Seen; $t -lt $sure; $t++) { $one = [float[]]::new(512); [Array]::Copy($x, 512 * ($t - $Stream.From + 2), $one, 0, 512); $Stream.Windows.Add($one) }
+        $Stream.Seen = $sure; $keep = [Math]::Max($Stream.From, $sure - 6); $Stream.Held.RemoveRange(0, $keep - $Stream.From); $Stream.From = $keep
     }
+    $ready = $Stream.Windows.Count; $blocks = $End ? [int][Math]::Ceiling($ready / $Stream.Block) : [int][Math]::Max(0, [Math]::Floor(($ready - $Stream.Ahead) / $Stream.Block))
+    $done = [Math]::Min($ready, $blocks * $Stream.Block); $numbers = [float[]]::new(512 * $done)
+    for ($from = 0; $from -lt $done; $from += $Stream.Block) {
+        $own = [Math]::Min($Stream.Block, $ready - $from); $n = [Math]::Min($ready - $from, $own + $Stream.Ahead)
+        $part = [float[]]::new(512 * ($n + 4)); for ($t = 0; $t -lt $n; $t++) { [Array]::Copy($Stream.Windows[$from + $t], 0, $part, 512 * ($t + 2), 512) }; $made = [float[]]::new(512 * $n)
+        $make::Recur($part, $n, $text.Weights[3], $text.Ranks[3], $Stream.Back, 1, $made, $none, $none, $none)
+        $make::Recur($part, $own, $text.Weights[2], $text.Ranks[2], $text.Bias[2], 0, $made, $none, $none, $Stream.Carry)
+        [Array]::Copy($made, 0, $numbers, 512 * $from, 512 * $own)
+    }
+    $Stream.Windows.RemoveRange(0, $done); $Stream.Made += $done; $Stream.Ended = [bool]$End
     , $numbers
 }
 
