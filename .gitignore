@@ -11,6 +11,7 @@
 *.npy
 *.npz
 *.wav
+!/student/gestures/*.wav
 *.log
 
 # Preserved training data, kept outside build/ so build cleanup cannot remove it; verify against the unit-bank
