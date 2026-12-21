@@ -94,7 +94,47 @@ for ten words near the entry point, and the same ten differ for the one-pass bui
 **The branch brigade does not help here.** HMX and the workers overlap, but waiting on DMA grows from 5.9 to 8.9 ms and
 the 256-channel section stays at 28.7 ms. Its weight traffic, 647 MB a window, is now the limit.
 
+## Loading the 256-channel weights fewer times (on paper, nothing built)
+
+Every block runs all six stages, so it streams all 18 weight sets, 8,257,536 bytes, and a set serves only one block. A
+window has 78 blocks of 4 tiles. In one-pass mode three buffers are larger than the schedule needs:
+
+- The low-byte convolution inputs and history are never read.
+- A stage buffer is read only by the next fill of the same block, so one buffer of one block per branch can serve all
+  three pairs. Today it is three rings of two blocks.
+- A level is read back one tile, so it needs a block plus one tile, not two blocks. That means carrying one tile per
+  level instead of ring addressing.
+
+VTCM bytes, against the 7,602,176 granted:
+
+| | 4 tiles, now | 4 tiles, kernel 3 resident | 8 tiles | 8 tiles, kernel 3 resident |
+| --- | ---: | ---: | ---: | ---: |
+| HMX output planes | 786,432 | 786,432 | 1,048,576 | 1,048,576 |
+| Convolution inputs | 589,824 | 294,912 | 491,520 | 491,520 |
+| Saved history | 1,179,648 | 589,824 | 589,824 | 589,824 |
+| Input ring | 131,072 | 131,072 | 262,144 | 262,144 |
+| Level rings | 1,179,648 | 1,179,648 | 1,327,104 | 1,327,104 |
+| Stage buffer | 1,179,648 | 196,608 | 393,216 | 393,216 |
+| Mean | 65,536 | 65,536 | 131,072 | 131,072 |
+| K/M/S, moments, alignment (rounded up) | 131,072 | 131,072 | 131,072 | 131,072 |
+| Records | 589,824 | 589,824 | 589,824 | 589,824 |
+| Weights | 1,376,256 | 2,359,296 | 1,376,256 | 2,359,296 |
+| **Total** | 7,208,960 | 6,324,224 | 6,340,608 | 7,323,648 |
+| **Weights moved per window** | 644 MB | 563 MB | 322 MB | 287 MB |
+
+- The 4-tile resident column keeps the level rings. The 8-tile columns hold planes for two branches at a time, which
+  needs the brigade's order: a branch is combined while the next one convolves. Two branches of 8 tiles are exactly
+  1 MiB, the limit the layout enforces for planes.
+- The resident columns assume kernel 3 is loaded once per span, nine spans a window. Page placement is not checked: HMX
+  reads may not cross a VTCM page, and the last column leaves only 278,528 bytes.
+- **A smaller weight format is not a candidate.** Weights are already one byte. Fewer bits would change the audio.
+- **Work order.** The generator stays depth-first and keeps its arithmetic. A block becomes 256 rows instead of 128.
+
+**Recommendation: 8 tiles with the brigade first,** then kernel 3 resident if it places. Halving the weight traffic is
+the larger step, and the brigade's gain was lost to exactly that wait. HMX itself is 12.5 ms of the section's 28.3 ms, so
+that is the floor for this step. The test: identical PCM, and DMA waiting clearly under today's 5.9 ms.
+
 ## Next
 
-- **256-channel section:** load its weights fewer times per window, then try the brigade again.
+- **256-channel section:** blocks of 8 tiles with the brigade, as budgeted above.
 - **128-channel section, 64 rows per crouton.** Halves its matrix passes. A worker's unit of work becomes 64 rows.
