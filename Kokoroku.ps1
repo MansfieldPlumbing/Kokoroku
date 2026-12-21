@@ -3660,7 +3660,8 @@ function Open-KokorokuGeneratorStyle($System, [byte[]] $Tables, [switch] $Interp
 }
 # One passage's 110,592 bytes of K/M/S, for its voice row and pitch.
 function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]] $Pitch) {
-    $Style.Kernel::Coefficients($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $Style.Steps, $Style.Levels, $VoiceRow, $Pitch)
+    # The comma keeps the kernel's byte[] whole: the pipeline would otherwise unroll it into an object[] of 110,592 boxed bytes.
+    return , ($Style.Kernel::Coefficients($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $Style.Steps, $Style.Levels, $VoiceRow, $Pitch))
 }
 
 function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}) {

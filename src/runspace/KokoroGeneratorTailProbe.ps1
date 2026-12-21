@@ -688,7 +688,7 @@ try {
                 try {
                     $watch = [Diagnostics.Stopwatch]::StartNew(); [Buffer]::BlockCopy($Blank, 0, $job.Target, 0, $Blank.Length)
                     $made = Invoke-KokorokuStages $system $job.Text; $kernel::PackHeart($made.Field, $made.F0, $Scales, $job.Target, 0)
-                    if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style $made.F0 }
+                    if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style $made.F0 ; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
                     $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.Ms = $watch.Elapsed.TotalMilliseconds
                 } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $job.Done.Set() }
             }
