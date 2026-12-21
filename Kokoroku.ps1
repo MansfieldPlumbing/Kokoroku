@@ -3688,8 +3688,8 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
                 $stem = $stem.Replace("'", ''); $plain = $stem.Length -gt 1; foreach ($c in $stem.ToCharArray()) { if ($c -lt [char]97 -or $c -gt [char]122) { $plain = $false } }
                 if ($plain) {
                     $alone = @($inner.Invoke("$stem.").Tokens.Where({ $_.Word -ceq $stem }))[0]; $cut = $lead ? -1 : $lower.IndexOfAny([char[]](39, 0x2019)); $sound = $alone -and $alone.PronunciationSource -cnotin 'Phonics', 'Spelled', 'Acronym' ? [string]$alone.Pron : $Learned.Read($stem)
-                    # One consonant before the mark, as in B'Elanna: what follows the mark is a syllable of its own, so its vowel is not swallowed, and it keeps some weight beside the main stress.
-                    if ($cut -eq 1 -and $stem.Length -gt 3 -and 'aeiou'.IndexOf($stem[1]) -ge 0 -and $sound.Length -gt 2 -and 'əɪᵻ'.IndexOf($sound[1]) -ge 0) { $sound = $sound.Substring(0, 1) + 'ˌ' + 'æɛɪɑʌ'['aeiou'.IndexOf($stem[1])] + $sound.Substring(2) }
+                    # One consonant before the mark, as in B'Elanna: what follows the mark begins the word, so the first part is quick and weak and the open a after it is the one in father: buh-LAHN-uh.
+                    if ($cut -eq 1 -and $stem.Length -gt 3 -and 'aeiou'.IndexOf($stem[1]) -ge 0 -and $sound.Length -gt 2 -and 'əɪᵻ'.IndexOf($sound[1]) -ge 0) { $sound = $sound.Substring(0, 1) + 'ə' + $sound.Substring(2).Replace('ˈæ', 'ˈɑ') }
                     $spoken = $lead + $sound; if ($owned) { $spoken = $Kernel::Ending($spoken, 'S') }
                     if (([string]$result.KokoroPhones).Substring($token.EmissionStart, $was.Length) -cne $was) { continue }
                     $built.Add([pscustomobject]@{ Word = $token.Word; Was = $was; Spoken = $spoken; Parts = $null; Why = $Learned.Why($stem) }); $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = 'Apostrophe'; continue
@@ -4515,6 +4515,67 @@ function Set-StudentRests([string] $Phones, [int[]] $Durations) {
         $least = $end ? ($quote ? 26 : 18) : $break ? 12 : $quote ? 10 : 0
         if ($i -gt 0 -and $j -lt $Phones.Length -and $rest -lt $least) { $Durations[$at + 1] += $least - $rest }
         $i = $j
+    }
+}
+
+# How a question ends. One that asks for yes or no turns up at the end: "Is it safe?", "You left it there?", "No?". One that asks
+# for something else, or offers a choice, falls like a statement: "Where is it?", "Is it red or blue?". The voice's own tables
+# hardly tell a question from a statement, so this is a rule and not a reading of them. It needs the sentence and no more.
+class StudentQuestion {
+    StudentQuestion() {}
+    [string] $Text            # its words
+    [string] $Ends            # Rises or Falls
+    [string] $Because
+    [int] $From = -1          # the last stressed sound, where the turn begins, and the sound it ends on, counted in phones
+    [int] $To = -1
+}
+function Find-StudentQuestions($Read) {
+    $phones = [string]$Read.KokoroPhones; $from = 0; $inside = $false; $since = 0; $clause = 0
+    $asks = 'what where when why who whom whose which how'.Split(' '); $yes = 'is are am was were do does did can could will would shall should may might must have has had isn''t aren''t wasn''t weren''t don''t doesn''t didn''t can''t couldn''t won''t wouldn''t shan''t shouldn''t mightn''t mustn''t haven''t hasn''t hadn''t ain''t'.Split(' '); $lead = 'and but so then well oh now or for yet because tell me please no yes'.Split(' '); $small = 'to in at from by with of on about'.Split(' ')
+    # What is said and what is told are two sentences, even in one: "Do you know," said Alice, "the way out?" asks what Alice asks.
+    $told = [Collections.Generic.List[object]]::new(); $quoted = [Collections.Generic.List[object]]::new()
+    $tokens = @($Read.Tokens.Where({ $_.Pron -and [string]$_.Word -cmatch '[\p{L}\p{N}]' }))
+    for ($k = 0; $k -le $tokens.Count; $k++) {
+        $at = $k -lt $tokens.Count ? $phones.IndexOf([string]$tokens[$k].Pron, $from, [StringComparison]::Ordinal) : $phones.Length; if ($at -lt 0) { continue }; $new = $false; $end = $false; $ended = $inside
+        for ($i = $from; $i -lt $at; $i++) {
+            $c = [int]$phones[$i]; if ($c -in 44, 59, 58, 0x2014) { $new = $true }; if ($c -in 33, 46, 0x2026) { $end = $true; $ended = $inside }
+            if ($c -eq 63) {
+                $end = $true; $ended = $inside; $said = $inside -and $quoted.Count ? $quoted : $told; if (!$said.Count) { continue }
+                $word = { param($n) if ($n -lt $said.Count) { $said[$n].Word } }; $ask = { param($n) $w = & $word $n; if ($w) { $w = $w -creplace "'(s|re|d|ll|ve)$", ''; if ($w -cin $asks) { $w } } }
+                $q = [StudentQuestion]@{ Text = $said.Word -join ' ' }; $n = 0; while ($n -lt $said.Count - 1 -and $said[$n].Word -cin $lead) { $n++ }; $starts = @($n) + @(for ($m = $n + 1; $m -lt $said.Count; $m++) { if ($said[$m].Opens) { $m } }); $tag = $starts[-1]
+                $or = $false; for ($m = $n + 1; $m -lt $said.Count - 1; $m++) { if ($said[$m].Word -ceq 'or') { $or = $true } }
+                $what = $null; foreach ($m in $starts) { while ($m -lt $said.Count - 1 -and $said[$m].Word -cin $lead) { $m++ }; $what = (& $ask $m) ?? ($said[$m].Word -cin $small ? (& $ask ($m + 1)) : (& $word $m) -ceq 'i' -and (& $word ($m + 1)) -ceq 'wonder' ? (& $ask ($m + 2)) : $null); if ($what) { break } }
+                if ($tag -gt $n -and $said[$tag].Word -cin $yes) { $q.Ends = 'Rises'; $q.Because = "ends on '$($said[$tag].Word)'" }
+                elseif ($or) { $q.Ends = 'Falls'; $q.Because = 'offers a choice' }
+                elseif ($said[$n].Word -cin $yes) { $q.Ends = 'Rises'; $q.Because = "opens with '$($said[$n].Word)'" }
+                elseif ($what) { $q.Ends = 'Falls'; $q.Because = "asks '$what'" }
+                else { $q.Ends = 'Rises'; $q.Because = 'a statement with a question mark' }
+                $least = [Math]::Max($since, $clause); $q.To = $from - 1; $q.From = [Math]::Max($least, $phones.LastIndexOf([char]0x2C8, $from - 1, $from - $since)); $q
+            }
+            if ($c -in 0x201C, 0x201D, 34) { $inside = $c -eq 0x201C -or ($c -eq 34 -and !$inside) }
+        }
+        if ($end) { $quoted.Clear(); if (!$ended) { $told.Clear() }; $since = $at; $clause = $at }
+        if ($k -eq $tokens.Count) { break }; if ($new) { $clause = $at }
+        $list = $inside ? $quoted : $told; $list.Add([pscustomobject]@{ Word = ([string]$tokens[$k].Word).Replace([char]0x2019, [char]39).ToLowerInvariant(); Opens = $new -and $list.Count -gt 0 }); $from = $at + ([string]$tokens[$k].Pron).Length
+    }
+}
+# Turns the pitch up from the last stressed sound of a rising question to its last voiced one: from just under the sentence's own
+# level to well over it. Sounds without a voice keep what they had. The voice normally fades here, and a turn in a faded voice is
+# not heard, so the level is held to the end as well. Set-StudentTurnTime gives a short last vowel the time a turn needs.
+function Set-StudentTurnTime([object[]] $Questions, [string] $Phones, [int[]] $Durations, [int] $Least = 10) {
+    foreach ($q in $Questions) {
+        if ($q.Ends -cne 'Rises') { continue }; $have = 0; $vowel = -1
+        for ($i = $q.From; $i -le $q.To; $i++) { if ('ptkfθsʃʧh '.IndexOf($Phones[$i]) -lt 0) { $have += $Durations[$i + 1] }; if ('AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($Phones[$i]) -ge 0) { $vowel = $i } }
+        if ($vowel -ge 0 -and $have -lt $Least) { $Durations[$vowel + 1] += $Least - $have }
+    }
+}
+function Set-StudentRises([object[]] $Questions, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy, [double] $Low = 0.92, [double] $High = 1.4) {
+    foreach ($q in $Questions) {
+        if ($q.Ends -cne 'Rises') { continue }; $starts = [int[]]::new($Phones.Length + 1); $sum = 2 * $Durations[0]; for ($i = 0; $i -lt $Phones.Length; $i++) { $starts[$i] = $sum; $sum += 2 * $Durations[$i + 1] }; $starts[$Phones.Length] = $sum
+        $open = $q.From; while ($open -gt 0 -and '.!?'.IndexOf($Phones[$open - 1]) -lt 0) { $open-- }; $total = 0.0; $n = 0; for ($t = $starts[$open]; $t -lt $starts[$q.To + 1]; $t++) { if ($Pitch[$t] -gt 120) { $total += $Pitch[$t]; $n++ } }; if (!$n) { continue }; $level = $total / $n
+        $voiced = [Collections.Generic.List[int]]::new(); for ($i = $q.From; $i -le $q.To; $i++) { if ('ptkfθsʃʧh '.IndexOf($Phones[$i]) -lt 0) { for ($t = $starts[$i]; $t -lt $starts[$i + 1]; $t++) { $voiced.Add($t) } } }
+        if ($voiced.Count -lt 2) { continue }; $span = 0.85 * ($voiced[-1] - $voiced[0]); $loud = [Math]::Min(7, [Math]::Max(5.5, $Energy[$voiced[0]]))
+        foreach ($t in $voiced) { $x = [Math]::Min(1, ($t - $voiced[0]) / $span); $Energy[$t] = [Math]::Max($Energy[$t], $t -ge $voiced[-1] - 1 ? 3 : $loud - 1.5 * $x); $want = $level * $Low * [Math]::Pow($High / $Low, [Math]::Pow($x, 1.3)); $part = [Math]::Min(1, ($t - $voiced[0] + 1) / 3.0); $Pitch[$t] = (1 - $part) * $Pitch[$t] + $part * $want }
     }
 }
 
@@ -5372,6 +5433,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
     elseif ($ours) { $table = Use-KokorokuPart $System "Timing:$($choose.Timing)" { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { Set-StudentRests ([string]$read.KokoroPhones) $durations } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { Set-StudentTurnTime $questions $phones $durations }
     if ($Hesitations) { Set-StudentHesitations $Hesitations.Asked $Hesitations.Kinds $read $durations $Hesitations.Seen }; & $lap 'Timing'
     if ($Measure) { return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations } }
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
@@ -5379,13 +5441,15 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
         $curves = $kernel::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }
         $ticks = [int]($curves.Length / 2); $pitch = [float[]]::new($ticks); $energy = [float[]]::new($ticks); [Array]::Copy($curves, 0, $pitch, 0, $ticks); [Array]::Copy($curves, $ticks, $energy, 0, $ticks)
     }
-    if ($choose.Pitch -ceq 'Steady') { $pitch = $split.Kernel::Smooth($pitch) }; if ($Hesitations) { Set-StudentClimbs $Hesitations.Asked.Where({ $_.At -ge 0 -and !$Hesitations.Done.Contains($_) }) $durations $pitch $energy; foreach ($h in $Hesitations.Asked) { if ($h.At -ge 0) { $null = $Hesitations.Done.Add($h) } } }; & $lap 'Pitch'
+    if ($choose.Pitch -ceq 'Steady') { $pitch = $split.Kernel::Smooth($pitch) }
+    if ($questions) { Set-StudentRises $questions $phones $durations $pitch $energy }
+    if ($Hesitations) { Set-StudentClimbs $Hesitations.Asked.Where({ $_.At -ge 0 -and !$Hesitations.Done.Contains($_) }) $durations $pitch $energy; foreach ($h in $Hesitations.Asked) { if ($h.At -ge 0) { $null = $Hesitations.Done.Add($h) } } }; & $lap 'Pitch'
     if ($decoder) { $field = Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy }
         elseif ($choose.Field -ceq 'Stock') { $field = [float[]](Invoke-KokorokuStock $System $phones $style $durations $pitch $energy).Features }
         elseif ($choose.Field -ceq 'Split') { $field = $split.Kernel::Play($tokens, $durations, $split.Kernel::Add($rows, $factors, $split.Rows), $pitch, $energy, $split.Steady, $split.Columns) }
         else { $field = $kernel::Predict($tokens, $durations, $kernel::Encode($rows, $factors, $model.Coefficients), $pitch, $energy, $model.Mean, $model.Scale, $model.Bias, $model.Indices, $model.Weights) }
     & $lap 'Field'
-    [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; F0 = $pitch; N = $energy; Field = $field; Style = $style; Unsupported = $unsupported }
+    [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; F0 = $pitch; N = $energy; Field = $field; Style = $style; Unsupported = $unsupported; Questions = $questions }
 }
 
 # Text to speech with everything that was decided on the way. Without Sound it stops before the generator.
@@ -5414,7 +5478,7 @@ function Invoke-KokorokuSpeech($System, [string] $Text, [bool] $Sound = $true, $
     $hash = { param($v) if ($null -ne $v) { $b = [byte[]]::new(4 * $v.Length); [Buffer]::BlockCopy($v, 0, $b, 0, $b.Length); [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b)) } }
     [pscustomobject]@{
         PSTypeName = 'Kokoroku.Speech'; Text = $Text; Phones = ($pieces.Phones -join ' '); Words = @(@($pieces).ForEach({ & $have $_ 'Words' })); Pronunciations = $said.ToArray(); Numbers = @(@($pieces).ForEach({ & $have $_ 'Numbers' }))
-        Gestures = @(if ($made.PSObject.Properties['Gestures']) { $made.Gestures }); Hesitations = @(if ($hesitations) { $hesitations.Asked }); Timing = $timing.ToArray(); Pitch = $made.F0; Energy = [float[]]@(@($pieces).ForEach({ $_.N })); Field = $made.Field; Style = $made.Style; Audio = $audio; Seconds = $made.F0.Length / 80
+        Gestures = @(if ($made.PSObject.Properties['Gestures']) { $made.Gestures }); Hesitations = @(if ($hesitations) { $hesitations.Asked }); Questions = @(@($pieces).ForEach({ $_.Questions })); Timing = $timing.ToArray(); Pitch = $made.F0; Energy = [float[]]@(@($pieces).ForEach({ $_.N })); Field = $made.Field; Style = $made.Style; Audio = $audio; Seconds = $made.F0.Length / 80
         Status = ($pieces | Measure-Object { $_.Unsupported.Length } -Sum).Sum ? 'PROVISIONAL_CONTEXT_BACKOFF' : 'PROVISIONAL_SUPPORTED'; Milliseconds = $clock
         Provenance = [pscustomobject]@{ Text = $Text; Hesitations = @(if ($hesitations) { $hesitations.Asked | Select-Object Kind, Word, Nth, Amount }); Composition = [ordered]@{} + $System.Composition; Source = $System.SourceSHA256; Package = $System.Manifest.Resources.Package.SHA256; Field = & $hash $made.Field; Audio = & $hash $audio }
     }
