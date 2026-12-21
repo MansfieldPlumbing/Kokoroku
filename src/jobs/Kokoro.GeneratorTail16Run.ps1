@@ -49,7 +49,7 @@ function Add-KokoroGeneratorTail16JobSteps {
         # Diagnosis: DMA the 16-bit logits (64-channel croutons) to DumpBase + DumpOffset after conv_post, then the
         # spectrum high and low planes ((tiles + 2) * 4096 bytes each, halo tiles included) after them.
         [int]$DumpBase=-1,[long]$DumpOffset=0,
-        [scriptblock]$EmitParallel)
+        [scriptblock]$BeforePcmBatch, [scriptblock]$EmitParallel)
     $layout=Get-KokoroGeneratorTail16Layout -Frames $Frames -BatchTiles $BatchTiles
     $tiles=$layout.Tiles; $batch=$BatchTiles; $reg=$layout.Regions
     if($EndTile -lt 0){ $EndTile=$tiles }
@@ -111,6 +111,7 @@ function Add-KokoroGeneratorTail16JobSteps {
     $haveTo=[math]::Max(0,$FirstTile-1); $haveFrom=$haveTo; $windowBase=$FirstTile-1
     for($startTile=$FirstTile;$startTile -lt $EndTile;$startTile+=$batch){
         $count=[math]::Min($batch,$EndTile-$startTile); $base=$startTile-1
+        if($BeforePcmBatch){ & $BeforePcmBatch $startTile ($startTile+$count) }
         # The spectrum the previous batch left from this base on moves to the window's front.
         $keep=[math]::Max($haveFrom,$base)
         if($haveTo -gt $keep -and $base -ne $windowBase){ for($plane=0;$plane -lt 2;$plane++){ & $copyVectors (& $spectrumAt $plane $keep $base) (& $spectrumAt $plane $keep $windowBase) (32*($haveTo-$keep)) } }

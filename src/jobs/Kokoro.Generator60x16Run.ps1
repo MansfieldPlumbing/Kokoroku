@@ -1725,7 +1725,18 @@ function New-KokoroGenerator60x16RunSteps {
         # The tail reads two tiles of halo each side (Add-KokoroGeneratorTail16JobSteps: conv_post and the spectrum).
         & $wsCheck 'Main128.Final' $span.Index 'Read' ([math]::Max(0,$t0-2)) ([math]::Min($tiles,$t1+2))
         & $mark 'Boundary' 'Tail'; & $sync
-        Add-KokoroGeneratorTail16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $Frames -InputBase 25 -InputOffset $finalOffset -WeightsBase 21 -WeightsOffset $tailWeightOffset -TablesBase 22 -TablesOffset $tailParameterOffset -PcmBase 23 -PcmOffset $pcmOffset -FirstTile $t0 -EndTile $t1 -LabelPrefix "t16r$t0"
+        # Keep the final partial batch and its spectrum halo. Test the next batch before issuing DMA.
+        $beforeBatch=$null
+        if($DocumentStream){
+            $beforeBatch={
+                param([int]$begin,[int]$end)
+                if($begin){ & $checkExtent 'document_tail_end' (160*$begin) }
+                $s.Add(@{Op='load';d=6;s=29;Offset=60})
+                & $imm 5 $end
+                $s.Add(@{Op='store';s=6;t=5;Offset=100})
+            }
+        }
+        Add-KokoroGeneratorTail16JobSteps -BeforePcmBatch $beforeBatch -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $Frames -InputBase 25 -InputOffset $finalOffset -WeightsBase 21 -WeightsOffset $tailWeightOffset -TablesBase 22 -TablesOffset $tailParameterOffset -PcmBase 23 -PcmOffset $pcmOffset -FirstTile $t0 -EndTile $t1 -LabelPrefix "t16r$t0"
         if($DocumentStream){$s.Add(@{Op='load';d=23;s=29;Offset=60})}
     }
     # Spans ($spans): per span the 256-channel front and section, then the 128-channel front, section and tail. A
@@ -1984,6 +1995,7 @@ function New-KokoroGenerator60x16RunSteps {
     }
     if($Tail){ . $tailSteps }
     }
+    if($DocumentStream){$s.Add(@{Op='label';Name='document_tail_end'}); $s.Add(@{Op='load';d=23;s=29;Offset=60})}
     if($ValidPcmSpans){$s.Add(@{Op='label';Name='valid_pcm_exit'})}
     if($DocumentStream){
         $s.Add(@{Op='load';d=4;s=29;Offset=52}); $s.Add(@{Op='imm';d=5;i=1})
