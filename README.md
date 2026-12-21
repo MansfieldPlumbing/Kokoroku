@@ -34,7 +34,7 @@ Kokoroku is an independent implementation of [Kokoro-82M](https://github.com/hex
 
 Its generator runs depth-first, keeping small activation windows close to the matrix hardware rather than materializing whole-utterance intermediate tensors. The result is a speech-generation engine written *for* the DSP, not a wrapper around a general-purpose inference runtime.
 
-**Measured on Snapdragon 8 Gen 2 (SM8550): 128× real-time DSP generator throughput today, 134–136× with the December 21 experimental build, and 107.6× end to end from text on a whole chapter**, with exact PCM equivalence to the project's integer layer-by-layer reference. No Adreno GPU is used. HMX is a dedicated matrix accelerator on the Hexagon DSP.
+**Measured on Snapdragon 8 Gen 2 (SM8550): 128× real-time DSP generator throughput today, 134–136× with the December 21 experimental build, and 107.6× end to end from text on a whole chapter**. Since November 20 the generator rounds activations between layers (approved by listening); every later build must reproduce that approved PCM byte for byte. The November 19 builds at 107–110× were exact to the project's integer layer-by-layer reference. No Adreno GPU is used. HMX is a dedicated matrix accelerator on the Hexagon DSP.
 
 > **Project status:** Active systems research and reproducible hardware experiments. This repository is not yet a turnkey Android TTS library or a polished end-user release.
 
