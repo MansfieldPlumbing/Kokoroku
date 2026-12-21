@@ -63,6 +63,33 @@ These are frontend-only aggregate throughput figures, not speedups relative to t
 
 The next research objective is independent procedural acoustic generation without repeatedly executing AdaIN and Snake. Nine-voice reference-derived harmonic/noise resynthesis has produced encouraging informal listening results, but the acoustic controls still depend on teacher PCM; replay is not independent generation. See the [December 15–16 consolidated generator handoff](student/heart-checkpoint/PROCEDURAL-GENERATOR-HANDOFF-20261216.md). The existing qualified generator and default execution paths are unchanged.
 
+## December 21 generator study
+
+A study toward a faster generator, with the shipping generator unchanged. Every candidate is an isolated patch under
+`tools/experiments/generator-throughput-20261119/` and must give the approved PCM byte for byte. On SM8550 the
+generator region went from about 91 ms to **86.5–87.8 ms** across three emitter changes that stack:
+
+| Change | What it does |
+| --- | --- |
+| `emitter-packet-classes` | The packer now knows every HVX operation's unit class, so more operations share a packet. |
+| `emitter-latency-model` | Multiplies and shifts wait two packets for a vector they read, as V73's pipeline requires. |
+| `section-pipelined-fill` | The activation fill keeps four vectors in flight at different stages, the method of the September R0Sub0 kernel that beat Hexagon Clang 2.2x. It reaches 13.06 packets per vector, the floor its 13 multiplies set. |
+
+What was found on the way:
+
+- **Five-unit packets.** A vector load or store also takes one of the four HVX units. The packer did not count that,
+  and the shipping generator holds 180 such packets, all in combine bodies. They still give the approved audio, but an
+  independent check with the pinned Hexagon assembler should decide them before a release. `emitter-unit-rule` fixes
+  the count.
+- **Cycles per packet is the next limit.** After pipelining, register-order stalls rose from 1.2 M to 7.0 M cycles. More
+  lanes in flight and more distinct registers are the next step.
+- **Testing uses real text.** Candidates are judged end to end on chosen text with `student/Invoke-HeartUtterance.ps1`,
+  such as a whole chapter, with the per-sentence levels. The old lighthouse fixture is retired.
+  `tools/Invoke-GeneratorTailProbe.ps1 -Silent` checks and times without playing.
+
+The emitter fixes are meant as reusable infrastructure for other models on Hexagon, not as fixes to one kernel. Details
+and every measurement: [generator study](docs/results/generator-150x-study-sm8550-20261221.md).
+
 ## What makes it different
 
 - **PowerShell is the development environment.** It reads the original `.pth` checkpoint, constructs typed instruction records, packs weights, and emits native Hexagon ELF code. No C/C++ compiler, LLVM, QNN, or ONNX Runtime is needed for the device generator path.

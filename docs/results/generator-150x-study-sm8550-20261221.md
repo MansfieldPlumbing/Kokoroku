@@ -401,3 +401,39 @@ latency-aware scheduler would use (for example multiplies `[9, 5, 5]`, shifts `[
 HVX forwarding). A scheduler that spaces dependent instructions and overlaps iterations (software pipelining) is
 aimed at that 1.2 cycles per packet: up to about 8 ms per worker if it reached 2.0, before also closing the packing gap
 to 13.
+
+## Unit rule, latency model and pipelined fill, 2026-12-21
+
+All on SM8550, lighthouse fixture, 13 warm runs a row, every run's PCM `44064819…` (the approved bytes). Region median:
+
+| Build (patch) | Fill packets per vector | Median ms |
+| --- | ---: | ---: |
+| `emitter-packet-classes` (control) | 17.25 | 89.17, 89.87 |
+| `emitter-unit-rule` (loads and stores count as HVX units) | 17.25 | 89.42, 90.18 |
+| same, fill packed four-wide | 16.75 | 89.37, 89.74 |
+| `emitter-latency-model` (multiply and shift readers wait 2 packets) | 17.25 | 88.69, 88.56, 88.29 |
+| `section-pipelined-fill` (on the latency model) | **13.06** | **86.53, 87.72, 87.77** |
+
+**Five-unit packets.** The four-wide fill failed PCM. Bisected to its first bad packet,
+`vload vxor vshuffe-h vmpyo-w-h-rnd`: LLVM's V73 itineraries give a vector load or store one of the four HVX units as
+well as its own load or store unit, so the packer must count them. `emitter-unit-rule` does; the four-wide fill then
+passes, but is not faster, so it stays a preserved specimen. The production generator holds 180 packets that ask for
+five units (all in combine bodies) and still gives the approved PCM. An independent assembler check (the pinned SDK
+`hexagon-llvm-mc`, not on this PC) should decide them before a release.
+
+**Pipelined fill.** September's R0Sub0 kernel beat Hexagon Clang 2.2x by keeping eight lanes in flight with staggered
+register lifetimes. `section-pipelined-fill` applies the same idea within today's registers: each tile's 16 vectors
+run straight-line, a new vector starts every quarter chain, four in flight at different phases. The fill reaches 13.06
+packets per vector, the floor its 13 multiplies set. Counters (ProfileTiming builds, three runs): lockstep HVX packets
+70.1 M to 62.9 M, but register-order stall cycles 1.2 M to 7.0 M, so lockstep time fell only 40.71 to 39.81 ms and
+worker fill 20.3–21.1 to 19.8–20.2 ms. The packet count is solved; cycles per packet is not.
+
+**Gap search** on the pipelined fill (multiply and shift gap, other vector gap): 2/1 87.77 ms, 3/1 89.89, 2/2 88.64. The
+default stays. Next: eight lanes and more distinct temporaries, so a waiting instruction has independent work behind it.
+
+**Packer bug fixed in passing:** `Group-HexagonPackets` grew the packet list by one when a step's earliest packet lay
+further ahead, which failed on straight-line code. It now grows until the packet exists.
+
+**Testing from now on.** Scott retired the lighthouse fixture (old fixed level table). Candidates are judged on chosen
+text end to end with `student/Invoke-HeartUtterance.ps1`, first Scott's story chapter 1 (571 s, approved PCM
+`456A288A…`). `tools/Invoke-GeneratorTailProbe.ps1 -Silent` checks and times without playing.

@@ -35,5 +35,8 @@
   "section-pack-main128-a8": "section-pack-round-a8",
   "section-main-a8-snake5": "section-pack-round-a8",
   "span-direct-pack": "output-pack-fused",
-  "source-direct-both": "base"
+  "source-direct-both": "base",
+  "emitter-unit-rule": "emitter-packet-classes",
+  "emitter-latency-model": "emitter-packet-classes",
+  "section-pipelined-fill": "emitter-latency-model"
 }

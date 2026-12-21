@@ -9,6 +9,16 @@
 - The Hexagon generator stays depth-first and is the same generator on every device. Do not change its schedule, arithmetic or layout to make room for a smaller chip, and do not swap in a layer-first or approximate generator.
 - Open work, 4 MiB VTCM phones such as the SM8635 (Hexagon v75, moto razr 2024+): the program loads, but the generator asks for 7.6 MiB of VTCM and the smallest layout from existing settings is 5.4 MiB. Support needs a 4 MiB layout of the same generator with identical audio, qualified against the PC, and only with Scott's go-ahead. `tools/Invoke-GeneratorTailProbe.ps1 -Soc SM8635` and `student/Invoke-HeartUtterance.ps1 -Soc SM8635` already target that chip.
 
+## Testing the generator
+
+- Judge a candidate on text Scott can choose, end to end: `student/Invoke-HeartUtterance.ps1 -Text ... -GeneratorAssembly ...` with a Kokoroku pair built from the current `Kokoroku.ps1`. A whole chapter covers every window length. Check its PCM against the control's before timing counts.
+- The lighthouse fixture is retired. Do not test against it or play it.
+- `tools/Invoke-GeneratorTailProbe.ps1` plays its PCM unless given `-Silent`. Pass `-Silent`, and `-ExpectedPcmSHA256` for anything that may change output, so wrong audio never reaches the speaker.
+- Keep experiments as patches in `tools/experiments/generator-throughput-20261119/` with `parents.json`. Do not promote one to the default without Scott. Bank every gain that stacks; keep an either/or as a preserved specimen.
+- The packer, scheduler and emitter are shared infrastructure, meant for other models on Hexagon. Fix them there, not in one kernel.
+- A vector load or store also occupies one of the four HVX units. The shipping generator has 180 packets that break this; restore an independent assembler check (the pinned `hexagon-llvm-mc`) before a release.
+- Results so far: `docs/results/generator-150x-study-sm8550-20261221.md`.
+
 ## Start with the actual checkout
 
 1. Check `git status --short --branch`, `git rev-parse --show-toplevel HEAD` and `git worktree list --porcelain`. Identify the requested branch, uncommitted work and existing assets before editing. Never assume the current directory, main and the latest working candidate coincide.
