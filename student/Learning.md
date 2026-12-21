@@ -50,12 +50,37 @@ The sealed part was opened once by mistake during the first run, with other sett
 
 The rules speak only where the lexicon has no entry and `StudentWordParts` finds no parts, because parts read better when there are any: on held-out words with plain parts, 53.5% exact against 40.7%. In 19 chapters (a private story and *Alice*), 176 of 29,665 words were read by rule, most of them names. The same chapters had 26 sentences the front end could not finish, and now have none.
 
-Known to be worse than before: "betrayal" and Alice's drawn-out "oop". A rule was proposed for each and answered InsufficientEvidence. "Chakotay" is closer but still wrong. The errors in the listed words themselves, such as "treasure", "toward" and "threshold", are untouched.
+Known to be worse than before: "betrayal" and Alice's drawn-out "oop". A rule was proposed for each and answered InsufficientEvidence. "Chakotay" is closer but still wrong. Errors in the listed words are dealt with below.
 
 ## Marks, and what a generator cannot use
 
 `Read-StudentMarks` reads quotation marks, left-out letters, possessives, brackets and shouted words before the words are read. Each becomes a `StudentMark` with what was written and where. `Used` is false when no later stage takes up its meaning. Emphasis is kept that way today: the words are said normally, and the mark waits for a generator that can use it. A dash and an ellipsis stay in what the front end hands over, and `Invoke-KokorokuStages` says them as a comma or a full stop because this voice's tables hold too little evidence for them. The front end says what is meant; what a generator can take is that generator's concern.
 
+## Listed words that were wrong
+
+`student/word-corrections.csv` holds 2,892 words, each with the reading of the stock Kokoro dictionary (Misaki) where Wiktionary gives the same one and the front end said something else. Differences of stress or of a weak vowel alone are left out. The reading comes from Misaki; Wiktionary's text is not copied. Every row names its witnesses.
+
+A private check against Oxford, on the 165 of these differences it lists: it sides with the correction 130 times, with the old reading 29 times and with neither 6 times. Words where it sides with the old reading are not corrected. Most of those 29 are two good readings, such as "era" and "almond".
+
+The WordNet readings match Wiktionary's on 22,868 of the 23,852 words both list. Too alike to be two witnesses, so they count as one.
+
+A word already in the table of retained readings takes its correction only when nothing in the sentence decides.
+
+Two mistakes were general, so they are sound laws and not rows: a d between vowels was flapped like a t ("freedom", "ready", "didn't"), and one-syllable words with u lost their stress to -ing and -ed ("tugging", "grunted").
+
+## Tried and not kept
+
+A description-length test for accepting rules, from an outside exploration, in place of three sigma. Each line keeps only the rules that pass, and their exceptions.
+
+| Test | Rules kept | Kept when sounds are shuffled | Unseen words right |
+|---|---|---|---|
+| No test beyond learning | 3,766 | 4,850 | 43.5% |
+| Three sigma | 1,211 | 588 | 37.1% |
+| Description length, 10 bits | 518 | 270 | 25.1% |
+| Description length, 20 bits | 328 | 167 | 23.1% |
+
+It throws away good rules as fast as chance ones, so the rules stay as they were and three sigma stays the mark of a truthy one.
+
 ## Sources and witnesses
 
-Two sources that copied from one another are one witness. No listed reading has been corrected by these rules yet. The bar for doing so is that the rules, WordNet and a third dictionary, used only as a private check, all go against it. Anything less stays InsufficientEvidence.
+Two sources that copied from one another are one witness. These rules have not corrected a listed reading by themselves.

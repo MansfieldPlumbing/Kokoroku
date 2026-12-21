@@ -22,8 +22,8 @@
             Readings = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'Retained readings and 237 corrected words over Shipping. Better on every set measured, with named regressions. student/HeartPronunciationCandidate.md'
                 Open = 'Not the default until chosen' }
-            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules')
-                About = 'Readings, then names, words as objects, words from their parts or by learned rules, and numbers by their role. student/WordParts.md, student/Learning.md'
+            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections')
+                About = 'Readings with corrected words, then names, words as objects, words from their parts or by learned rules, and numbers by their role. student/WordParts.md, student/Learning.md'
                 Open = 'The layers were each checked alone, not together on a sealed set. Slower: plain PowerShell' }
         }
         Timing = @{
@@ -195,16 +195,19 @@
         PassageClues = @{ Pack = $true; In = 'Repository'; File = 'student/passage-clues.txt'; Kind = 'Relationship'; SHA256 = 'CFCA0192E7578034997DE0E9394F43ADA1DBA22EE8234DCD9B6AA464D57F851A'
             Source = 'Words that point to one meaning of bass, bow and lead'
             Producer = 'student/Learn-PassageClues.ps1' }
-        WordPieces = @{ Pack = $true; In = 'Repository'; File = 'student/word-pieces.csv'; Kind = 'Relationship'; SHA256 = '5AD3F9BFCFCE0F8282DF2D343C21F88635916A2865443F961D8F5822D053FE45'
+        WordPieces = @{ Pack = $true; In = 'Repository'; File = 'student/word-pieces.csv'; Kind = 'Relationship'; SHA256 = '077EEE43C95C5ED8080CD634338FD8B51C78B98EE2676934E5349A837993D79D'
             Source = 'Beginnings and endings and how they change a word'
             Producer = 'Written by hand, see student/WordParts.md' }
         WordStress = @{ Pack = $true; In = 'Repository'; File = 'student/word-stress.txt'; Kind = 'Relationship'; SHA256 = 'C35B99A88A2E830857AAB8C27E59B85132DEEB7146644B8CDABD7AF93FAB53B4'
             Source = 'Stress rules by ending, and the words they miss, from Webster 1913 and Moby'
             Producer = 'student/Read-WordSources.ps1' }
+        WordCorrections = @{ Pack = $true; In = 'Repository'; File = 'student/word-corrections.csv'; Kind = 'Relationship'; SHA256 = '8D773B02B2D477BA1298BE9A9BB5E1433D4901A7A566A9FBB9160006BF672C03'
+            About = 'Words the front end said wrong, with the reading the stock Kokoro dictionary gives and Wiktionary confirms'
+            Producer = 'student/Learning.md' }
         ReadingRules = @{ Pack = $true; In = 'Repository'; File = 'student/reading-rules.txt'; Kind = 'Relationship'; SHA256 = '521A5841CD12D47D01E4CE51EFD4EFA4705570B77BBA64B8176AEB7F82B5AD50'
             Source = 'Letter rules and their exceptions, learned from the readings in the released lexicon'
             Producer = 'student/Learn-ReadingRules.ps1' }
-        ShortForms = @{ Pack = $true; In = 'Repository'; File = 'student/short-forms.csv'; Kind = 'Relationship'; SHA256 = '5EB3B9B57685B7675EC3447124B7CE669B5DD3956D4D2926DC0CC78774CBF63B'
+        ShortForms = @{ Pack = $true; In = 'Repository'; File = 'student/short-forms.csv'; Kind = 'Relationship'; SHA256 = 'E6C31F8C6731C6FBBE26889A66D8008794FB165414C8A63831685F00E8896DCD'
             Source = 'Chat short forms'
             Producer = 'Written by hand' }
         LaughShort = @{ Pack = $true; In = 'Repository'; File = 'student/gestures/laugh-short.f32'; Kind = 'Voice'; SHA256 = '06646FA2D9D71DA9ECFC8ABE13F356C2E79B12CB0F5896782D1D99C4F45FD5F4'

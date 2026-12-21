@@ -1913,18 +1913,13 @@ function Read-StudentReadings([string] $Text) {
 }
 
 function Split-StudentWords([string] $Text) {
-    $words = [Collections.Generic.List[object]]::new(); $i = 0
-    while ($i -lt $Text.Length) {
-        if ([char]::IsLetterOrDigit($Text[$i])) {
-            $j = $i
-            while ($j -lt $Text.Length -and ([char]::IsLetterOrDigit($Text[$j]) -or (($Text[$j] -eq [char]39 -or $Text[$j] -eq [char]0x2019) -and $j + 1 -lt $Text.Length -and [char]::IsLetter($Text[$j + 1])))) { $j++ }
-            $s = $Text.Substring($i, $j - $i).Replace([char]0x2019, [char]39)
-            $words.Add([pscustomobject]@{ Text = $s; Lower = $s.ToLowerInvariant(); At = $i; Mark = $false }); $i = $j
-        } else {
-            # Words with the marks between them: a mark or an edge stands where a word would.
-            if (!' -'.Contains($Text[$i]) -and (!$words.Count -or !$words[-1].Mark)) { $words.Add([pscustomobject]@{ Text = [string]$Text[$i]; Lower = [string]$Text[$i]; At = $i; Mark = $true }) }
-            $i++
-        }
+    $words = [Collections.Generic.List[object]]::new()
+    # A word is letters and digits, with an apostrophe where a letter follows it. Anything else is one mark at a time.
+    foreach ($m in [regex]::Matches($Text, "[\p{L}\p{Nd}](?:[\p{L}\p{Nd}]|['\u2019](?=\p{L}))*|[^\p{L}\p{Nd} \-]", 'CultureInvariant, Singleline')) {
+        $s = $m.Value
+        if ([char]::IsLetterOrDigit($s[0])) { $s = $s.Replace([char]0x2019, [char]39); $words.Add([pscustomobject]@{ Text = $s; Lower = $s.ToLowerInvariant(); At = $m.Index; Mark = $false }) }
+        # Words with the marks between them: a mark or an edge stands where a word would.
+        elseif (!$words.Count -or !$words[-1].Mark) { $words.Add([pscustomobject]@{ Text = $s; Lower = $s; At = $m.Index; Mark = $true }) }
     }
     , $words
 }
@@ -2034,11 +2029,16 @@ function Get-StudentContraction($Weak, [string] $Word, [string] $Was) {
 # Puts new readings into a pronounced sentence. An edit is where, how much goes, and what comes.
 function Edit-StudentPhones($Result, $Edits) {
     $phones = [string]$Result.KokoroPhones
-    # Every later token, marks included, moves by what the changes before it added.
+    # Every later token, marks included, moves by what the changes before it added. Edits come in order, so each token takes
+    # the running total of the edits before its place.
+    $count = $Edits.Count; $at = [int[]]::new($count); $sum = [int[]]::new($count + 1)
+    for ($i = 0; $i -lt $count; $i++) { $at[$i] = $Edits[$i][0]; $sum[$i + 1] = $sum[$i] + $Edits[$i][2].Length - $Edits[$i][1] }
+    $p = 0; $last = -1
     foreach ($token in $Result.Tokens) {
         if ($null -eq $token.EmissionStart) { continue }
-        $start = [int]$token.EmissionStart; $end = [int]$token.EmissionEnd
-        foreach ($edit in $Edits) { $more = $edit[2].Length - $edit[1]; if ($edit[0] -lt $start) { $token.EmissionStart += $more }; if ($edit[0] -le $start -or $edit[0] -lt $end) { $token.EmissionEnd += $more } }
+        $start = [int]$token.EmissionStart; $end = [int]$token.EmissionEnd; if ($start -lt $last) { $p = 0 }; $last = $start
+        while ($p -lt $count -and $at[$p] -lt $start) { $p++ }; $q = $p; while ($q -lt $count -and ($at[$q] -le $start -or $at[$q] -lt $end)) { $q++ }
+        if ($sum[$p]) { $token.EmissionStart = $start + $sum[$p] }; if ($sum[$q]) { $token.EmissionEnd = $end + $sum[$q] }
     }
     for ($i = $Edits.Count - 1; $i -ge 0; $i--) { $phones = $phones.Remove($Edits[$i][0], $Edits[$i][1]).Insert($Edits[$i][0], $Edits[$i][2]) }
     $Result.KokoroPhones = $phones
@@ -2050,6 +2050,10 @@ function Edit-StudentPhones($Result, $Edits) {
 function Open-StudentReadings($Frontend, $Table, [string] $Unvoiced = 'ʒ', [double] $Least = 0.7) {
     $shipping = $Frontend.Pronounce; $lexicon = $shipping.Method.DeclaringType.Assembly.GetType('Lexicon', $true)
     $weak = $shipping.Method.DeclaringType.Assembly.GetType('CorePolish', $true)::Weak()
+    # Words whose readings differ in nothing the table can weigh, as the before a vowel: no sentence decides them, so none is asked.
+    $weighed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); foreach ($key in $Table.Meaning.Keys) { $null = $weighed.Add($key.Substring(0, $key.IndexOf([char]9))) }
+    $idle = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
+    foreach ($key in $Table.Words.Keys) { $r = $Table.Words[$key]; if ($r.Count -gt 1 -and !$weighed.Contains($key) -and !$Table.Prior.ContainsKey($key) -and !@($r.Where({ "$($_.Roles)" -or $_.Senses -ne $r[0].Senses -or $_.Source.Contains('no such sense') })).Count) { $null = $idle.Add($key) } }
     $pronounce = {
         param([string] $Sentence)
         $result = $shipping.Invoke($Sentence); $decisions = [Collections.Generic.List[object]]::new()
@@ -2059,8 +2063,10 @@ function Open-StudentReadings($Frontend, $Table, [string] $Unvoiced = 'ʒ', [dou
         foreach ($token in $result.Tokens) { $tokens[[int]$token.SourceStart] = $token }
         for ($i = 0; $i -lt $words.Count; $i++) {
             $word = $words[$i].Lower; if ($words[$i].Mark) { continue }
-            $correction = [string[]]$null; $decision = $null
-            if ($Table.Words.ContainsKey($word)) { $decision = Select-StudentReading $Table $lexicon $words $i $Least }
+            $correction = [string[]]$null; $decision = $null; if ($idle.Contains($word) -and !$Table.Corrections.ContainsKey($word)) { continue }
+            if ($Table.Words.ContainsKey($word)) { $decision = Select-StudentReading $Table $lexicon $words $i $Least
+                # Where nothing beside the word decides, a corrected reading stands in for the released default.
+                if ($decision.Status -cne 'Resolved' -and $Table.Corrections.TryGetValue($word, [ref]$correction)) { $decision.Phones = $correction[0]; $decision.Source = $correction[1]; $decision.Basis = 'correction'; $decision.Status = 'Resolved' } }
             elseif ($Table.Corrections.TryGetValue($word, [ref]$correction)) { $decision = [pscustomobject]@{ Word = $words[$i].Text; At = $words[$i].At; Phones = $correction[0]; Source = $correction[1]; Basis = 'correction'; Margin = [double]::PositiveInfinity; Status = 'Resolved'; Alternatives = @() } }
             $token = $tokens[$words[$i].At]
             if (!$decision -and $token -and $word.IndexOf([char]39) -gt 0 -and ($held = Get-StudentContraction $weak $word $token.Pron)) { $decision = [pscustomobject]@{ Word = $words[$i].Text; At = $words[$i].At; Phones = $held; Source = 'phonemizer weak forms'; Basis = 'contraction'; Margin = [double]::PositiveInfinity; Status = 'Resolved'; Alternatives = @() } }
@@ -2436,6 +2442,10 @@ function ConvertTo-StudentLabelWords([string] $Digits) {
 #   oy is one sound, not oh and then y: "toy" came out in two pieces. Before a vowel, as in boyar, the pieces stay.
 #   a word that begins with the word air says it: "airlock" came out as "erlock", though airline and airport did not.
 #   a vowel carries one stress mark, and the main one wins: "houses" came out with both.
+#   a last syllable spelled -ock or -ok keeps its full vowel and a lighter stress, as in hemlock: 85 listed words against 42.
+#   t between vowels is flapped, d is not: "freedom", "media" and "ladies" came out with the t of "writer". The stock dictionary
+#   has 47,687 words without a t and none of them has a flap.
+#   the stress stays on the word before -ing, -ed and -es: "tugging" and "grunted" came out with it on the ending.
 #   an accented letter is read as its letter: "Sandríne" was spelled out letter by letter, as if it were initials.
 function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
     $laws = @(
@@ -2443,11 +2453,19 @@ function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
         @('no oh before r', { param($w, $p) [regex]::Replace($p, 'O(ˈ|ˌ)?ɹ', { param($m) 'ɔ' + $m.Groups[1].Value + 'ɹ' }) }),
         @('air is air', { param($w, $p) ($w -cmatch '^[Aa]ir[a-z]') ? [regex]::Replace($p, '^([ˈˌ]?)[ʌɜ]ɹ', '$1ɛɹ') : $p }),
         @('oy is one sound', { param($w, $p) [regex]::Replace($p, 'Oj(?=[^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]|$)', 'Y') }),
+        @('-ock is said in full', { param($w, $p) ($w -cmatch 'oc?k$') ? [regex]::Replace($p, '^(.*ˈ[AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ].*[^ˈˌ])ɑk$', '$1ˌɑk') : $p }),
         @('one mark on a vowel', { param($w, $p) [regex]::Replace($p, 'ˌˈ|ˈˌ', 'ˈ') }),
         @('ur before a consonant', { param($w, $p) [regex]::Replace($p, 'ʌɹ(?=[^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ]|$)', 'ɜɹ') }),
+        @('a d is not flapped', { param($w, $p)
+            if ($p.IndexOf('ɾ') -lt 0) { return $p }; $low = $w.ToLowerInvariant(); if ($low.IndexOf('d') -lt 0) { return $p }
+            $written = [regex]::Matches($low, 'd+|t+'); $said = [regex]::Matches($p, '[tdɾ]'); $chars = $p.ToCharArray()
+            for ($i = 0; $i -lt $said.Count; $i++) { if ($said[$i].Value -ceq 'ɾ' -and ($low.IndexOf('t') -lt 0 -or ($written.Count -eq $said.Count -and $written[$i].Value[0] -ceq [char]'d'))) { $chars[$said[$i].Index] = 'd' } }
+            [string]::new($chars) }),
+        @('-ing, -ed and -es take no stress', { param($w, $p) ($w -cmatch '^[^aeiouAEIOU]*[uU][^aeiou]+(ing|ed|es)$') ? [regex]::Replace($p, '^([^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]*)[əu]([^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]+)ˈ[ɪA]([ŋdz])$', '$1ˈʌ$2ɪ$3') : $p }),
         @('no double l', { param($w, $p) $p.Replace('ll', 'l') }),
         @('no flap before -en', { param($w, $p) ($w -cmatch 'ten') ? $p.Replace('ɾən', 'tən') : $p }),
         @('un- keeps its vowel', { param($w, $p) $low = $w.ToLowerInvariant(); ($low -cmatch '^un[a-z]{3,}$' -and $low -cnotin 'unless', 'until' -and $p.StartsWith('ən') -and $Lexicon::Find($low.Substring(2)) -ge 0) ? 'ʌ' + $p.Substring(1) : $p }.GetNewClosure()))
+    $seen = [Collections.Generic.Dictionary[string, object[]]]::new([StringComparer]::Ordinal)
     $pronounce = {
         param([string] $Sentence)
         $result = $Frontend.Pronounce.Invoke($Sentence)
@@ -2456,14 +2474,20 @@ function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
         foreach ($t in @($result.Tokens)) {
             $word = [string]$t.Word; $was = [string]$t.Pron
             if (!$was -or $null -eq $t.EmissionStart -or $t.PronunciationSource -ceq 'NumberRole' -or $word -cnotmatch '[A-Za-z]') { continue }
+            # The laws look only at the word and its sound, so a pair seen before keeps its answer.
+            $pair = "$word`t$was"; $kept = [object[]]$null
+            if (!$seen.TryGetValue($pair, [ref]$kept)) {
             $now = $was; $used = [Collections.Generic.List[string]]::new()
             if ($word -cmatch '[^\x00-\x7F]') {
                 $plain = [regex]::Replace($word.Normalize([Text.NormalizationForm]::FormD), '\p{Mn}', '')
                 if ($plain -cne $word -and $plain -cmatch '^[A-Za-z]+$') { $said = [string]$Frontend.Pronounce.Invoke($plain).KokoroPhones; if ($said) { $said = $said.Trim(); if ($said -cmatch '^[^ ]+$' -and $said -cne $now) { $now = $said; $used.Add('accents read as their letters') } } }
             }
             foreach ($law in $laws) { $next = [string](& $law[1] $word $now); if ($next -cne $now) { $used.Add($law[0]); $now = $next } }
-            if ($used.Count -and ([string]$result.KokoroPhones).Substring($t.EmissionStart, $was.Length) -ceq $was) {
-                $edits.Add(@([int]$t.EmissionStart, $was.Length, $now)); $t.Resolve($now); $t.PronunciationSource = "SoundLaw $($used -join ', ')"
+            if ($seen.Count -ge 20000) { $seen.Clear() }; $kept = [object[]]@($now, ($used.Count ? "SoundLaw $($used -join ', ')" : '')); $seen[$pair] = $kept
+            }
+            $now = [string]$kept[0]
+            if ($kept[1] -and ([string]$result.KokoroPhones).Substring($t.EmissionStart, $was.Length) -ceq $was) {
+                $edits.Add(@([int]$t.EmissionStart, $was.Length, $now)); $t.Resolve($now); $t.PronunciationSource = [string]$kept[1]
             }
         }
         if ($edits.Count) { Edit-StudentPhones $result $edits }
@@ -2904,7 +2928,9 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
                 $lead = ''; if ($stem.StartsWith("o'")) { $lead = $token.Word[0] -ceq [char]79 ? 'O' : 'ə'; $stem = $stem.Substring(2) }
                 $stem = $stem.Replace("'", ''); $plain = $stem.Length -gt 1; foreach ($c in $stem.ToCharArray()) { if ($c -lt [char]97 -or $c -gt [char]122) { $plain = $false } }
                 if ($plain) {
-                    $alone = @($inner.Invoke("$stem.").Tokens.Where({ $_.Word -ceq $stem }))[0]; $sound = $alone -and $alone.PronunciationSource -cnotin 'Phonics', 'Spelled', 'Acronym' ? [string]$alone.Pron : $Learned.Read($stem)
+                    $alone = @($inner.Invoke("$stem.").Tokens.Where({ $_.Word -ceq $stem }))[0]; $cut = $lead ? -1 : $lower.IndexOfAny([char[]](39, 0x2019)); $sound = $alone -and $alone.PronunciationSource -cnotin 'Phonics', 'Spelled', 'Acronym' ? [string]$alone.Pron : $Learned.Read($stem)
+                    # One consonant before the mark, as in B'Elanna: what follows the mark is a syllable of its own, so its vowel is not swallowed.
+                    if ($cut -eq 1 -and $stem.Length -gt 3 -and 'aeiou'.IndexOf($stem[1]) -ge 0 -and $sound.Length -gt 2 -and 'əɪᵻ'.IndexOf($sound[1]) -ge 0) { $sound = $sound.Substring(0, 1) + 'æɛɪɑʌ'['aeiou'.IndexOf($stem[1])] + $sound.Substring(2) }
                     $spoken = $lead + $sound; if ($owned) { $spoken = $Kernel::Ending($spoken, 'S') }
                     if (([string]$result.KokoroPhones).Substring($token.EmissionStart, $was.Length) -cne $was) { continue }
                     $built.Add([pscustomobject]@{ Word = $token.Word; Was = $was; Spoken = $spoken; Parts = $null; Why = $Learned.Why($stem) }); $edits.Add(@([int]$token.EmissionStart, $was.Length, $spoken)); $token.Resolve($spoken); $token.PronunciationSource = 'Apostrophe'; continue
@@ -2924,8 +2950,11 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
                     if ($said) { $ended = $Kernel::Ending($said, 'S') }
                 }
             }
-            if ($ended) { $spoken = $ended; if ($spoken -ceq $was) { continue } }
-            elseif ($listed -or ($guessed -and !$way -and ($token.Identity ? $token.Word : $lower) -cmatch '^[b-df-hj-np-tv-z]{2,6}$')) {
+            # A plural is never spelled with es after rr, so Torres and Barres are Spanish names, and the ending is a syllable.
+            $spanish = $guessed -and $Learned -and $token.Word -cmatch '^[A-Z][a-z]+rres$'
+            if ($spanish) { $spoken = $Learned.Read($lower.Substring(0, $lower.Length - 2)) + 'əs'; $rule = $true }
+            elseif ($ended) { $spoken = $ended; if ($spoken -ceq $was) { continue } }
+            elseif ($listed -or ($guessed -and !$way -and ($token.Identity ? $token.Word : $lower) -cmatch '^[b-df-hj-np-tv-xz]{2,6}$')) {
                 $spoken = switch ($listed ? $way : 'Letters') { 'Letters' { $spell.Invoke($lower.ToUpperInvariant()) } 'Plural' { $Kernel::Ending($spell.Invoke($lower.Substring(0, $lower.Length - 1).ToUpperInvariant()), 'S') } default { $way } }
             } else {
                 if (!$guessed) { continue }
@@ -3666,6 +3695,69 @@ class StudentLearner {
     [string[]] ReadAll([string[]] $w) { [string[]] $o = [string[]]::new($w.Length); for ([int] $i = 0; $i -lt $w.Length; $i++) { $o[$i] = $this.Read($w[$i]) }; return $o }
 }
 
+# A number that counts the word after it leaves the main stress to that word: five o'clock, twenty minutes, one day. A number that
+# stands alone, ends a phrase, or names the word before it keeps its own: chapter five, at five, five of them.
+function Open-StudentPhrases($Frontend, [type] $Lexicon) {
+    $inner = $Frontend.Pronounce; $count = [Collections.Generic.HashSet[string]]::new([string[]]('one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty thirty forty fifty sixty seventy eighty ninety hundred thousand million billion half'.Split(' ')), [StringComparer]::Ordinal)
+    $titles = [Collections.Generic.HashSet[string]]::new([string[]]('Mr Mrs Ms Dr Prof Rev Hon Capt Cmdr Cdr Lt Col Gen Maj Sgt Cpl Adm Ens St Gov Sen Rep Messrs Mme Mlle vs'.Split(' ')), [StringComparer]::Ordinal)
+    # Words that are never the thing counted. After them a number stands for a thing itself: the one who, one about, two when.
+    $aside = [Collections.Generic.HashSet[string]]::new([string[]]('who whom whose which that when where why how what if as than then and or but nor so of to in on at by for from with about into onto over under up down out off is are was were be been am do does did has have had will would can could may might must shall should not no left more less apart i you he she it we they me him her us them this these those there here'.Split(' ')), [StringComparer]::Ordinal)
+    $pronounce = {
+        param([string] $Sentence)
+        $result = $inner.Invoke($Sentence); if (!$result.Complete -or !$result.KokoroPhones) { return $result }
+        $tokens = @($result.Tokens.Where({ $_.Word -and $_.Pron -and $null -ne $_.EmissionStart })); $edits = [Collections.Generic.List[object]]::new()
+        # The point after Mr or inside p.m. ends no sentence, so it is not a rest.
+        $all = @($result.Tokens); $points = [Collections.Generic.List[object]]::new(); $text = [string]$result.KokoroPhones
+        for ($i = 1; $i -lt $all.Count - 1; $i++) {
+            $t = $all[$i]; if ([string]$t.Word -cne '.' -or [string]$t.Pron -cne '.' -or $null -eq $t.EmissionStart -or $t.EmissionStart -lt 1) { continue }
+            $w = [string]$all[$i - 1].Word; $next = [string]$all[$i + 1].Word; if (!$next -or ![char]::IsLetterOrDigit($next[0]) -or $all[$i - 1].SourceEnd -ne $t.SourceStart) { continue }
+            $letter = $w -cmatch '^[A-Za-z]$' -and (($w -cmatch '^[A-HJ-Z]$' -and [char]::IsUpper($next[0]) -and $next.Length -gt 1 -and !$aside.Contains($next.ToLowerInvariant())) -or $all[$i + 1].SourceStart -eq $t.SourceEnd -or [char]::IsLower($next[0]))
+            if (($titles.Contains($w) -or $letter) -and $text[$t.EmissionStart] -ceq [char]'.' -and $text[$t.EmissionStart - 1] -ceq [char]' ') { $points.Add(@(([int]$t.EmissionStart - 1), 2, '')); $t.PronunciationSource = 'Phrase abbreviation' }
+        }
+        if ($points.Count) { Edit-StudentPhones $result $points }
+        $number = { param($t) $w = ([string]$t.Word).ToLowerInvariant(); $w -cmatch '^[1-9][0-9,]*$' -or $count.Contains($w) }
+        $beside = { param($a, $b) $gap = $Sentence.Substring($a.SourceEnd, [Math]::Max(0, $b.SourceStart - $a.SourceEnd)); $gap -ceq ' ' -or $gap -ceq '-' }
+        for ($i = 0; $i -lt $tokens.Count; $i++) {
+            if (!(& $number $tokens[$i])) { continue }; $j = $i
+            while ($j + 1 -lt $tokens.Count -and (& $number $tokens[$j + 1]) -and (& $beside $tokens[$j] $tokens[$j + 1])) { $j++ }
+            if ($j + 1 -lt $tokens.Count -and (& $beside $tokens[$j] $tokens[$j + 1]) -and ([string]$tokens[$j + 1].Pron).IndexOf([char]0x2C8) -ge 0) {
+                # Noun is the lexicon's first capability. A word it does not list, such as o'clock, is taken for one.
+                $counted = ([string]$tokens[$j + 1].Word).ToLowerInvariant().Replace([char]0x2019, [char]39); $id = $Lexicon::Find($counted)
+                if ($counted.Length -gt 1 -and !$aside.Contains($counted) -and ($counted -ceq "o'clock" -or $counted.IndexOf([char]39) -lt 0 -or $counted.EndsWith("'s") -and !$aside.Contains($counted.Substring(0, $counted.Length - 2))) -and ($id -lt 0 -or $counted -ceq "o'clock" -or ($Lexicon::Capabilities($id) -band 5))) {
+                    for ($k = $i; $k -le $j; $k++) {
+                        $was = [string]$tokens[$k].Pron; $now = $was.Replace('ˈ', 'ˌ')
+                        if ($now -cne $was -and ([string]$result.KokoroPhones).Substring($tokens[$k].EmissionStart, $was.Length) -ceq $was) { $edits.Add(@([int]$tokens[$k].EmissionStart, $was.Length, $now)); $tokens[$k].Resolve($now); $tokens[$k].PronunciationSource = "Phrase counts $($tokens[$j + 1].Word)" }
+                    }
+                }
+            }
+            $i = $j
+        }
+        if ($edits.Count) { Edit-StudentPhones $result $edits }
+        $result
+    }.GetNewClosure()
+    $edit = (Get-Item function:Edit-StudentPhones).ScriptBlock; & $pronounce.Module { param($Edit) $script:ErrorActionPreference = 'Stop'; Set-Item function:script:Edit-StudentPhones $Edit } $edit
+    $copy = $Frontend.PSObject.Copy(); $copy.Pronounce = [Func[string, object]]$pronounce; $copy
+}
+
+# How long the voice rests between words, in ticks of 25 ms, where its timing tables are too short. They were learned from single
+# sentences, so they pass over the end of one inside a passage. A turn between speakers rests longest. Phones is what the front
+# end asked for, one symbol for each spoken one, so a dash still counts as a dash here. The rest goes on the last space, or on
+# the last mark when there is none.
+function Set-StudentRests([string] $Phones, [int[]] $Durations) {
+    $marks = " .,!?;:$([char]34)$([char]0x201C)$([char]0x201D)$([char]0x2014)$([char]0x2026)()"; $i = 0
+    while ($i -lt $Phones.Length) {
+        if ($marks.IndexOf($Phones[$i]) -lt 0) { $i++; continue }
+        $j = $i; $end = $false; $quote = $false; $break = $false; $comma = $false; $rest = 0; $at = -1
+        while ($j -lt $Phones.Length -and $marks.IndexOf($Phones[$j]) -ge 0) {
+            $c = [int]$Phones[$j]; if ($c -in 33, 46, 63) { $end = $true } elseif ($c -in 34, 0x201C, 0x201D) { $quote = $true } elseif ($c -in 0x2014, 0x2026, 58, 59) { $break = $true } elseif ($c -eq 44) { $comma = $true }
+            $rest += $Durations[$j + 1]; if ($c -eq 32) { $at = $j }; $j++
+        }
+        $least = $end ? ($quote ? 26 : 18) : $break ? 12 : $quote ? 10 : 0; if ($at -lt 0) { $at = $j - 1 }
+        if ($i -gt 0 -and $j -lt $Phones.Length -and $rest -lt $least) { $Durations[$at + 1] += $least - $rest }
+        $i = $j
+    }
+}
+
 # Marks that say how words belong together or are said, read before the words are. Each keeps what was written and where, so
 # nothing is lost when a generator cannot use it: Used is false for a mark whose meaning no later stage takes up yet.
 class StudentMark {
@@ -4397,11 +4489,11 @@ function Open-KokorokuPronunciation($System, [string] $Name) {
     Use-KokorokuPart $System "Pronunciation:$Name" {
         $package = Open-KokorokuPackage $System; $front = Open-StudentPronunciation $package; if ($Name -ceq 'Shipping') { return $front }
         $lexicon = $front.Pronounce.Method.DeclaringType.Assembly.GetType('Lexicon', $true); $lines = { param($r) , [Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System $r)).TrimStart([char]0xFEFF).Split("`n").ForEach({ $_.TrimEnd("`r") }) }
-        $table = Read-StudentReadings ([Text.Encoding]::UTF8.GetString((Read-HeartResource $package 'HeartReadings.tsv'))); $front = Open-StudentReadings $front $table; if ($Name -ceq 'Readings') { return $front }
+        $table = Read-StudentReadings ([Text.Encoding]::UTF8.GetString((Read-HeartResource $package 'HeartReadings.tsv'))); if ($Name -cne 'Readings') { foreach ($l in (& $lines 'WordCorrections')) { if ($l -and $l[0] -cne '#') { $c = $l.Split(','); $table.Corrections[$c[0]] = [string[]]($c[1], $c[2]) } } }; $front = Open-StudentReadings $front $table ($Name -ceq 'Readings' ? 'ʒ' : ''); if ($Name -ceq 'Readings') { return $front }
         $front = Open-StudentOccurrences (Open-StudentNames $front) $lexicon (& $lines 'NameBook')
         $front = Open-StudentWordParts $front $lexicon (Open-KokorokuKernel $System 'WordPartsKernel' 'StudentWordParts') (& $lines 'WordPieces') (& $lines 'ShortForms') (& $lines 'WordStress') (Use-KokorokuPart $System 'Learned' { $l = (Open-KokorokuKernel $System 'LearnerKernel' 'StudentLearner')::new(); $null = $l.Load([string[]](& $lines 'ReadingRules')); $l })
         $front = Open-StudentNumbers $front
-        $front = Open-StudentMarks (Open-StudentSoundLaws $front $lexicon) $lexicon
+        $front = Open-StudentMarks (Open-StudentPhrases (Open-StudentSoundLaws $front $lexicon) $lexicon) $lexicon
         $front | Add-Member -NotePropertyName Passage -NotePropertyValue (Open-StudentPassage $front $table ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'PassageClues')))); $front
     }
 }
@@ -4516,7 +4608,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}) {
 
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
-    elseif ($ours) { $table = Use-KokorokuPart $System "Timing:$($choose.Timing)" { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    elseif ($ours) { $table = Use-KokorokuPart $System "Timing:$($choose.Timing)" { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { Set-StudentRests ([string]$read.KokoroPhones) $durations } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     & $lap 'Timing'
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
     else {
