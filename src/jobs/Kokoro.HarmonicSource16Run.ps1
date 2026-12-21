@@ -49,6 +49,10 @@ function Add-KokoroHarmonicSource16JobSteps {
         # 64 after its last, so VTCM holds one chunk at any length. P_k crosses chunks in the Carry word; the bodies are
         # Get-KokoroHarmonicSource16Bodies -Chunked.
         [ValidateRange(0,4096)][int]$ChunkTiles=0,
+        # Chunked only: source tiles [FirstTile, EndTile) of the whole, so a caller can run the source piece by piece (span by
+        # span). Every piece repeats the setup (VTCM is not kept between pieces); P_k crosses pieces through CarryBase +
+        # CarrySlot (128 bytes of DDR), and State.CarryK carries which P it holds.
+        [int]$FirstTile=0,[int]$EndTile=-1,[hashtable]$State=$null,[int]$CarryBase=25,[long]$CarrySlot=-1,
         [scriptblock]$EmitParallel)
     $layout=Get-KokoroHarmonicSource16Layout -Frames $Frames -BatchTiles $BatchTiles -ChunkTiles $ChunkTiles
     $reg=$layout.Regions
@@ -66,14 +70,17 @@ function Add-KokoroHarmonicSource16JobSteps {
         $stftArgs=@{EmitParallel=$EmitParallel;Steps=$s;Calls=$calls;Frames=$Frames;BatchTiles=$BatchTiles;WeightsBase=$WeightsBase;WeightsOffset=$WeightsOffset;TablesBase=$TablesBase;TablesOffset=$TablesOffset;HarBase=$HarBase;HarOffset=$HarOffset;SignalInVtcm=$true;Regions=$reg}
         & $dma 18 $reg.F0.Offset $InputBase $InputOffset $layout.F0Bytes
         & $dma 18 $reg.SourceConstants.Offset $TablesBase ($TablesOffset+$layout.Stft.ParameterBytes) 4096
-        Add-KokoroHarmonicStft16JobSteps @stftArgs -Setup Only
+        Add-KokoroHarmonicStft16JobSteps @stftArgs -Setup Only -KeepLabels:($FirstTile -gt 0)
+        $endAt=if($EndTile -ge 0){[math]::Min($EndTile,$layout.Tiles)}else{$layout.Tiles}
+        if($FirstTile -gt 0 -and ($null -eq $State -or $CarrySlot -lt 0)){ throw 'A later source piece needs the State and CarrySlot of the pieces before it.' }
+        if($FirstTile -gt 0){ & $dma 18 $reg.Carry.Offset $CarryBase $CarrySlot 128 }
         $L=$layout.F0Frames; $samplesN=$layout.Samples; $tiles=$layout.Tiles; $chb=$layout.ChunkHalfwordBytes; $tailAt=300L*($L-1)+150
         $carry={param([string]$op) & $ptr 10 18 $reg.Carry.Offset; if($op -eq 'load'){ $s.Add(@{Op='load';d=9;s=10;Offset=0}) } else { $s.Add(@{Op='store';s=10;t=9;Offset=0}) } }
         # Phase arrays at sample j: base + 2 (j - B0); r2..r4 and r5, r6 for a phase piece starting at sample j.
         $phaseBases={param([long]$j) & $ptr 2 18 ($psiE+2*$j); & $ptr 3 18 ($psiO+2*$j); & $ptr 4 18 ($masks+2*$j); & $imm 5 $chb; & $ptr 6 18 $reg.SourceConstants.Offset }
-        $carryK=-1
-        for($t0=0;$t0 -lt $tiles;$t0+=$ChunkTiles){
-            $t1=[math]::Min($tiles,$t0+$ChunkTiles); $last=$t1 -eq $tiles
+        $carryK=if($FirstTile -gt 0){[int]$State.CarryK}else{-1}
+        for($t0=$FirstTile;$t0 -lt $endAt;$t0+=$ChunkTiles){
+            $t1=[math]::Min($endAt,$t0+$ChunkTiles); $last=$t1 -eq $tiles
             $m0=[math]::Max(0L,160L*$t0-64); $m1=[math]::Min(64L*$layout.Blocks,160L*$t1+64); $b0=$m0-320
             $psiE=$reg.PsiEven.Offset-2*$b0; $psiO=$reg.PsiOdd.Offset-2*$b0; $masks=$reg.Masks.Offset-2*$b0
             $signalAt=$reg.Signal.Offset-320L*$t0
@@ -119,6 +126,10 @@ function Add-KokoroHarmonicSource16JobSteps {
             if($last){ & $ptr 0 18 $signalAt; & $imm 1 $samplesN; & $call 'body_source_reflect_back' }
             $s.Add(@{Op='syncht'})
             Add-KokoroHarmonicStft16JobSteps @stftArgs -Setup Skip -FirstTile $t0 -EndTile $t1 -SignalOffset $signalAt
+        }
+        if($endAt -lt $tiles){
+            if($null -eq $State -or $CarrySlot -lt 0){ throw 'A source piece that stops early needs a State and CarrySlot.' }
+            $s.Add(@{Op='syncht'}); & $dma $CarryBase $CarrySlot 18 $reg.Carry.Offset 128; $State.CarryK=$carryK
         }
         return
     }

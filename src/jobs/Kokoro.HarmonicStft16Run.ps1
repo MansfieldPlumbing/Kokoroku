@@ -44,6 +44,8 @@ function Add-KokoroHarmonicStft16JobSteps {
         # would be (the chunk's buffer minus its first halfword; may be negative). -Regions places the VTCM buffers.
         [ValidateSet('Include','Only','Skip')][string]$Setup='Include',[int]$FirstTile=0,[int]$EndTile=-1,[Nullable[long]]$SignalOffset=$null,
         [Collections.IDictionary]$Regions=$null,
+        # A setup that repeats inside one program (a source run span by span) keeps counting its labels.
+        [switch]$KeepLabels,
         [scriptblock]$EmitParallel)
     $layout=Get-KokoroHarmonicStft16Layout -Frames $Frames -BatchTiles $BatchTiles
     $tiles=$layout.Tiles; $batch=$BatchTiles; $reg=if($Regions){$Regions}else{$layout.Regions}
@@ -52,7 +54,7 @@ function Add-KokoroHarmonicStft16JobSteps {
     $imm={param([int]$r,[long]$v) $u=[long]([uint32]($v -band 0xffffffffL));$s.Add(@{Op='lo';x=$r;i=($u -band 65535)});$s.Add(@{Op='hi';x=$r;i=($u -shr 16)})}
     $ptr={param([int]$r,[int]$baseReg,[long]$offset) $offsetReg=if($r -eq $baseReg){15}else{$r}; & $imm $offsetReg $offset;$s.Add(@{Op='add';d=$r;s=$baseReg;t=$offsetReg}) }
     $call={param([string]$label) $pc=@{Op='add-pc';d=14;i=0};$lo=@{Op='lo';x=15;i=0};$hi=@{Op='hi';x=15;i=0};$s.Add($pc);$s.Add($lo);$s.Add($hi);$s.Add(@{Op='add';d=14;s=14;t=15});$s.Add(@{Op='callr';s=14});$calls.Add(@{pc=$pc;low=$lo;high=$hi;label=$label})}
-    if($Setup -ne 'Skip'){ $script:__h16=0 }
+    if($Setup -ne 'Skip' -and -not $KeepLabels){ $script:__h16=0 }
     $label={ $script:__h16++; "h16_$($script:__h16)" }
     $dma={param([int]$destBase,[long]$destOff,[int]$srcBase,[long]$srcOff,[long]$length)
         if($length -lt 2 -or $length -ge 2*16777215){throw 'DMA length out of range'}

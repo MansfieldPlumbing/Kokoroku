@@ -164,6 +164,10 @@ function New-KokoroGenerator60x16RunSteps {
         # Depth-first with the source on the DSP: the harmonic source and its STFT run in chunks of this many har tiles (a
         # multiple of 16), so their VTCM does not grow with the length.
         [ValidateRange(16,4096)][int]$SourceChunkTiles=128,
+        # Spans: run the harmonic source and its phase-major layout span by span, each span computing only the har tiles it
+        # newly needs, with the phase carried between spans (a step towards a generator that never restarts), instead of
+        # the whole window's har before the first span.
+        [switch]$SpanSource,
         # Spans: the sections listed here take their supplied stream as the add's result Y (the section input) instead of
         # the source N added to U; the front still computes U (exported with -ExportFrontTensors).
         [int[]]$SuppliedSectionInputs=@(),
@@ -656,6 +660,8 @@ function New-KokoroGenerator60x16RunSteps {
             $momentAt+=$site.Bytes; $kmsAt+=$site.KmBytes
         }}
     }
+    $sourceCarrySlot=-1L
+    if($SpanSource){ $sourceCarrySlot=[long]([math]::Ceiling($totalOutput/4096)*4096); $totalOutput=$sourceCarrySlot+4096 }
     $exportOffset=[long]([math]::Ceiling($totalOutput/128)*128)
     if($AdaInMode -eq 'Export'){$totalOutput=$exportOffset+$momentAt+$kmsAt}
     if($AdaInMode -eq 'Constants'){$totalParameters+=$momentAt}
@@ -1063,18 +1069,22 @@ function New-KokoroGenerator60x16RunSteps {
     # loads the 60x har tiles its rows read (output row m' reads har rows 6 m' .. 6 m' + 5; the last also row 6 m' + 6),
     # runs the same bodies with virtual base pointers (chunk buffer minus chunk start), and writes its tiles to the
     # workspace. Complete output tiles are independent; the partial tile and the last row are done where they fall.
-    $harLayoutChunks={
+    $harLayoutChunks={param([int]$harFirst=0,[int]$harEnd=-1)
+        if($harEnd -lt 0){ $harEnd=$tiles10 }
         $chunk=$harChunkTiles; $phaseTileCount=[int][math]::Floor($upFramesWhole/32)
         $al64={param([long]$v) [long]([math]::Ceiling($v/65536)*65536)}
         $cHi=0L; $cLo=& $al64 ((6L*$chunk+1)*4096); $cPmHi=2*$cLo; $cPmLo=$cPmHi+(& $al64 ([long]$chunk*16384))
-        for($a=0;$a -lt $tiles10;$a+=$chunk){
-            $b=[math]::Min($tiles10,$a+$chunk); $srcFirst=6*$a; $srcEnd=[math]::Min($tiles60,6*$b+1); $n=$srcEnd-$srcFirst
+        for($a=$harFirst;$a -lt $harEnd;$a+=$chunk){
+            $b=[math]::Min($harEnd,$a+$chunk); $srcFirst=6*$a; $srcEnd=[math]::Min($tiles60,6*$b+1); $n=$srcEnd-$srcFirst
             & $dma 18 $cHi 25 ($har60At+$srcFirst*4096L) ($n*4096L); & $dma 18 $cLo 25 ($har60At+$tiles60*4096L+$srcFirst*4096L) ($n*4096L)
             & $fillVectors $cPmHi (($b-$a)*128) 0x80008000L; & $fillVectors $cPmLo (($b-$a)*128) 0
             & $sync
             $vHi=$cHi-$srcFirst*4096L; $vLo=$cLo-$srcFirst*4096L; $vPmHi=$cPmHi-$a*16384L; $vPmLo=$cPmLo-$a*16384L
             $full=[math]::Min($b,$phaseTileCount)-$a
-            if(-not $RuntimeFrames -and $full -gt 0){ & $parallel 'body_har_phase_major_tiles' @($vHi,$vLo,$cPmHi,$cPmLo,$vPmHi) @($false,$false,$true,$true,$false) $full }
+            if(-not $RuntimeFrames -and $full -gt 0){
+                if($SpanSource){ & $parallel 'body_har_phase_major_tiles' @($vHi,$vLo,$cPmHi,$cPmLo,$vPmHi) @($false,$false,$true,$true,$false) $full -Strides @(0,0,$harSplitTileBytes,$harSplitTileBytes,0) }
+                else { & $parallel 'body_har_phase_major_tiles' @($vHi,$vLo,$cPmHi,$cPmLo,$vPmHi) @($false,$false,$true,$true,$false) $full }
+            }
             if($upFramesWhole%32 -and $phaseTileCount -ge $a -and $phaseTileCount -lt $b){
                 & $imm 0 ($upFramesWhole%32); & $ptr 1 18 $vHi; & $ptr 2 18 $vLo; & $ptr 3 18 $vPmHi; & $ptr 4 18 $vPmLo; & $imm 5 (32*$phaseTileCount)
                 & $call 'body_har_phase_major'
@@ -1112,7 +1122,28 @@ function New-KokoroGenerator60x16RunSteps {
     }
     $stopped=$false
     if($Decoder){ & $mark 'Boundary' 'Decoder'; $decJob=Add-KokoroDecoder16JobSteps -Steps $s -Calls $calls -Frames $decIn -InputBase 20 -InputOffset $decInOff -WeightsBase 21 -WeightsOffset $decWOff -TablesBase 22 -TablesOffset $decPOff -OutputBase 25 -OutputOffset $decSlot -Moments $DecoderMoments; & $mark 'Decoder' 'Setup'; & $mark 'Unmarked' -site 30; & $sync }
-    if($Source){
+    if($Source -and $SpanSource){
+        if(-not $spanMode -or $chunkTilesOfSource -le 0){ throw 'A span-by-span source needs spans and a chunked source.' }
+        if($sourceLayout.Tiles -ne $tiles60){ throw "The source makes $($sourceLayout.Tiles) har tiles where the fronts read $tiles60." }
+        $sourceState=@{CarryK=-1}; $sourceDone=0; $harDone=0
+        # The layout's parallel split steps its per-tile outputs by the tile bytes bound here, where the whole-window source
+        # runs; inside a span another section is bound, so the pieces use this value.
+        $harSplitTileBytes=$tileBytes
+        # Span k's source piece: har tiles up to its fronts' last tile and halo, source tiles to cover them, on a batch boundary.
+        $spanSourceNeed={param($span)
+            $harNeed=[math]::Min($tiles10,[int]$span.C1+1); $srcNeed=[math]::Max([int]$span.G1+1,6*$harNeed+1)
+            ,@([math]::Min($tiles60,[int]([math]::Ceiling($srcNeed/16.0)*16)),$harNeed)
+        }
+        $spanSourcePiece={param($span)
+            $need=& $spanSourceNeed $span; $srcNeed=$need[0]; $harNeed=$need[1]
+            if($srcNeed -gt $sourceDone){
+                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
+                & $sync; $sourceDone=$srcNeed
+            }
+            if($harNeed -gt $harDone){ . $harLayoutChunks $harDone $harNeed; & $sync; $harDone=$harNeed }
+        }
+    }
+    elseif($Source){
         & $mark 'Boundary' 'Source'
         Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource
         & $mark 'Source' 'HarLayout'
@@ -1762,6 +1793,7 @@ function New-KokoroGenerator60x16RunSteps {
         if($StopAfterSpanStage -eq 'Start'){ $spanStopped=$true }
         if($spanStopped){ return }
         & $windowMoves $span.Index
+        if($Source -and $SpanSource){ . $spanSourcePiece $span }
         if($Source){
             . $bindSpan $sourceSectionOf[0] $span.Index; $sourceAt=$finalOffset; $sourceBase=25; & $mark 'Boundary' 'Noise256'
             if($span.C1 -gt $span.C0){ & $spanNoise $span.C0 $span.C1; if($StopAfterSpanStage -eq 'Noise256'){ $spanStopped=$true; return } }
@@ -1889,6 +1921,11 @@ function New-KokoroGenerator60x16RunSteps {
             $s.Add(@{Op='label';Name=$spansLoop}); & $call 'body_span_uniform'; $s.Add(@{Op='addi';d=16;s=16;i=1})
             & $imm 15 $u1; $s.Add(@{Op='eq';d=0;s=16;t=15}); $s.Add(@{Op='jump-p';u=0;Label=$spansDone}); & $jump $spansLoop
             $s.Add(@{Op='label';Name=$spansDone})
+            if($Source -and $SpanSource){
+                # The loop ran spans u0 .. u1 - 1: the source stands where span u1 - 1 left it (the carry holds the P of its end).
+                $need=& $spanSourceNeed $spans[$u1-1]; $sourceDone=$need[0]; $harDone=$need[1]
+                $sourceState.CarryK=[int][math]::Floor((160L*$sourceDone-214)/300)
+            }
         }
         for($spanAt=$u1;$spanAt -lt $spans.Count;$spanAt++){ . $emitSpan $spans[$spanAt] }
         $spanLoop=[pscustomobject]@{First=$u0;End=$u1}
