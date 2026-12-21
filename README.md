@@ -67,7 +67,9 @@ The next research objective is independent procedural acoustic generation withou
 
 A study toward a faster generator, with the shipping generator unchanged. Every candidate is an isolated patch under
 `tools/experiments/generator-throughput-20261119/` and must give the approved PCM byte for byte. On SM8550 the
-generator region went from about 91 ms to **86.5–87.8 ms** across three emitter changes that stack:
+generator region went from about 91 ms to **86.5–87.8 ms** for 11.775 s of speech, **134–136x real time**
+(against 107x for the November 19 candidate and 128x for today's generator), across three emitter changes that stack.
+On a whole 571 s chapter, end to end from text, that is 74.1x against 70.3x with identical PCM:
 
 | Change | What it does |
 | --- | --- |
