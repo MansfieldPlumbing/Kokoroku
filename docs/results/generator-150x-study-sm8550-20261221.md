@@ -1,6 +1,18 @@
 # Toward 150x on SM8550: where today's generator spends its time
 
-## 116.3× from text to PCM on the OnePlus 11
+## 118.2× from text to PCM on the OnePlus 11
+
+At `0e4d5a0`, the experimental pipelined build checked the valid length before each tail batch.
+On the same 571.425-second chapter, the OnePlus 11 (CPH2451) rendered 86,343 tiles for 85,746 required.
+Use the probe settings below with `-Workers 5`. Each pass used one DSP invocation and matched the four-worker reference PCM hash below.
+
+| Pass | Text to PCM | Real time | DSP input wait |
+| --- | ---: | ---: | ---: |
+| Initial | 13.199 s | 43.3× | 3,210 ms |
+| Warm 1 | 4.834 s | 118.2× | 12 ms |
+| Warm 2 | 4.892 s | 116.8× | 120 ms |
+
+## Earlier four-worker stream on the OnePlus 11
 
 OnePlus 11 CPH2451, SM8550, 571.425 seconds of speech. The earlier fixed-window path reached 74.4× warm.
 The experimental stream held one FastRPC invocation and one worker pool open for the chapter.
