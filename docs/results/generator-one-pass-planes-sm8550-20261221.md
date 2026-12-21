@@ -1,0 +1,73 @@
+# Half of every HMX input was padding, SM8550, 2026-12-21
+
+## Where a window's time goes
+
+Counters on the pipelined-fill build (`section-pipelined-fill`, library `90102A9A…`), full 11.775 s window, 91 ms with
+the counters on:
+
+| Part | Length | HMX held | HMX waits for |
+| --- | ---: | ---: | --- |
+| 128-channel main and both source sections, lockstep | 42.8 ms | 26.6 ms | the four HVX threads, all filling or combining |
+| 256-channel main section, chunked | 34.2 ms | 17.9 ms | HVX fill and combine, about 12 ms, run in turn with HMX |
+| Harmonic source and layout, front, tail | 14.8 ms | not separated | mostly HVX and scalar stages |
+
+HMX is held for about 44 of 91 ms. All DMA waiting is 6.0 ms. The 256-channel main section reloads its weights every
+four tiles, 647 MB a window; one full set is 8.3 MB, more than VTCM holds. The other sections keep theirs resident.
+
+## The padding positions compute
+
+A 2 KB byte crouton has 64 positions per channel. The generator puts one 32-row byte plane in the odd bytes and leaves
+the even bytes constant. Four bare convolutions (128 channels, 8 tiles, random data, 3 runs each, checked on the PC
+against exact integer arithmetic) show what the even bytes can do:
+
+| Input | Kernel, dilation | Wrong output bytes | Median ticks (19.2 MHz) |
+| --- | --- | ---: | ---: |
+| An independent second signal in the even bytes | 3, 1 | 0 of 65,536 | 41 |
+| same | 11, 5 | 0 of 65,536 | 123 |
+| 64 consecutive rows, row r at vector r/4, byte r mod 4 | 3, 1 | 0 of 65,536 | 41 |
+| same | 11, 5 | 0 of 65,536 | 120 |
+
+In October the same shapes with 8 tiles and constant even bytes took 42 and 115 ticks
+(`hmx-conv-device-sm8550-20261006.md`).
+
+## Both byte planes in one pass
+
+`section-one-pass-planes` (parent `section-pipelined-fill`) uses this in the 256-channel main section, which convolves
+a high and a low byte plane with the same weights. Its fill stores the 16-bit value with the sign bit flipped, so the
+high byte is odd and the low byte even. One accumulation then serves both groups. Four stores read it out, each with
+its own table, and the combine takes the second group from the even bytes. The arithmetic, tables, weights and
+schedule are unchanged. The low plane's store and history copies are gone.
+
+It needs one HMX form the encoder did not have, `mxmem(Rs,Rt):after:retain.ub = acc`. It was derived from the
+`:after.ub` and `:after:retain:sat.ub` encodings, and no assembler has checked it; the evidence is the exact PCM.
+
+One full window, 9 silent runs each, with counters. All 18 runs gave the same PCM (`44064819…`):
+
+| Build | Library | Median | 256 section | HMX in it |
+| --- | --- | ---: | ---: | ---: |
+| `section-pipelined-fill` | `90102A9A…` | 90.58 ms | 34.2 ms | 17.9 ms |
+| `section-one-pass-planes` | `B9469F78…` | **84.94 ms** | 28.3 ms | 12.5 ms |
+
+The section columns are from one captured run per build.
+
+Story chapter 1 as a document stream (571.4 s, five workers, one invocation, silent), both with PCM `456A288A7F969A6C…`:
+
+| Build | Library | Warm passes | Real time |
+| --- | --- | ---: | ---: |
+| Pipelined fill | `3ECFFE0F…` | 4,844 and 4,946 ms | 118.0x and 115.5x |
+| One pass | `08FD56E3…` | 4,761 and 4,691 ms | 120.0x and 121.8x |
+
+Two warm passes each, so the chapter gain is only roughly known, about 3%. The document-stream builds carry the same
+changes on top of the uncommitted stream port of the pipelined build. The patch here is for the plain build.
+
+HMX time did not halve because the stores did not: they are now a larger share of each call.
+
+Reproduce: `New-ExperimentCheckout.ps1 -Variant section-one-pass-planes`, then `Export-ExperimentGenerator.ps1 -OnePass`.
+The option is off by default.
+
+## Next
+
+- **128-channel section, fixed second group.** It has no low plane, yet its convolutions still store a second group and
+  its combines still add it. That group is one constant per channel and can move into the first group's bias.
+- **128-channel section, 64 rows per crouton.** Halves its matrix passes. A worker's unit of work becomes 64 rows.
+- **Overlap** HVX and HMX in the 256-channel section, where they still take turns.

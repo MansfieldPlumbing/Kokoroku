@@ -38,5 +38,6 @@
   "source-direct-both": "base",
   "emitter-unit-rule": "emitter-packet-classes",
   "emitter-latency-model": "emitter-packet-classes",
-  "section-pipelined-fill": "emitter-latency-model"
+  "section-pipelined-fill": "emitter-latency-model",
+  "section-one-pass-planes": "section-pipelined-fill"
 }

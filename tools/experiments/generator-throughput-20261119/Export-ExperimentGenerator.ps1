@@ -8,7 +8,9 @@ param(
     [switch]$ValidPcmSpans,
     [switch]$DocumentStream,
     # The section-branch-brigade variant's schedule (its checkout must carry that patch).
-    [switch]$Brigade
+    [switch]$Brigade,
+    # The section-one-pass-planes variant (its checkout must carry that patch).
+    [switch]$OnePass
 )
 $ErrorActionPreference = 'Stop'
 if ($DocumentStream -and (!$ResidentPayloads -or !$ValidPcmSpans)) { throw 'Document stream requires resident payloads and valid PCM spans.' }
@@ -36,6 +38,7 @@ $options = @{
     PowerVotes = @('HvxPower','CoreMax','HmxPower')
 }
 if ($Brigade) { $options.Brigade = $true }
+if ($OnePass) { $options.OnePass = $true }
 if ($ValidPcmSpans) { $options.ValidPcmSpans = $true }
 if ($DocumentStream) { $options.DocumentStream = $true }
 if ($ProfileTiming) { $options.PmuEvents = @(0,0,0,0,0,0,0,0) }

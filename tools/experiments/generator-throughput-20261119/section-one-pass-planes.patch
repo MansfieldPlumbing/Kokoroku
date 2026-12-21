@@ -1,0 +1,203 @@
+diff --git a/Invoke-HexagonDevelopment.ps1 b/Invoke-HexagonDevelopment.ps1
+index 85f5aef..ef8d436 100644
+--- a/Invoke-HexagonDevelopment.ps1
++++ b/Invoke-HexagonDevelopment.ps1
+@@ -64,6 +64,7 @@ $script:Instructions = @(
+     @{ Op='vconv-qf32-hf';  Pattern='00011110--0--100PP1sssss110ddddd'; Rule='Pairs'; Pairs='s'; Message='QFloat source pair must be even and 0..30'; Asm='v{d}.hf = v{s1}:{s}.qf32'; Source='SDK 19.0.04 +hvx-ieee-fp' }
+     @{ Op='vsat-h-w'; Pattern='00011111011tttttPP0sssss011ddddd'; Asm='v{d}.h = vsat(v{s}.w,v{t}.w)'; Source='LLVM 19.1.7 V6_vsatwh' }
+     @{ Op='vmpyo-w-h-rnd'; Pattern='00011111010tttttPP0sssss000ddddd'; Asm='v{d}.w = vmpyo(v{s}.w,v{t}.h):<<1:rnd:sat'; Source='LLVM 19.1.7 V6_vmpyowh_rnd' }
++    @{ Op='vshuffe-b'; Pattern='00011111010tttttPP0sssss001ddddd'; Asm='v{d}.b = vshuffe(v{s}.b,v{t}.b)'; Source='LLVM 19.1.7 V6_vshuffeb' }
+     @{ Op='vshuffo-b'; Pattern='00011111010tttttPP0sssss010ddddd'; Asm='v{d}.b = vshuffo(v{s}.b,v{t}.b)'; Source='LLVM 19.1.7 V6_vshuffob' }
+     @{ Op='vmpy-ww-h-h'; Pattern='00011100000tttttPP0sssss111ddddd'; AsmEvenD=$true; Asm='v{d1}:{d}.w = vmpy(v{s}.h,v{t}.h)'; Source='LLVM 19.1.7 V6_vmpyhv' }
+     @{ Op='phase-pack'; Pattern='00011011ttttt111PP0sssss010ddddd'; Asm='v{d}.h = vasr(v{s}.w,v{t}.w,r7)'; Source='LLVM 19.1.7 V6_vasrwh / Enc_a30110' }
+@@ -147,6 +148,7 @@ $script:Instructions = @(
+     @{ Op='mxmem-after-sat-ub'; Pattern='10100110111sssssPP0ttttt00000100'; Rule='Registers'; Fields='st'; Message='Mxmem-cvt base register out of range (0..31)'; Message2='Mxmem-cvt stride register out of range (0..31)'; Asm='mxmem(r{s},r{t}):after:sat.ub = acc'; Source='SDK 6.4.0.2 +hmxv73' }
+     @{ Op='mxmem-after-retain-sat-ub'; Pattern='10100110111sssssPP0ttttt00001100'; Rule='Registers'; Fields='st'; Message='Mxmem-cvt base register out of range (0..31)'; Message2='Mxmem-cvt stride register out of range (0..31)'; Asm='mxmem(r{s},r{t}):after:retain:sat.ub = acc'; Source='SDK 6.4.0.2 +hmxv73; :retain keeps the accumulator' }
+     @{ Op='mxmem-after-ub'; Pattern='10100110111sssssPP0ttttt00000110'; Rule='Registers'; Fields='st'; Message='Mxmem-cvt base register out of range (0..31)'; Message2='Mxmem-cvt stride register out of range (0..31)'; Asm='mxmem(r{s},r{t}):after.ub = acc'; Source='SDK 6.4.0.2 +hmxv73; .ub without :sat wraps modulo 256' }
++    @{ Op='mxmem-after-retain-ub'; Pattern='10100110111sssssPP0ttttt00001110'; Rule='Registers'; Fields='st'; Message='Mxmem-cvt base register out of range (0..31)'; Message2='Mxmem-cvt stride register out of range (0..31)'; Asm='mxmem(r{s},r{t}):after:retain.ub = acc'; Source='The :after.ub store with the :retain bit of :after:retain:sat.ub; checked on SM8550 by exact PCM' }
+     @{ Op='immext';         Pattern='0000iiiiiiiiiiiiPPiiiiiiiiiiiiii'; Source='SDK 6.4.0.2; first word of got-call' }
+     @{ Op='add-pc';         Pattern='0110101001001001PP0iiiiii00ddddd'; Rule='Unsigned'; Min=0; Max=63; Message='add(pc) immediate out of range (0..63)'; Asm='r{d} = add(pc,#{i})'; Source='SDK 6.4.0.2' }
+     @{ Op='callr';          Pattern='01010000101sssssPP00000000000000'; Asm='callr r{s}'; Source='SDK 6.4.0.2' }
+@@ -765,7 +767,7 @@ foreach ($op in 'vstore') { $script:PacketClasses[$op] = @{ Kind='VStore'; Slots
+ foreach ($op in 'vmpyo-w-h-rnd','vmpy-h-rnd-sat','vmpye-w-uh','vmpyo-acc-w-h-rnd-sat-shift','vmpyie-w-uh','vmpy-ww-h-h') { $script:PacketClasses[$op] = @{ Kind='Mpy'; Slots=@(3,2) } }
+ foreach ($op in 'vasr-w-acc','vasl-w','vasr-w','vlsr-uw','vasl-h','vasr-h','phase-pack') { $script:PacketClasses[$op] = @{ Kind='Shift'; Slots=@(3,2,1,0) } }
+ foreach ($op in 'vsplat') { $script:PacketClasses[$op] = @{ Kind='Alu'; Slots=@(3,2) } }
+-foreach ($op in 'vshuffo-b','vshuffe-h','vsat-h-w','vabs-w','vadd-w','vadd-h','vadd-h-sat','vsub-h','vand','vor','vxor','vmax-w','vmin-w','vabs-h-sat') { $script:PacketClasses[$op] = @{ Kind='Alu'; Slots=@(3,2,1,0) } }
++foreach ($op in 'vshuffo-b','vshuffe-b','vshuffe-h','vsat-h-w','vabs-w','vadd-w','vadd-h','vadd-h-sat','vsub-h','vand','vor','vxor','vmax-w','vmin-w','vabs-h-sat') { $script:PacketClasses[$op] = @{ Kind='Alu'; Slots=@(3,2,1,0) } }
+ foreach ($op in 'addi','add','sub','imm','lo','hi') { $script:PacketClasses[$op] = @{ Kind='Scalar'; Slots=@(3,2,1,0) } }
+ 
+ function Get-HexagonStepRegisters {
+diff --git a/src/jobs/Kokoro.Generator60x16Run.ps1 b/src/jobs/Kokoro.Generator60x16Run.ps1
+index ecbab9d..ff518d2 100644
+--- a/src/jobs/Kokoro.Generator60x16Run.ps1
++++ b/src/jobs/Kokoro.Generator60x16Run.ps1
+@@ -179,6 +179,9 @@ function New-KokoroGenerator60x16RunSteps {
+         # Backward schedule: weight planes per convolution. 1 keeps only each stage's high weight plane resident (int8
+         # weights in the high bytes of the 16-bit weights file), two accumulator groups and the two-group combine.
+         [ValidateSet(1,2)][int]$WeightPlanes=2,
++        # The chunked 256-channel section's two byte planes share one matrix pass: its fill writes whole biased halfwords,
++        # its convolutions accumulate once, and its combines read the second group from even bytes.
++        [switch]$OnePass,
+         # Backward schedule: the controller contact. Each fill reads the controller value v of its tile's position (one
+         # int32 word per tile, v << 16) and applies K = K_base + P_K * v and M = M_base + P_M * v per channel (Q31
+         # multiply, as K * x), with K_base, M_base and S from the stage's supplied AdaIN values as before and P_K, P_M per
+@@ -204,6 +207,7 @@ function New-KokoroGenerator60x16RunSteps {
+         # Power lifecycle records and context (src/jobs/Kokoro.HmxConvRun.ps1); the defaults emit exactly as before.
+         [string[]]$PowerVotes,[ValidateSet('PerVote','Shared')][string]$PowerContext='PerVote')
+ 
++    if($OnePass -and ($WeightPlanes -ne 1 -or $Schedule -ne 'Backward' -or $Brigade)){ throw 'One pass is an option of the one-weight-plane backward schedule.' }
+     if($WeightPlanes -eq 1 -and $Schedule -eq 'Layer'){ throw 'One weight plane is a backward schedule option.' }
+     $packets={ param([object[]]$Steps) $grouped=if($VectorPackets){ Group-HexagonPackets $Steps } else { $Steps }; $grouped }
+ 
+@@ -1393,7 +1397,7 @@ function New-KokoroGenerator60x16RunSteps {
+         $s.Add(@{Op='allocframe';Bytes=8})
+         $baseReg=if($saving){0}else{1}
+         $known=if($saving){$tileRegions.Planes+$worker*[long]$tileBytes}else{& $workAt 0 0 (2+$worker)}
+-        $ranges=@(foreach($plane in 0,1){for($branch=0;$branch -lt $branches;$branch++){
++        $ranges=@(foreach($plane in $(if($OnePass){0}else{0,1})){for($branch=0;$branch -lt $branches;$branch++){
+             $p=[int][Math]::Floor($st/2); $reach=if($st%2){($sectionKernels[$branch]-1)/2}else{& $pairReach $branch $p}
+             $needed=[int][Math]::Ceiling(((& $tapDelay $branch $st)+$reach)/32.0); $skip=2-$needed
+             $history=(& $historyAt $st $plane $branch)+$skip*$tileBytes
+@@ -1912,7 +1916,8 @@ function New-KokoroGenerator60x16RunSteps {
+     $bodies=[Collections.Generic.List[object]]::new()
+     for($section=0;$section -lt $sections.Count;$section++){
+     if($sections.Count -gt 1){ . $bind $section }
+-    $bodies.Add(@("body_turns$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurns$sfx" -ControllerContact:$ControllerContact -Pipelined))))
++    $onePassHere=$OnePass -and $WeightPlanes -eq 1 -and $sfx -clike '*_c256'
++    $bodies.Add(@("body_turns$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -OnePass:$onePassHere -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurns$sfx" -ControllerContact:$ControllerContact -Pipelined))))
+     if($AdaInMode -eq 'Constants'){
+         $bodies.Add(@("body_constant$sfx",@(New-KokoroAdaInConstantCoefficientsLoopSteps -Channels $Channels -Turns -LabelPrefix "turnsconstant$sfx")))
+     } else {
+@@ -1921,10 +1926,10 @@ function New-KokoroGenerator60x16RunSteps {
+     }
+     $combineGroups=if($WeightPlanes -eq 2){@{Groups=3;Group3Shifts=$true}}else{@{Groups=2}}
+     $convPlanes=if($WeightPlanes -eq 2){@{WeightPlanes=2}}else{@{WeightPlanes=1;TableGroups=3}}
+-    $bodies.Add(@("body_combine_conv$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -Mode Conv -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineconv$sfx"))))
++    $bodies.Add(@("body_combine_conv$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Conv -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineconv$sfx"))))
+     # ups.0 convolves both weight planes: with one resblock weight plane its combine is the three-group form.
+     if($front10 -and $WeightPlanes -eq 1){ $bodies.Add(@("body_combine_front$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -Mode Conv -Channels $Channels -Groups 3 -Group3Shifts -PlaneStride $planeStride -LabelPrefix "combinefront$sfx")))) }
+-    $bodies.Add(@("body_combine_residual$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidual$sfx"))))
++    $bodies.Add(@("body_combine_residual$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidual$sfx"))))
+     if($sectionSchedule -ne 'Layer'){
+         # This section's thread programs (body_lockstep_t<k><suffix>_s<run>).
+         if($sectionSchedule -eq 'Backward'){ foreach($pair in $lockstepBodies){ if($pair[0] -cmatch "^body_lockstep_t\d+$([regex]::Escape($sfx))_s"){ $bodies.Add($pair) } } }
+@@ -1958,17 +1963,17 @@ function New-KokoroGenerator60x16RunSteps {
+         # Fill: source ring tile, conv-input tiles (high, low), K/M/S, count, mirror delta; the input ring is shared by the
+         # branches (stride 0). Combines: planes, target ring tile, record, count, residual source.
+         if($sectionSchedule -eq 'Backward'){ $bodies.Add(@("body_turns_mirror$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -ControllerContact:$ControllerContact -Pipelined -MirrorDelta (-$ringBytes))))) }
+-        $bodies.Add(@("body_combine_residual_separate$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidualseparate$sfx" -SeparateResidual))))
++        $bodies.Add(@("body_combine_residual_separate$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidualseparate$sfx" -SeparateResidual))))
+         foreach($sharing in @(@('shared',0L),@('branch',$ringBytes))){
+             $bodies.Add((& $branchBodies "body_turnsB_$($sharing[0])$sfx" "body_turns$sfx" @($sharing[1],$fillBytes,$fillBytes,(6L*$kmsBytes),0L,0L)))
+             if($sectionSchedule -eq 'Backward'){ $bodies.Add((& $branchBodies "body_turnsB_$($sharing[0])_mirror$sfx" "body_turns_mirror$sfx" @($sharing[1],$fillBytes,$fillBytes,(6L*$kmsBytes),0L,0L))) }
+             $bodies.Add((& $branchBodies "body_combine_residualB_$($sharing[0])$sfx" "body_combine_residual_separate$sfx" @($planesStride,$ringBytes,(6L*$recordBytes),0L,0L,$sharing[1])))
+         }
+         $bodies.Add((& $branchBodies "body_combine_convB$sfx" "body_combine_conv$sfx" @($planesStride,$ringBytes,(6L*$recordBytes),0L,0L,0L)))
+-        for($branch=0;$branch -lt $branches;$branch++){ for($st=0;$st -lt 6;$st++){ $bodies.Add(@("body_convB_b${branch}_s$st$sfx",@(New-KokoroHmxConvPlanesSteps -LowByteOnlyGroup3 -InputChannels $Channels -OutputChannels $Channels -Kernel $sectionKernels[$branch] -Dilation $(if($st % 2){1}else{1+$st}) @convPlanes -PlaneStride $planeStride -TapDelay (& $tapDelay $branch $st) -LabelPrefix "g16b_b${branch}_s$st$sfx"))) } }
++        for($branch=0;$branch -lt $branches;$branch++){ for($st=0;$st -lt 6;$st++){ $bodies.Add(@("body_convB_b${branch}_s$st$sfx",@(New-KokoroHmxConvPlanesSteps -OnePass:$onePassHere -LowByteOnlyGroup3 -InputChannels $Channels -OutputChannels $Channels -Kernel $sectionKernels[$branch] -Dilation $(if($st % 2){1}else{1+$st}) @convPlanes -PlaneStride $planeStride -TapDelay (& $tapDelay $branch $st) -LabelPrefix "g16b_b${branch}_s$st$sfx"))) } }
+     }
+     $bodies.Add(@("body_mean$sfx",@(& $packets @(New-KokoroBranchMean16Steps -Channels $Channels -LabelPrefix "branchmean16$sfx"))))
+-    for($b=0;$b -lt $branches;$b++){foreach($d in 1,3,5){$bodies.Add(@("body_conv_b${b}_d$d$sfx",@(New-KokoroHmxConvPlanesSteps -LowByteOnlyGroup3 -InputChannels $Channels -OutputChannels $Channels -Kernel $sectionKernels[$b] -Dilation $d @convPlanes -PlaneStride $planeStride -LabelPrefix "g16_b${b}_d$d$sfx")))}}
++    for($b=0;$b -lt $branches;$b++){foreach($d in 1,3,5){$bodies.Add(@("body_conv_b${b}_d$d$sfx",@(New-KokoroHmxConvPlanesSteps -OnePass:$onePassHere -LowByteOnlyGroup3 -InputChannels $Channels -OutputChannels $Channels -Kernel $sectionKernels[$b] -Dilation $d @convPlanes -PlaneStride $planeStride -LabelPrefix "g16_b${b}_d$d$sfx")))}}
+     if($front10){
+         $bodies.Add(@('body_conv_front10_noise',@(New-KokoroHmxConvPlanesSteps -LowByteOnlyGroup3 -InputChannels 256 -OutputChannels 256 -Kernel 3 -Dilation 1 -WeightPlanes 2 -PlaneStride $planeStride -ActivePanels @(2,3,4,8,9,10,11,12,16,17,18) -LabelPrefix 'g16tn')))
+         $bodies.Add(@('body_conv_front10_up_early',@(New-KokoroHmxConvPlanesSteps -LowByteOnlyGroup3 -InputChannels 512 -OutputChannels 256 -Kernel 3 -Dilation 1 -WeightPlanes 2 -PlaneStride $planeStride -ActivePanels (0..31) -LabelPrefix 'g16tu_early')))
+diff --git a/src/kernels/Kokoro.AdaInSnakeTurns.ps1 b/src/kernels/Kokoro.AdaInSnakeTurns.ps1
+index 891fb4e..e36f602 100644
+--- a/src/kernels/Kokoro.AdaInSnakeTurns.ps1
++++ b/src/kernels/Kokoro.AdaInSnakeTurns.ps1
+@@ -25,6 +25,9 @@ function New-KokoroAdaInSnakeTurnsSteps {
+     # -MirrorDelta: nonzero, every output vector is also stored at its address plus this byte delta (the guard copy of a
+     # ring's last tiles). With either option r16 to r18 are saved and restored.
+     param([ValidateSet(128,256)][int]$Channels=128,[ValidateSet(22,24)][int]$TurnsBits=24,[string]$LabelPrefix='adainsnaketurns',[switch]$NoReturn,[switch]$ControllerContact,[long]$MirrorDelta=0,[switch]$HighPlaneOnly,
++        # -OnePass: one window at r1 holds both bytes, the high byte (+128) odd and the low byte even: the halfword out ^ 0x8000.
++        # r2 is not written.
++        [switch]$OnePass,
+         # -Pipelined: each tile's 16 row pairs per channel block run straight-line, a new row pair starting every quarter of
+         # the chain, so four are in flight at different phases (bank = row pair mod 4); same instructions per row pair.
+         [switch]$Pipelined)
+@@ -115,10 +118,11 @@ function New-KokoroAdaInSnakeTurnsSteps {
+         # Interleave the clamped rows once. The high plane flips the sign bit;
+         # the halfword shift places each low byte directly in its window lane.
+         $s.Add(@{Op='vsat-h-w';d=10;s=11;t=10})
+-        $s.Add(@{Op='vand';d=12;s=10;t=29}); $s.Add(@{Op='vxor';d=12;s=12;t=31})
++        if ($OnePass) { $s.Add(@{Op='vxor';d=12;s=10;t=31}) }
++        else { $s.Add(@{Op='vand';d=12;s=10;t=29}); $s.Add(@{Op='vxor';d=12;s=12;t=31}) }
+         $s.Add(@{Op='vstore';s=6;t=12;Offset=0})
+         if ($MirrorDelta) { $s.Add(@{Op='add';d=17;s=6;t=18}); $s.Add(@{Op='vstore';s=17;t=12;Offset=0}) }
+-        if (!$HighPlaneOnly) {
++        if (!$HighPlaneOnly -and !$OnePass) {
+             $s.Add(@{Op='vasl-h';d=10;s=10;t=9})
+             $s.Add(@{Op='vstore';s=13;t=10;Offset=0})
+             if ($MirrorDelta) { $s.Add(@{Op='add';d=17;s=13;t=18}); $s.Add(@{Op='vstore';s=17;t=10;Offset=0}) }
+diff --git a/src/kernels/Kokoro.HmxConvPlanes.ps1 b/src/kernels/Kokoro.HmxConvPlanes.ps1
+index 80e63b5..5e66065 100644
+--- a/src/kernels/Kokoro.HmxConvPlanes.ps1
++++ b/src/kernels/Kokoro.HmxConvPlanes.ps1
+@@ -36,6 +36,10 @@ function New-KokoroHmxConvPlanesSteps {
+         # m - TapDelay + reach, so with TapDelay >= reach the convolution reads only rows at or before m (backward).
+         # Each product retains its original weight panel; output row m is the centred output at row m - TapDelay.
+         [switch] $LowByteOnlyGroup3, [switch] $FirstOutputBlockOnly,
++        # One weight plane, one pass: each input halfword holds the high byte (zero point 128) in its odd position and the
++        # low byte (zero point 0) in its even one, so one accumulation computes both groups (r1 is not read). Group 0's
++        # planes keep their values in odd bytes as before; group 1's are in the even bytes of planes 2 and 3.
++        [switch] $OnePass,
+         [int[]] $ActivePanels, [ValidateRange(0, 32)][int] $TapDelay = 0
+     )
+     [int]$cb = $InputChannels / 32; [int]$ob = $OutputChannels / 32; [int]$groups = $OutputChannels / 64
+@@ -43,6 +47,7 @@ function New-KokoroHmxConvPlanesSteps {
+     $tableStride = if ($TableGroups) { $TableGroups } else { $accGroups }
+     if ($FirstOutputBlockOnly -and $groups -ne 1) { throw 'FirstOutputBlockOnly requires a 64-channel output.' }
+     if ($tableStride -lt $accGroups) { throw 'Table stride must cover every accumulator group' }
++    if ($OnePass -and $WeightPlanes -ne 1) { throw 'One pass takes one weight plane.' }
+     $wlOffset = $groups * $Kernel * $cb * 2048
+     [int]$half = ($Kernel - 1) / 2
+     if ($Dilation * $half -gt 31) { throw 'Tap shift exceeds one crouton' }
+@@ -95,6 +100,7 @@ function New-KokoroHmxConvPlanesSteps {
+         if($compact -and $g -gt 0){break}
+         $gw = $g * $Kernel * $cb * 2048
+         foreach ($group in 0..($accGroups - 1)) {
++            if ($OnePass -and $group -gt 0) { continue }
+             $s.Add(@{Op='mxclracc'})
+             if ($group -eq 0) {
+                 & $imm 15 $gw; $s.Add(@{Op='add'; d=13; s=2; t=15}); & $macs 0 13
+@@ -107,14 +113,15 @@ function New-KokoroHmxConvPlanesSteps {
+             foreach ($h in 0, 1) {
+                 if($FirstOutputBlockOnly -and $h -gt 0){continue}
+                 $o = 2 * $g + $h
+-                foreach ($plane in 0, 1) {
++                foreach ($plane in $(if ($OnePass) { 0..3 } else { 0, 1 })) {
+                     if($group -eq 2 -and $plane -eq 0 -and $LowByteOnlyGroup3){continue}
+                     $p = 2 * $group + $plane
+                     $s.Add(@{Op='addi'; d=14; s=3; i=(512 * $tableStride * $o + 256 * $p)})
+                     $s.Add(@{Op='bias-mxmem2'; s=14})
+                     & $imm 15 ($p * $PlaneStride + 2048 * $o)
+                     $s.Add(@{Op='add'; d=14; s=5; t=15})
+-                    $s.Add(@{Op=$(if ($plane -eq 0) { 'mxmem-after-retain-sat-ub' } else { 'mxmem-after-ub' }); s=14; t=11})
++                    # Only an output half's last store releases the accumulator.
++                    $s.Add(@{Op=$(if ($plane % 2 -eq 0) { 'mxmem-after-retain-sat-ub' } elseif ($OnePass -and $plane -eq 1) { 'mxmem-after-retain-ub' } else { 'mxmem-after-ub' }); s=14; t=11})
+                 }
+             }
+         }
+diff --git a/src/kernels/Kokoro.PlaneCombine.ps1 b/src/kernels/Kokoro.PlaneCombine.ps1
+index 343e249..1bb2be6 100644
+--- a/src/kernels/Kokoro.PlaneCombine.ps1
++++ b/src/kernels/Kokoro.PlaneCombine.ps1
+@@ -25,6 +25,8 @@ function New-KokoroPlaneCombineSteps {
+         [switch] $NoReturn,
+         # Residual: read R from r5 instead of the output tiles r1 (the residual of another ring, written to r1).
+         [switch] $FirstBlockOnly, [switch] $SeparateResidual,
++        # The second group's bytes are in the even positions of planes 2 and 3 (Kokoro.HmxConvPlanes.ps1 -OnePass).
++        [switch] $OnePass,
+         # The noise convolution starts with R = 0. Its destination can be written directly.
+         [switch] $ZeroResidual
+     )
+@@ -82,7 +84,7 @@ function New-KokoroPlaneCombineSteps {
+             else { $s.Add(@{Op='vasr-h';d=6;s=6;t=8}) }                     # sign-extend the odd byte
+         }
+         foreach ($g in $pairs) {
+-            $s.Add(@{Op='vshuffo-b';d=$g[0];s=$g[0];t=$g[1]})
++            $s.Add(@{Op=$(if ($OnePass -and $g[0] -eq 2) { 'vshuffe-b' } else { 'vshuffo-b' });d=$g[0];s=$g[0];t=$g[1]})
+             $s.Add(@{Op='vxor';d=$g[0];s=$g[0];t=29})                 # signed window
+         }
+         $s.Add(@{Op='vadd-h-sat';d=4;s=0;t=2})                        # value, int16
