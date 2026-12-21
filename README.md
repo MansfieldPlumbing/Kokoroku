@@ -1,6 +1,6 @@
 # Kokoroku
 
-**118.2× real time, end to end from text on a OnePlus 11.** The experimental document stream generated 571.425 seconds of speech in 4.834 seconds on the faster of two warm runs with `-Workers 5`. The other took 4.892 seconds (116.8×). The same chapter previously reached 74.4× on this phone. The PCM matched byte for byte. [Benchmark details](docs/results/generator-150x-study-sm8550-20261221.md).
+**124.15× peak, 122.82× sustained real time, end to end from text on a OnePlus 11.** The experimental document stream rendered the 64-passage first chapter of *Alice's Adventures in Wonderland* (661.600 seconds of speech) in 5.329 and 5.444 seconds across two warm runs with `-Workers 5`, using one DSP invocation per run. All three passes, including the cold pass, produced identical PCM SHA-256 hashes. The earlier 571.425-second fixture reached 118.2× peak. [Generator study](docs/results/generator-150x-study-sm8550-20261221.md).
 
 ## Build it and hear it
 
@@ -23,7 +23,7 @@ To speak on a phone, follow [Speak on the phone from a fresh clone](student/Hear
 
 | Chip | Hexagon | VTCM | Status |
 | --- | --- | ---: | --- |
-| Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified. Generator 128x real time (134–136x experimental); 118.2× end to end on the OnePlus 11 (experimental stream), sound matched to the PC by ear and by measurement. |
+| Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified. Generator 128x real time (134–136x experimental); 124.15× peak / 122.82× sustained end to end on the OnePlus 11 (experimental stream), sound matched to the PC by ear and by measurement. |
 | Snapdragon 8s Gen 3 (SM8635), e.g. moto razr 2024+ | v75 | 4 MiB | **Not supported yet.** The app and DSP program load, but the generator needs 7.6 MiB of VTCM. The smallest layout the existing settings produce is 5.4 MiB. |
 
 The generator must stay the same depth-first generator on every phone. Supporting 4 MiB VTCM phones is open work: it needs a layout of that same generator that fits in 4 MiB, with the same arithmetic and the same audio, qualified against the PC.
@@ -36,11 +36,26 @@ Kokoroku is an independent implementation of [Kokoro-82M](https://github.com/hex
 
 Its generator runs depth-first, keeping small activation windows close to the matrix hardware rather than materializing whole-utterance intermediate tensors. The result is a speech-generation engine written *for* the DSP, not a wrapper around a general-purpose inference runtime.
 
-**Measured on Snapdragon 8 Gen 2 (SM8550): 128× real-time DSP generator throughput today, 134–136× with the December 21 experimental build, and 118.2× end to end with the experimental document stream**. Since November 20 the generator rounds activations between layers (approved by listening); every later build must reproduce that approved PCM byte for byte. The November 19 builds at 107–110× were exact to the project's integer layer-by-layer reference. No Adreno GPU is used. HMX is a dedicated matrix accelerator on the Hexagon DSP.
+**Measured on Snapdragon 8 Gen 2 (SM8550): 128× real-time DSP generator throughput today, 134–136× with the December 21 experimental build, and 124.15× peak / 122.82× sustained end to end with the experimental document stream**. Since November 20 the generator rounds activations between layers (approved by listening); every later build must reproduce that approved PCM byte for byte. The November 19 builds at 107–110× were exact to the project's integer layer-by-layer reference. No Adreno GPU is used. HMX is a dedicated matrix accelerator on the Hexagon DSP.
 
 > **Project status:** Active systems research and reproducible hardware experiments. This repository is not yet a turnkey Android TTS library or a polished end-user release.
 
 ## Measured performance
+
+### December 21 — full-chapter document streaming
+
+OnePlus 11 (SM8550 / Hexagon v73), preferred Heart procedural frontend, five frontend workers, resident payloads and overlapping experimental document stream. Each pass rendered 661.600 seconds of speech in one DSP invocation.
+
+| Pass | Wall time | Real-time throughput | DSP input wait |
+| --- | ---: | ---: | ---: |
+| Cold | 14,441.477 ms | 45.81× | 4,239.260 ms |
+| Warm 1 | 5,329.144 ms | 124.15× | 66.135 ms |
+| Warm 2 | 5,444.143 ms | 121.53× | 0.046 ms |
+| Warm aggregate | 10,773.287 ms | **122.82×** | 66.181 ms |
+
+All passes reported the same PCM SHA-256: `0C68EF0DC6FD44BC0B08BCDD3F524FABEF8AA5542A3E911A0F8167DAD8DED381`. Validation passed and startup was restored. This establishes repeatability across these passes, not independent parity with a previous reference. The warm aggregate excludes cold startup.
+
+### November 19 — generator qualification
 
 The qualified November 19, 2026 **`section-front-pack`** candidate generated **11.775 seconds of 24 kHz speech** with the harmonic source on the DSP:
 
