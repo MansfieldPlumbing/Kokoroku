@@ -39,9 +39,27 @@ looking back is carried inside the generator's loop; the front end never resends
 | Harmonic phase (per harmonic, Q32) | Generator | Built: the source runs span by span with its phase carried (6287bf1). |
 | Noise counter | Generator | One sample counter for the whole stream; one seed per stream. |
 | Convolution and section history | Generator | Lives in the span loop; never zeroed mid-stream. |
-| Running levels (AdaIN) | Front end computes, generator applies | From a trailing window of voiced ticks only, held through pauses and silence, so a long rest does not pump the level. Sent as one level packet per span, applied at span starts and eased over the span. Replaces today's six whole-passage totals. |
+| Running levels (AdaIN) | Front end computes, generator applies | The running level below. Replaces today's six whole-passage totals. |
 | Voice row | Front end | Fixed for a speaker, not chosen by passage length. A change (another speaker) is a level packet with a new row, taking effect at the next span start. |
 | Prosody context (sentence, phrase, speaker) | Front end | Never crosses to the generator except as tick values. |
+
+## The running level (one definition for both halves)
+
+The generator's AdaIN levels and the front end's field decoder levels (today ten whole-passage channel means) use
+the same running level, so the two halves agree on what "loud" means at any moment:
+
+- Per channel, a running **mean and spread** (variance) of the channel's value, updated tick by tick.
+- **Only voiced ticks update it.** Unvoiced and silent ticks leave it exactly where it was, so a long rest, a
+  speaker change pause or a run of consonants does not drag the level toward silence. It holds; it does not decay.
+- The update is exponential with one **time constant, in seconds of voiced speech** (not ticks of wall clock, and
+  not frames of either side's own grid), set once by listening. A starting point is 3 s, about a long sentence.
+- It **starts** from the voice row's own defaults (the constants the passage fit has today at a typical length),
+  so the first sentence sounds as it does now.
+- It is **causal**: it looks only backward. Look-ahead belongs to prosody, not to levels.
+- The generator receives it as one level packet per span (eased across the span); the decoder applies it per tile.
+
+Changing from whole-passage levels to this one changes the sound slightly. The bit-identical speedups land
+first; this goes in behind a switch, and Scott listens before it becomes the default.
 
 ## Backpressure
 
