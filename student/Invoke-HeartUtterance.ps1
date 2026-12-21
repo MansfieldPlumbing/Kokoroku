@@ -49,8 +49,10 @@ try {
     $tables = [byte[]]::new($stream.Length)
     $stream.ReadExactly($tables,0,$tables.Length)
 } finally { $stream.Dispose() }
-if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($tables)) -cne
-    '0CECC381D7F0FC692CA958C4AC890FD2B32F0DA699A34EF2BA8898B0785985A5') { throw 'Unknown generator tables' }
+# The original tables, and the same with the constant second group of section-constant-group (Kokoro.FoldedTables.ps1).
+if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($tables)) -cnotin
+    '0CECC381D7F0FC692CA958C4AC890FD2B32F0DA699A34EF2BA8898B0785985A5',
+    '49C22FB5BB592533519796215813A1B1D18224410C340D17600C419CD91F6F0D') { throw 'Unknown generator tables' }
 $layout = [pscustomobject]@{ ConstantPacking=$packing }
 $check = ConvertTo-KokoroGeneratorStageCoefficients $tables $layout
 $original = [byte[]]::new($packing.KmBytes)

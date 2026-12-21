@@ -65,9 +65,36 @@ HMX time did not halve because the stores did not: they are now a larger share o
 Reproduce: `New-ExperimentCheckout.ps1 -Variant section-one-pass-planes`, then `Export-ExperimentGenerator.ps1 -OnePass`.
 The option is off by default.
 
+## The 128-channel sections' constant group
+
+`section-constant-group` (parent `section-one-pass-planes`, option `-FoldGroups`, off by default). These sections have no
+low input plane, so their second accumulator group is one constant per channel. The convolution no longer stores it, and
+the combine adds it from the stage's record instead of loading two planes. The payload's tables must hold the constants:
+`Convert-KokoroFoldedTables` (`src/jobs/Kokoro.FoldedTables.ps1` in the patch) writes them from the export's
+`folded-tables.json`. `Invoke-HeartUtterance.ps1` accepts those tables by hash.
+
+**Adding the constant to the first group's bias instead was not exact.** The phone's PCM check rejected that build. The
+likely cause: it moves the point where the first window clips, and the low byte wraps there. The saturating add in the
+combine keeps the original order, and that build is exact.
+
+One full window, 9 silent runs each, with counters, all with PCM `44064819…`:
+
+| Build | Library | Median |
+| --- | --- | ---: |
+| `section-one-pass-planes`, from above | `B9469F78…` | 84.94 ms |
+| **`section-constant-group`** | `2F59E577…` | **82.27 ms** |
+| The same with `section-branch-brigade` | `EF354E94…` | 83.18 ms |
+
+Story chapter 1, two warm passes a run, all with PCM `456A288A7F969A6C…`: 4,731 and 4,930 ms, against 4,882, 4,942, 4,890
+and 4,913 ms for the one-pass build run before and after it. The gain is smaller than the spread between passes.
+
+The timed libraries came from the document-stream copy of the generator. The recorded chain gives the same code except
+for ten words near the entry point, and the same ten differ for the one-pass build.
+
+**The branch brigade does not help here.** HMX and the workers overlap, but waiting on DMA grows from 5.9 to 8.9 ms and
+the 256-channel section stays at 28.7 ms. Its weight traffic, 647 MB a window, is now the limit.
+
 ## Next
 
-- **128-channel section, fixed second group.** It has no low plane, yet its convolutions still store a second group and
-  its combines still add it. That group is one constant per channel and can move into the first group's bias.
+- **256-channel section:** load its weights fewer times per window, then try the brigade again.
 - **128-channel section, 64 rows per crouton.** Halves its matrix passes. A worker's unit of work becomes 64 rows.
-- **Overlap** HVX and HMX in the 256-channel section, where they still take turns.

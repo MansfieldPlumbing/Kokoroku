@@ -1,0 +1,169 @@
+diff --git a/src/jobs/Kokoro.FoldedTables.ps1 b/src/jobs/Kokoro.FoldedTables.ps1
+new file mode 100644
+index 0000000..9989a2c
+--- /dev/null
++++ b/src/jobs/Kokoro.FoldedTables.ps1
+@@ -0,0 +1,25 @@
++#requires -Version 7.4
++# The second accumulator group of a convolution without a low input plane, as one constant per channel. Its accumulator is
++# zero, so its two stores are fixed bytes, w2 = sat_u8(B2 / 2^(L2 + 8)) << 8 | (B2 / 2^L2) & 255 (floors). The constant is
++# the signed window, w2 - 32768, in both halfwords of the channel's word at Rest. The combine adds it with the saturating
++# add that took the stored planes. (Adding it to the first group's bias instead is not exact: that moves the point where
++# the first window clips, and the low byte wraps there.)
++# Table layout per 32 channels: planes 0..5 (group p/2; high, low), each 32 fp16 scale words then 32 int32 biases. The high
++# plane's exponent field is 16 - L.
++function Convert-KokoroFoldedTables {
++    param([Parameter(Mandatory)][byte[]]$Tables, [Parameter(Mandatory)][object[]]$Folds)
++    $out = [byte[]]$Tables.Clone()
++    foreach ($fold in $Folds) {
++        for ($c = 0; $c -lt $fold.Channels; $c++) {
++            [int]$at = $fold.Offset + [math]::Floor($c / 32) * 1536 + 4 * ($c % 32) + 512
++            $scale = [BitConverter]::ToUInt32($Tables, $at)
++            if ($scale -band 0x3FF -or $scale -lt 0x400 -or $scale -gt 0x4000) { throw "Table scale $scale at $at is not a window of shift 0 to 15." }
++            $shift = 16 - [int]($scale -shr 10)
++            [long]$bias = [BitConverter]::ToInt32($Tables, $at + 128)
++            if ([BitConverter]::ToInt32($Tables, $at + 256 + 128) -ne $bias) { throw "The group's two planes differ in bias at $at." }
++            [long]$constant = (([math]::Clamp($bias -shr ($shift + 8), 0L, 255L) -shl 8) -bor (($bias -shr $shift) -band 255)) - 32768
++            [BitConverter]::GetBytes([uint32](($constant -band 0xFFFF) * 0x10001L)).CopyTo($out, [int]$fold.Rest + 4 * $c)
++        }
++    }
++    , $out
++}
+diff --git a/src/jobs/Kokoro.Generator60x16Run.ps1 b/src/jobs/Kokoro.Generator60x16Run.ps1
+index ff518d2..dc458ed 100644
+--- a/src/jobs/Kokoro.Generator60x16Run.ps1
++++ b/src/jobs/Kokoro.Generator60x16Run.ps1
+@@ -182,6 +182,9 @@ function New-KokoroGenerator60x16RunSteps {
+         # The chunked 256-channel section's two byte planes share one matrix pass: its fill writes whole biased halfwords,
+         # its convolutions accumulate once, and its combines read the second group from even bytes.
+         [switch]$OnePass,
++        # Sections without a low input plane neither store nor read their second accumulator group: the combine adds it as
++        # one constant per channel. Layout.FoldedTables lists where the payload must hold them (Kokoro.FoldedTables.ps1).
++        [switch]$FoldGroups,
+         # Backward schedule: the controller contact. Each fill reads the controller value v of its tile's position (one
+         # int32 word per tile, v << 16) and applies K = K_base + P_K * v and M = M_base + P_M * v per channel (Q31
+         # multiply, as K * x), with K_base, M_base and S from the stage's supplied AdaIN values as before and P_K, P_M per
+@@ -207,6 +210,7 @@ function New-KokoroGenerator60x16RunSteps {
+         # Power lifecycle records and context (src/jobs/Kokoro.HmxConvRun.ps1); the defaults emit exactly as before.
+         [string[]]$PowerVotes,[ValidateSet('PerVote','Shared')][string]$PowerContext='PerVote')
+ 
++    if($FoldGroups -and ($WeightPlanes -ne 1 -or $Schedule -ne 'Backward')){ throw 'Folded groups are an option of the one-weight-plane backward schedule.' }
+     if($OnePass -and ($WeightPlanes -ne 1 -or $Schedule -ne 'Backward' -or $Brigade)){ throw 'One pass is an option of the one-weight-plane backward schedule.' }
+     if($WeightPlanes -eq 1 -and $Schedule -eq 'Layer'){ throw 'One weight plane is a backward schedule option.' }
+     $packets={ param([object[]]$Steps) $grouped=if($VectorPackets){ Group-HexagonPackets $Steps } else { $Steps }; $grouped }
+@@ -1913,9 +1917,12 @@ function New-KokoroGenerator60x16RunSteps {
+     foreach($r in 16,18,20,22,24,26){$s.Add(@{Op='load-d';d=$r;s=29;Offset=(($r-16)*4)})}
+     $s.Add(@{Op='dealloc-return'})
+ 
++    $foldedTables=[Collections.Generic.List[object]]::new()
+     $bodies=[Collections.Generic.List[object]]::new()
+     for($section=0;$section -lt $sections.Count;$section++){
+     if($sections.Count -gt 1){ . $bind $section }
++    $foldHere=$FoldGroups -and $WeightPlanes -eq 1 -and $sectionSchedule -eq 'Backward' -and $sfx -cnotlike '*_c256'
++    if($foldHere){ foreach($g in $tileStages){ $foldedTables.Add([pscustomobject]@{Offset=[long]$g.RecordOffset+$tablesAt;Rest=[long]$g.RecordOffset+$ratiosAt+1024;Channels=$Channels}) } }
+     $onePassHere=$OnePass -and $WeightPlanes -eq 1 -and $sfx -clike '*_c256'
+     $bodies.Add(@("body_turns$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -OnePass:$onePassHere -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurns$sfx" -ControllerContact:$ControllerContact -Pipelined))))
+     if($AdaInMode -eq 'Constants'){
+@@ -1924,7 +1931,7 @@ function New-KokoroGenerator60x16RunSteps {
+         $bodies.Add(@("body_moments$sfx",@(New-KokoroAdaInMoments16Steps -Channels $Channels -LabelPrefix "adainmoments16$sfx")))
+         $bodies.Add(@("body_coeff$sfx",@(New-KokoroAdaInTurnsCoefficientsSteps -Channels $Channels -LabelPrefix "turnscoeff$sfx")))
+     }
+-    $combineGroups=if($WeightPlanes -eq 2){@{Groups=3;Group3Shifts=$true}}else{@{Groups=2}}
++    $combineGroups=if($foldHere){@{Groups=1}}elseif($WeightPlanes -eq 2){@{Groups=3;Group3Shifts=$true}}else{@{Groups=2}}
+     $convPlanes=if($WeightPlanes -eq 2){@{WeightPlanes=2}}else{@{WeightPlanes=1;TableGroups=3}}
+     $bodies.Add(@("body_combine_conv$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Conv -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineconv$sfx"))))
+     # ups.0 convolves both weight planes: with one resblock weight plane its combine is the three-group form.
+@@ -1970,7 +1977,7 @@ function New-KokoroGenerator60x16RunSteps {
+             $bodies.Add((& $branchBodies "body_combine_residualB_$($sharing[0])$sfx" "body_combine_residual_separate$sfx" @($planesStride,$ringBytes,(6L*$recordBytes),0L,0L,$sharing[1])))
+         }
+         $bodies.Add((& $branchBodies "body_combine_convB$sfx" "body_combine_conv$sfx" @($planesStride,$ringBytes,(6L*$recordBytes),0L,0L,0L)))
+-        for($branch=0;$branch -lt $branches;$branch++){ for($st=0;$st -lt 6;$st++){ $bodies.Add(@("body_convB_b${branch}_s$st$sfx",@(New-KokoroHmxConvPlanesSteps -OnePass:$onePassHere -LowByteOnlyGroup3 -InputChannels $Channels -OutputChannels $Channels -Kernel $sectionKernels[$branch] -Dilation $(if($st % 2){1}else{1+$st}) @convPlanes -PlaneStride $planeStride -TapDelay (& $tapDelay $branch $st) -LabelPrefix "g16b_b${branch}_s$st$sfx"))) } }
++        for($branch=0;$branch -lt $branches;$branch++){ for($st=0;$st -lt 6;$st++){ $bodies.Add(@("body_convB_b${branch}_s$st$sfx",@(New-KokoroHmxConvPlanesSteps -FirstGroupOnly:$foldHere -OnePass:$onePassHere -LowByteOnlyGroup3 -InputChannels $Channels -OutputChannels $Channels -Kernel $sectionKernels[$branch] -Dilation $(if($st % 2){1}else{1+$st}) @convPlanes -PlaneStride $planeStride -TapDelay (& $tapDelay $branch $st) -LabelPrefix "g16b_b${branch}_s$st$sfx"))) } }
+     }
+     $bodies.Add(@("body_mean$sfx",@(& $packets @(New-KokoroBranchMean16Steps -Channels $Channels -LabelPrefix "branchmean16$sfx"))))
+     for($b=0;$b -lt $branches;$b++){foreach($d in 1,3,5){$bodies.Add(@("body_conv_b${b}_d$d$sfx",@(New-KokoroHmxConvPlanesSteps -OnePass:$onePassHere -LowByteOnlyGroup3 -InputChannels $Channels -OutputChannels $Channels -Kernel $sectionKernels[$b] -Dilation $d @convPlanes -PlaneStride $planeStride -LabelPrefix "g16_b${b}_d$d$sfx")))}}
+@@ -2106,6 +2113,7 @@ function New-KokoroGenerator60x16RunSteps {
+     . $bind (@(for($i=0;$i -lt $sections.Count;$i++){ if(-not $sections[$i].Source){ $i } })[-1])
+     $resultLayout=[ordered]@{Frames=$Frames;Tiles=$tiles;InputBytes=$totalInput;WeightBytes=$totalWeights;ParameterBytes=$totalParameters;OutputBytes=$totalOutput;VtcmBytes=$vtcmTotal;Samples=$(if($Tail){5*($Frames-1)}else{1});PcmOffset=$(if($Tail){$pcmOffset}else{256});BranchStride=$stride;FinalWorkspaceOffset=$finalOffset;CoefficientOffset=$coefOffset;ScratchOffset=$scratchOffset;CompletedStages=$(6*$branches+[int]$withMean);BatchTiles=$batch;HvxThreads=$HvxThreads;Regions=$layout.Regions}
+     $resultLayout.AdaInMode=$AdaInMode
++    if($FoldGroups){$resultLayout.FoldedTables=$foldedTables.ToArray()}
+     $resultLayout.WeightRegions=$weightRegions.ToArray()
+     $resultLayout.SourceStreams=@($sourceStreams | Where-Object { $null -ne $_ })
+     $resultLayout.Spans=$spans
+diff --git a/src/kernels/Kokoro.HmxConvPlanes.ps1 b/src/kernels/Kokoro.HmxConvPlanes.ps1
+index 5e66065..2a6ec08 100644
+--- a/src/kernels/Kokoro.HmxConvPlanes.ps1
++++ b/src/kernels/Kokoro.HmxConvPlanes.ps1
+@@ -40,6 +40,9 @@ function New-KokoroHmxConvPlanesSteps {
+         # low byte (zero point 0) in its even one, so one accumulation computes both groups (r1 is not read). Group 0's
+         # planes keep their values in odd bytes as before; group 1's are in the even bytes of planes 2 and 3.
+         [switch] $OnePass,
++        # One weight plane without a low input plane: the second group is one constant per channel, which the
++        # combine reads from the record (Kokoro.FoldedTables.ps1), so it is neither accumulated nor stored.
++        [switch] $FirstGroupOnly,
+         [int[]] $ActivePanels, [ValidateRange(0, 32)][int] $TapDelay = 0
+     )
+     [int]$cb = $InputChannels / 32; [int]$ob = $OutputChannels / 32; [int]$groups = $OutputChannels / 64
+@@ -100,7 +103,7 @@ function New-KokoroHmxConvPlanesSteps {
+         if($compact -and $g -gt 0){break}
+         $gw = $g * $Kernel * $cb * 2048
+         foreach ($group in 0..($accGroups - 1)) {
+-            if ($OnePass -and $group -gt 0) { continue }
++            if (($OnePass -or $FirstGroupOnly) -and $group -gt 0) { continue }
+             $s.Add(@{Op='mxclracc'})
+             if ($group -eq 0) {
+                 & $imm 15 $gw; $s.Add(@{Op='add'; d=13; s=2; t=15}); & $macs 0 13
+diff --git a/src/kernels/Kokoro.PlaneCombine.ps1 b/src/kernels/Kokoro.PlaneCombine.ps1
+index 1bb2be6..e9f6ee0 100644
+--- a/src/kernels/Kokoro.PlaneCombine.ps1
++++ b/src/kernels/Kokoro.PlaneCombine.ps1
+@@ -18,7 +18,7 @@ function New-KokoroPlaneCombineSteps {
+     param(
+         [ValidateSet('Conv','Residual')][string] $Mode = 'Conv',
+         [ValidateSet(64, 128, 256)][int] $Channels = 128,
+-        [ValidateSet(2,3)][int] $Groups = 2,
++        [ValidateSet(1,2,3)][int] $Groups = 2,
+         [switch] $Group3Shifts,
+         [Parameter(Mandatory)][ValidateRange(2048, 1073741824)][long] $PlaneStride,
+         [string] $LabelPrefix = 'planecombine',
+@@ -60,7 +60,7 @@ function New-KokoroPlaneCombineSteps {
+         for ($b = 0; $b -lt $ob; $b++) { $s.Add(@{Op='addi';d=6;s=2;i=(1024+128*$b)}); $s.Add(@{Op='vload';d=($shiftBase+$b);s=6;Offset=0}) }
+     }
+     $s.Add(@{Op='addi';d=15;s=3;i=0})
+-    $hardwareRowLoop = $Groups -eq 2 -and !$NoReturn
++    $hardwareRowLoop = $Groups -le 2 -and !$NoReturn
+     $tile = "${LabelPrefix}_tile"
+     $s.Add(@{Op='label';Name=$tile})
+     for ($b = 0; $b -lt $ob; $b++) {
+@@ -68,15 +68,19 @@ function New-KokoroPlaneCombineSteps {
+         $width=if($Group3Shifts -and $shiftBase -lt 16){1}else{4}
+         $s.Add(@{Op='imm';d=14;i=(16/$width)})
+         $pair = "${LabelPrefix}_b${b}"
++        # -Groups 1: the second group's signed window is one constant per channel, at r2 + 1024 in both modes.
++        if ($Groups -eq 1) { $s.Add(@{Op='addi';d=6;s=2;i=(1024+128*$b)}); $s.Add(@{Op='vload';d=24;s=6;Offset=0}) }
+         if ($hardwareRowLoop) { $s.Add(@{Op='loop0-r';s=14;Label=$pair}) }
+         $s.Add(@{Op='label';Name=$pair})
+         # Planes: r0 (A1 high), r0+S (A1 low), r0+2S (A2 high), r0+3S (A2 low).
+         $innerStart=$s.Count
+         $s.Add(@{Op='vload';d=0;s=0;Offset=0})
+         $s.Add(@{Op='add';d=11;s=0;t=10}); $s.Add(@{Op='vload';d=1;s=11;Offset=0})
+-        $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='vload';d=2;s=11;Offset=0})
+-        $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='vload';d=3;s=11;Offset=0})
+-        $pairs = @(@(0,1),@(2,3))
++        if ($Groups -gt 1) {
++            $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='vload';d=2;s=11;Offset=0})
++            $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='vload';d=3;s=11;Offset=0})
++        }
++        $pairs = @(if ($Groups -eq 1) { ,@(0,1) } else { @(0,1),@(2,3) })
+         if ($Groups -eq 3) {
+             # Low x low group: only its low plane (r0+5S) is read; the byte is its whole signed window.
+             $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='vload';d=6;s=11;Offset=0})
+@@ -87,7 +91,7 @@ function New-KokoroPlaneCombineSteps {
+             $s.Add(@{Op=$(if ($OnePass -and $g[0] -eq 2) { 'vshuffe-b' } else { 'vshuffo-b' });d=$g[0];s=$g[0];t=$g[1]})
+             $s.Add(@{Op='vxor';d=$g[0];s=$g[0];t=29})                 # signed window
+         }
+-        $s.Add(@{Op='vadd-h-sat';d=4;s=0;t=2})                        # value, int16
++        $s.Add(@{Op='vadd-h-sat';d=4;s=0;t=$(if ($Groups -eq 1) { 24 } else { 2 })})   # value, int16
+         if ($Groups -eq 3) { $s.Add(@{Op='vadd-h-sat';d=4;s=4;t=6}) }
+         if ($Mode -eq 'Residual') {
+             $s.Add(@{Op='vmpy-h-rnd-sat';d=4;s=4;t=($ratioBase+$b)})          # O = v * ratio_c

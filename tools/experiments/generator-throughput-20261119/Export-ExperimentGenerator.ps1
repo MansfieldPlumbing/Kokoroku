@@ -10,7 +10,10 @@ param(
     # The section-branch-brigade variant's schedule (its checkout must carry that patch).
     [switch]$Brigade,
     # The section-one-pass-planes variant (its checkout must carry that patch).
-    [switch]$OnePass
+    [switch]$OnePass,
+    # The section-constant-group variant (its checkout must carry that patch). It also needs folded tables:
+    # Convert-KokoroFoldedTables on the fixture's tables.bin, with the folded-tables.json written here.
+    [switch]$FoldGroups
 )
 $ErrorActionPreference = 'Stop'
 if ($DocumentStream -and (!$ResidentPayloads -or !$ValidPcmSpans)) { throw 'Document stream requires resident payloads and valid PCM spans.' }
@@ -39,6 +42,7 @@ $options = @{
 }
 if ($Brigade) { $options.Brigade = $true }
 if ($OnePass) { $options.OnePass = $true }
+if ($FoldGroups) { $options.FoldGroups = $true }
 if ($ValidPcmSpans) { $options.ValidPcmSpans = $true }
 if ($DocumentStream) { $options.DocumentStream = $true }
 if ($ProfileTiming) { $options.PmuEvents = @(0,0,0,0,0,0,0,0) }
@@ -64,6 +68,7 @@ if ($DocumentStream) {
     }
 }
 $layout | ConvertTo-Json | Set-Content (Join-Path $destination 'runner-layout.json')
+if ($FoldGroups) { $job.Layout.FoldedTables | ConvertTo-Json | Set-Content (Join-Path $destination 'folded-tables.json') }
 if ($ProfileTiming) {
     $job.Layout.PmuProfile | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $destination 'profile-layout.json')
 }
