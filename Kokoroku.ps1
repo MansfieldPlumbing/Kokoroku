@@ -2526,10 +2526,13 @@ function Read-StudentText([type] $Kernel, [byte[]] $Bytes) {
     $ranks = foreach ($i in 0..3) { $reader.ReadInt32() }; $at = [int]$reader.BaseStream.Position; $sizes = @((2560 * $symbols.Length), 1536, 1536)
     foreach ($i in 0..3) { $rows, $columns = $i -lt 2 ? (512, 2560) : (1024, 768); $sizes += ($ranks[$i] ? $ranks[$i] * ($rows + $columns) : $rows * $columns), $rows }
     $blocks = foreach ($size in $sizes) { , $Kernel::Widen($Bytes, $at, $size); $at += 2 * $size }; if ($at -ne $Bytes.Length) { throw 'The text procedure has another length than its header says.' }
-    [pscustomobject]@{ Kernel = $Kernel; Symbols = $symbols; Ranks = $ranks; Table = $blocks[0]; Gain = $blocks[1]; Shift = $blocks[2]; Weights = $blocks[3, 5, 7, 9]; Bias = $blocks[4, 6, 8, 10] }
+    [pscustomobject]@{ Kernel = $Kernel; Ahead = 0; Block = 32; Symbols = $symbols; Ranks = $ranks; Table = $blocks[0]; Gain = $blocks[1]; Shift = $blocks[2]; Weights = $blocks[3, 5, 7, 9]; Bias = $blocks[4, 6, 8, 10] }
 }
 
-# 512 numbers for each token.
+# 512 numbers for each token. Half of them come from a pass that reads backward from the end of the text. With Ahead above 0 no end
+# is needed: tokens are read in blocks counted from the start, each by a pass that begins Ahead tokens past it. A token's numbers
+# then depend on nothing later than its block's end, Ahead, and the 6 the windows see, so text that is still to come changes none
+# of them. 16 ahead moves the field by about 0.3 % on Alice (docs/results/front-end-stream-20261221.md). 0 is the whole pass.
 function Get-StudentTextNumbers($Text, [int[]] $Tokens) {
     $count = $Tokens.Length; $rows = [int[]]::new($count); $none = [float[]]::new(0); $make = $Text.Kernel
     for ($i = 0; $i -lt $count; $i++) { $rows[$i] = [Array]::IndexOf($Text.Symbols, $Tokens[$i]); if ($rows[$i] -lt 0) { throw "FAIL_INSUFFICIENT_DATA at token $i (id $($Tokens[$i])): the small text encoder has no row for it" } }
@@ -2537,7 +2540,15 @@ function Get-StudentTextNumbers($Text, [int[]] $Tokens) {
     foreach ($i in 0, 1) { $x = $make::Window($x, $count, $Text.Weights[$i], $Text.Ranks[$i], $Text.Bias[$i], 0); $make::Normalize($x, $count, $Text.Gain, $Text.Shift, $i + 1) }
     $numbers = [float[]]::new(512 * $count); $back = [float[]]::new(2048); [Array]::Copy($Text.Bias[3], 0, $back, 1024, 1024)
     $make::Recur($x, $count, $Text.Weights[2], $Text.Ranks[2], $Text.Bias[2], 0, $numbers, $none, $none)
-    $make::Recur($x, $count, $Text.Weights[3], $Text.Ranks[3], $back, 1, $numbers, $none, $none)
+    if ($Text.Ahead -le 0) { $make::Recur($x, $count, $Text.Weights[3], $Text.Ranks[3], $back, 1, $numbers, $none, $none) }
+    else {
+        for ($from = 0; $from -lt $count; $from += $Text.Block) {
+            $own = [Math]::Min($Text.Block, $count - $from); $n = [Math]::Min($count - $from, $own + $Text.Ahead)
+            $part = [float[]]::new(512 * ($n + 4)); [Array]::Copy($x, 512 * ($from + 2), $part, 1024, 512 * $n); $made = [float[]]::new(512 * $n)
+            $make::Recur($part, $n, $Text.Weights[3], $Text.Ranks[3], $back, 1, $made, $none, $none)
+            for ($t = 0; $t -lt $own; $t++) { [Array]::Copy($made, 512 * $t + 256, $numbers, 512 * ($from + $t) + 256, 256) }
+        }
+    }
     , $numbers
 }
 
