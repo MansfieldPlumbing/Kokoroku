@@ -451,3 +451,28 @@ Overlapped warm passes (2, 4, 6) and the generator's median per call:
 | `section-pipelined-fill` | **7,691–7,725 ms** | **74.1x** | **87.4–87.8 ms** |
 
 The pipelined fill saves about 410 ms on the chapter, 5%, with the same audio.
+
+## Toward 130x end to end: stop generating silence (plan, 2026-12-21)
+
+Scott's goal: 130x end to end on a chapter. On story chapter 1 the front end is already pipelined: 144 ms per passage
+on the CPU, run by four workers behind the generator, so it is off the critical path. The chapter is generator-bound:
+86 calls x 87.4 ms + 0.2 s for the first passage = 7.7 s. Front-end work cannot move it.
+
+Every call makes a full 11.775 s window. Story passages average 6.6 s (56% fill) and Alice's 10.3 s (88%). Stopping
+after the last tile a passage needs would take the story to about 130x and Alice to about 127x with the pipelined
+generator, with the same arithmetic and the same valid samples (every convolution is causal and AdaIN's coefficients
+are supplied; see "The least computation for N samples").
+
+Two forms:
+
+1. **Runtime frames (the right one).** `New-KokoroGenerator60x16RunSteps -RuntimeFrames` already reads the frame count
+   at run time, but only for complete residual stages: it throws for `-Whole`, `-Source`, `-Front` and `-Tail`
+   (`src/jobs/Kokoro.Generator60x16Run.ps1`, the check after the HVX thread check). Extending it to the whole
+   generator means each section's tile loops, span boundaries and the tail's overlap take their bound from the
+   input, plus a drain of one tile per residual pair. One library, one packing.
+2. **A few fixed window lengths (the stopgap).** Export the same recipe at two or three `Frames` values (each must
+   be 6m + 1) and pick the shortest that holds each passage. Needs one packing and one skel per length in the
+   runner.
+
+The gate for either: for each passage, the shorter run's valid samples equal the full window's byte for byte, then
+the whole chapter's PCM matches `456A288A…`.
