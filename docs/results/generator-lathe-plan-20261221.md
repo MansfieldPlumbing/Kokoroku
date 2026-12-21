@@ -96,3 +96,33 @@ is no longer the gate. Instead:
 - Then carried history and streaming levels: listening, plus loudness consistency (short-term loudness spread across
   a chapter) and continuity at former passage edges, against today's output.
 - Throughput on Alice chapter 1 and randomly chosen chapters of a second long text, end to end from text.
+
+## Progress (2026-12-21 evening)
+
+- **The span loop covers the shipping configuration** (`aed363c`): resident sources take their lockstep steps at run
+  time. A three-window export (169,561 frames) loops spans 2-5; looped and unrolled programs gave identical PCM on the
+  OnePlus 11.
+- **What still grows with the span index inside the loop** (three-window export with `-WorkspaceWindows`, every
+  immediate the loop makes span-relative, by stride):
+
+  | Stride per span | Immediates | What |
+  | ---: | ---: | --- |
+  | 393,216 B (12 x tiles) | 1 | `x`, the job input (r20) |
+  | 2,949,120 B / 1,966,080 B | 360 / 60 | 256-channel source and section tensors that are not windowed, chiefly `Har256` |
+  | 5,898,240 B (720 tiles) | 46 | `Har128` and `Main128.Final` (the tail's input), not windowed |
+  | 230,400 B | 45 | PCM out (r23) |
+  | 30, 180 | 5 | step counters (r15, r17, r19) |
+
+  The harmonic source runs once for the whole window **before** the spans (`Har256`, `Har128`: "harmonic source
+  (before the spans)"), so its output cannot be windowed. Every other handed-over tensor is already windowed.
+
+## Next steps, in order
+
+1. Harmonic source per span: run the chunked source inside each span over the span's own samples, its phase carried
+   from span to span (the chunked source already carries `P` between chunks), and window `Har256`/`Har128`.
+2. Window `Main128.Final` for the tail.
+3. Rings for `x` and PCM: the span-relative base + r16 * stride becomes base + (r16 mod ring) * stride, with the
+   producer writing a halo copy at the ring's wrap.
+4. Loop end from the producer through the mailbox; silence padding flushes the last 0.2 s.
+Each step keeps the three-window export's PCM (`8EEC7D8C...` on its fixed test input) until step 1 changes noise
+or phase handling, where the overlap result is the reference.
