@@ -2425,6 +2425,42 @@ function ConvertTo-StudentLabelWords([string] $Digits) {
 
 # The frontend with Numbers: each number in the sentence as an object, said by what it is doing. With no evidence the shipping
 # reading stays.
+# Sound laws of American English that the released dictionary breaks, applied to each word after every other layer. Each
+# rule is a fact about the language, not about one word, and says why in the token's source:
+#   one word is said as one piece; "adding" came out as "add" and "ing".
+#   /oʊ/ does not come before /ɹ/ in a syllable: the dictionary has door and four with ɔɹ but floor, more and roar with Oɹ.
+#   /ʌ/ does not come before /ɹ/ and a consonant: that is /ɜɹ/, as in perfectly; "perfect" alone came out as "parfect".
+#   no word holds a doubled l: "unnaturally" came out with two.
+#   t before a syllabic -en is not flapped (button, written, straighten), so neither is it in straightened or straightening.
+#   the prefix un- before a word keeps its vowel (unspoken, unhappy, unnatural), except the function words unless and until.
+function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
+    $laws = @(
+        @('one piece', { param($w, $p) ($w -cmatch "^[A-Za-z]+$") ? $p.Replace(' ', '') : $p }),
+        @('no oh before r', { param($w, $p) [regex]::Replace($p, 'O(ˈ|ˌ)?ɹ', { param($m) 'ɔ' + $m.Groups[1].Value + 'ɹ' }) }),
+        @('ur before a consonant', { param($w, $p) [regex]::Replace($p, 'ʌɹ(?=[^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ]|$)', 'ɜɹ') }),
+        @('no double l', { param($w, $p) $p.Replace('ll', 'l') }),
+        @('no flap before -en', { param($w, $p) ($w -cmatch 'ten') ? $p.Replace('ɾən', 'tən') : $p }),
+        @('un- keeps its vowel', { param($w, $p) $low = $w.ToLowerInvariant(); ($low -cmatch '^un[a-z]{3,}$' -and $low -cnotin 'unless', 'until' -and $p.StartsWith('ən') -and $Lexicon::Find($low.Substring(2)) -ge 0) ? 'ʌ' + $p.Substring(1) : $p }.GetNewClosure()))
+    $pronounce = {
+        param([string] $Sentence)
+        $result = $Frontend.Pronounce.Invoke($Sentence)
+        if (!$result.Complete -or !$result.KokoroPhones) { return $result }
+        $edits = [Collections.Generic.List[object]]::new()
+        foreach ($t in @($result.Tokens)) {
+            $word = [string]$t.Word; $was = [string]$t.Pron
+            if (!$was -or $null -eq $t.EmissionStart -or $t.PronunciationSource -ceq 'NumberRole' -or $word -cnotmatch '[A-Za-z]') { continue }
+            $now = $was; $used = [Collections.Generic.List[string]]::new()
+            foreach ($law in $laws) { $next = [string](& $law[1] $word $now); if ($next -cne $now) { $used.Add($law[0]); $now = $next } }
+            if ($used.Count -and ([string]$result.KokoroPhones).Substring($t.EmissionStart, $was.Length) -ceq $was) {
+                $edits.Add(@([int]$t.EmissionStart, $was.Length, $now)); $t.Resolve($now); $t.PronunciationSource = "SoundLaw $($used -join ', ')"
+            }
+        }
+        if ($edits.Count) { Edit-StudentPhones $result $edits }
+        $result
+    }.GetNewClosure()
+    $open = [ordered]@{ Pronounce = [Func[string, object]]$pronounce }; foreach ($p in 'People', 'Forget', 'Vocab', 'Styles') { if ($Frontend.$p) { $open[$p] = $Frontend.$p } }; [pscustomobject]$open
+}
+
 function Open-StudentNumbers($Frontend) {
     $set = { param($text) , [Collections.Generic.HashSet[string]]::new([string[]]$text.Split(' '), [StringComparer]::Ordinal) }
     $rulers = & $set 'Henry George Edward Louis Charles James William Richard Elizabeth Mary John Paul Pius Benedict Leo Philip Gregory Clement Innocent Alexander Nicholas Frederick Peter Catherine Napoleon Ramses Rameses Ptolemy Robert David Malcolm Christian Gustav Albert Ferdinand Alfonso Francis Joseph Urban Boniface Henri Juan Carlos Wilhelm Otto Leopold Baldwin Darius Xerxes Cleopatra Margaret Isabella'
@@ -3538,6 +3574,7 @@ function Open-KokorokuPronunciation($System, [string] $Name) {
         $front = Open-StudentOccurrences (Open-StudentNames $front) $lexicon (& $lines 'NameBook')
         $front = Open-StudentWordParts $front $lexicon (Open-KokorokuKernel $System 'WordPartsKernel' 'StudentWordParts') (& $lines 'WordPieces') (& $lines 'ShortForms') (& $lines 'WordStress')
         $front = Open-StudentNumbers $front
+        $front = Open-StudentSoundLaws $front $lexicon
         $front | Add-Member -NotePropertyName Passage -NotePropertyValue (Open-StudentPassage $front $table ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'PassageClues')))); $front
     }
 }
