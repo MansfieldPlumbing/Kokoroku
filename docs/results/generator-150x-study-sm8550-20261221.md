@@ -248,3 +248,56 @@ convolution.
 3. **Prediction.** PCM identical. The 256-channel stage falls from 35.8 to 24–28 ms, and the whole call from 92.0 to
    82–86 ms.
 4. **Proven wrong if** the stage falls by under 4 ms, or if the HMX marks grow by more than 20%.
+
+## The branch brigade on the phone, 2026-12-21
+
+`section-branch-brigade` (parent `section-rounded-high`) changes only the chunked section's interior blocks; edge blocks
+keep today's order. Rebuild with `New-ExperimentCheckout.ps1 -Variant section-branch-brigade` and
+`Export-ExperimentGenerator.ps1 -Brigade`.
+
+How it works:
+
+- The controller issues each branch's whole 4-tile convolution, kernel 11 first, then 7, then 3.
+- During each convolution, the three workers run one composite body each. Workers 2 and 3 save that branch's history.
+  All three combine the previous branch's tiles and fill its next stage: worker 1 takes tiles 2 and 3, workers 2 and 3
+  take tiles 0 and 1.
+- Stage 0's fill of every branch runs as before, on four threads.
+
+Lighthouse fixture, 13 runs each:
+
+| Build | Library | Warm median | PCM |
+| --- | --- | ---: | --- |
+| `section-rounded-high`, control | `8BB0ABBB…` | 91.970 ms | `44064819…`, every run |
+| Brigade, weights queued as each convolution returns | `CF1F7478…` | 96.672 ms | `44064819…`, every run |
+| **Brigade, weights queued one phase later** | | **88.958 ms** | `44064819…`, every run |
+
+**The first build was slower, and the profile said why.** Waiting on DMA grew from 6.1 to 16.3 ms. The convolution's
+wait (`dmwait`, which waits for every queued transfer) caught the weights the previous phase had just queued. Queuing
+each branch's next weights one phase later, behind that phase's wait, gives each transfer a whole convolution and join
+to land.
+
+**Profile of the fixed build** (timing build 92.563 ms):
+
+| Interval | ms |
+| --- | ---: |
+| 256-channel section | 32.65, from 35.76 |
+| HMX | 18.20 |
+| Waiting on DMA | 6.98 |
+| Waiting for the workers after the kernel-11 convolution | 0.15 |
+| Waiting for the workers after the kernel-7 convolution | 0.51 |
+| Waiting for the workers after the kernel-3 convolution | 1.28 |
+
+The workers now keep up. The worst wait is after the short kernel-3 convolution, while the workers finish the
+kernel-7 branch, not at the kernel-11 handoff.
+
+**What limits the section now is weight traffic.** The DMA ledger gives **617 MB of weights per call** for the
+256-channel main section: every 4-tile block reloads all 18 weight sets, about 8.3 MB a block over about 75 blocks.
+At the measured 37 to 55 GB/s (`dma-copy-sm8550-sm8635-20261007.md`), that is 11 to 17 ms of transfer per call,
+sharing VTCM with HMX and the workers. Everything else the generator moves is under 250 MB.
+
+The block size is capped at one tile per HVX thread (`BatchTiles <= HvxThreads`, four), so the weights are reloaded
+every four tiles. Eight-tile blocks would halve the traffic to about 308 MB. That is work removed rather than sped up:
+the same weights fetched half as often.
+
+Next experiment: let the chunked section take 8-tile blocks (two tiles per worker unit), if its VTCM layout fits. Expect
+most of the remaining 7 ms of DMA waiting back.
