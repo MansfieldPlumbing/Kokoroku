@@ -5614,6 +5614,6 @@ if ($KokorokuMode -cne 'Library') {
     switch ($KokorokuMode) {
         'Api' { $kokoroku }
         'Speak' { if (!$KokorokuText) { throw 'Speak needs -Text.' }; $speech = $kokoroku.Voices[$kokoroku.Composition.Voice].Speak($KokorokuText); if ($KokorokuOut) { $kokoroku.Save($speech, $KokorokuOut) }; $speech }
-        'Qualify' { if (![IO.File]::Exists("$PSScriptRoot/Test-Kokoroku.ps1")) { throw 'The checks are in the repository. Run Test-Kokoroku.ps1 from there with -Package naming this folder.' }; & "$PSScriptRoot/Test-Kokoroku.ps1" -System $kokoroku }
+        'Qualify' { if (![IO.File]::Exists("$PSScriptRoot/Test-Kokoroku.ps1")) { throw 'The checks are in the repository. Run Test-Kokoroku.ps1 from there with -Package naming this folder.' }; & "$PSScriptRoot/Test-Kokoroku.ps1" -System $kokoroku; exit $LASTEXITCODE }
     }
 }

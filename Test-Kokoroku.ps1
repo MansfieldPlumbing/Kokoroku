@@ -4,15 +4,19 @@
 Every check Kokoroku has, and what they do not settle. Run it as ./Kokoroku.ps1 -Mode Qualify
 .DESCRIPTION
 Resources against their digests, the entry point against the launcher it replaces, each stage changed alone, refusals, a replay,
-and the older checks Kokoroku.psd1 names. -Package names the folder of a packed Kokoroku to check instead. Ends with what is still open. Exit code 1 when anything failed.
+and the older checks Kokoroku.psd1 names. -Package names the folder of a packed Kokoroku to check instead. Ends with what is still open. A check
+whose optional files are not here says NOT RUN and is counted apart. Exit code 1 when anything failed.
 #>
 param($System, [string] $Package, [switch] $Quick)
-$ErrorActionPreference = 'Stop'; if ($Package) { $System = & (Join-Path $Package 'Kokoroku.ps1') -Mode Api }; $script:failed = 0; $pwsh = Join-Path $PSHOME 'pwsh.exe'; $manifest = $System.Manifest
+$ErrorActionPreference = 'Stop'; if ($Package) { $System = & (Join-Path $Package 'Kokoroku.ps1') -Mode Api }; $script:failed = 0; $script:skipped = 0; $pwsh = [Environment]::ProcessPath; $manifest = $System.Manifest
 function Assert-Case([string] $Name, [bool] $Pass, [string] $Seen = '') { if (!$Pass) { $script:failed++ }; "$($Pass ? 'PASS' : 'FAIL') $Name$($Seen ? ": $Seen" : '')" }
+function Skip-Case([string] $Name, [string] $Why) { $script:skipped++; "NOT RUN ${Name}: $Why" }
 function Get-Refusal([scriptblock] $Act) { try { $null = & $Act; 'nothing refused' } catch { $e = $_.Exception; while ($e.InnerException) { $e = $e.InnerException }; $e.Message } }
 
-$bad = @(foreach ($name in $manifest.Resources.Keys) { $state = $System.Check($name); if ($state -ceq 'Altered' -or ($state -ceq 'Missing' -and (!$System.Packed -or $manifest.Resources[$name].Pack))) { "$name $state" } })
+# What a pack carries has to be here. The rest, such as the original model and the other decoders, is optional in the repository.
+$gone = @(); $bad = @(foreach ($name in $manifest.Resources.Keys) { $state = $System.Check($name); if ($state -ceq 'Altered' -or ($state -ceq 'Missing' -and $manifest.Resources[$name].Pack)) { "$name $state" } elseif ($state -ceq 'Missing') { $gone += $name } })
 Assert-Case "$($manifest.Resources.Count) resources: each one that is here matches its digest" (!$bad.Count) ($bad -join ', ')
+if ($gone.Count -and !$System.Packed) { Skip-Case "$($gone.Count) optional resources" "not here: $(($gone | Sort-Object) -join ', ')" }
 $bad = @(foreach ($c in $manifest.Compositions.Keys) { foreach ($s in $manifest.Compositions[$c].Keys) { $n = $manifest.Compositions[$c][$s]; if (!($s -ceq 'Voice' ? $manifest.Voices.ContainsKey($n) : $manifest.Stages[$s].ContainsKey($n))) { "$c $s $n" } } }) + @(foreach ($s in $manifest.Stages.Keys) { foreach ($n in $manifest.Stages[$s].Keys) { $a = $manifest.Stages[$s][$n]; if ($a.Status -cnotin 'Production', 'Candidate', 'Reference') { "$s $n status" }; foreach ($r in $a.Needs) { if (!$manifest.Resources.ContainsKey($r)) { "$s $n needs $r" } } } })
 Assert-Case 'every composition and resource named in the manifest exists in it' (!$bad.Count) ($bad -join ', ')
 
@@ -23,6 +27,7 @@ $again = $System.Replay($made.Provenance); Assert-Case 'a replay from provenance
 $base = $System.With('Baseline'); $text = 'Yes, I think so.'
 $here = @($System.Parts()).Where({ $_.Resources -ceq 'here' })
 foreach ($name in $here.Where({ $_.Stage -ceq 'Field' }).Name) { if ($name -ceq 'Split') { continue }; $c = $base.Compare('Field', 'Split', $name, $text); Assert-Case "Field $name leaves phones, timing and pitch alone" ($c.SamePhones -and $c.SameTiming -and $c.SamePitch) ('{0:p3} off Split' -f $c.FieldOff) }
+foreach ($p in $System.Parts()) { if ($p.Stage -ceq 'Field' -and $p.Name -cnotin $here.Where({ $_.Stage -ceq 'Field' }).Name) { Skip-Case "Field $($p.Name) leaves phones, timing and pitch alone" $p.Resources } }
 $c = $base.Compare('Field', 'Split', 'Shipping', $text); Assert-Case 'Field Split is the Shipping sum' ($c.FieldOff -lt 0.0001)
 $c = $base.Compare('Pitch', 'Steady', 'Shipping', $text); Assert-Case 'Pitch leaves phones and timing alone' ($c.SamePhones -and $c.SameTiming -and !$c.SamePitch) ('{0:n0} cents' -f $c.PitchCents)
 $c = $base.Compare('Timing', 'Context', 'Shipping', $text); Assert-Case 'Timing leaves phones alone' ($c.SamePhones -and !$c.SameTiming)
@@ -39,7 +44,7 @@ if ($here.Where({ $_.Stage -ceq 'Timing' -and $_.Name -ceq 'Stock' })) {
     Assert-Case 'Timing Stock is PyTorch''s timing' (($System.Stock($phones, $style, $null, $null, $null).Durations -join ' ') -ceq ($d -join ' '))
     $s = $System.Stock($phones, $style, $d, $null, $null); $a = & $near $s.F0 $f; $b = & $near $s.N $n; Assert-Case 'Pitch Stock is PyTorch''s pitch and energy' ($a -gt 60 -and $b -gt 60) ('{0:n0} and {1:n0} dB' -f $a, $b)
     $a = & $near $System.Stock($phones, $style, $d, $f, $n).Features $x; Assert-Case 'Field Stock is PyTorch''s field' ($a -gt 60) ('{0:n0} dB' -f $a)
-}
+} else { Skip-Case 'the original model against its PyTorch output' 'its files are not here' }
 
 Assert-Case 'an unknown stage is refused' ((Get-Refusal { $System.With(@{ Colour = 'Red' }) }) -clike 'No stage Colour*')
 Assert-Case 'an unknown realization is refused' ((Get-Refusal { $System.With(@{ Field = 'Bigger' }) }) -clike 'Field has no Bigger*')
@@ -53,6 +58,7 @@ if (!$Quick) {
     # The older checks take files, so a packed system lends its assembly and the repository lends the rest.
     $repository = $System.Packed ? (& "$PSScriptRoot/Kokoroku.ps1" -Mode Api) : $System
     foreach ($check in $manifest.Checks) {
+        $needs = @(foreach ($a in $check.Arguments.Values) { if ($manifest.Resources.ContainsKey($a) -and !$manifest.Resources[$a].Pack -and $System.Check($a) -ceq 'Missing') { $a } }); if ($needs.Count) { Skip-Case "$($check.Name) ($($check.Covers))" "not here: $($needs -join ', ')"; continue }
         $more = @(foreach ($a in $check.Arguments.Keys) { "-$a"; ($check.Arguments[$a] -ceq 'Package' ? $System : $repository).Where($check.Arguments[$a]) })
         $out = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot $check.File) @more 2>&1); Assert-Case "$($check.Name) ($($check.Covers))" ($LASTEXITCODE -eq 0) "$($out[-1])"
     }
@@ -64,4 +70,4 @@ if (!$Quick) {
 ''; 'Still open:'
 foreach ($p in $System.Parts()) { if ($p.Open -and ($p.Stage -cne 'Voice' -or $p.Name -clike '*Recovered')) { "  $($p.Stage) $($p.Name) [$($p.Status)]: $($p.Open)" } }
 foreach ($n in $manifest.Elsewhere.Keys | Sort-Object) { $e = $manifest.Elsewhere[$n]; "  $n [$($e.Status)], $($e.Where): $($e.Open)" }
-''; "$script:failed failed"; if ($script:failed) { exit 1 }
+''; "$script:failed failed, $script:skipped not run"; exit ($script:failed ? 1 : 0)
