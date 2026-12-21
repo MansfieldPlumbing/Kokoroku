@@ -107,3 +107,74 @@ needed per full 11.775 s window. "With 1" assumes experiment 1 at Alice's 87.8% 
 - The 19 November handoff trace (49.4 µs between matrix calls, 73% of it fill) was of the exact generator. Today's
   profile shows the same thing in the lockstep section: fill, not the matrix unit, sets the pace.
 - Moving the per-tile PCM pack onto the workers saved 3.5 ms. It is in today's generator.
+
+## A dedicated matrix thread with three vector workers
+
+Asked by Scott and Astra: should one thread own HMX while three HVX threads prepare and combine?
+
+### Who does what today
+
+- **Four HVX contexts in all.** `qurt_hvx_get_units()` reports four, per `generator60x-hvx-threads-sm8550-20261007.md`.
+  The emitter creates `HvxThreads - 1` worker threads. The controller runs part 0 of every parallel body itself, then
+  joins the others. So adding a dedicated matrix thread takes away a vector worker; it does not add a fifth thread.
+- **Chunked 256-channel section, per block of 4 tiles and per stage** (`$chunkedStep`):
+  1. Four threads fill, one tile each, and join.
+  2. The controller issues the three branches' convolutions alone, while the other three threads wait.
+  3. Four threads combine and join.
+
+  Only one stage's weights are in VTCM at a time, and the next stage's weights are queued as each branch's
+  convolution returns.
+- **Lockstep 128-channel section:** each worker carries its own tile through fill, then takes the matrix lock and
+  issues all three branches, then combines. In effect the owner already rotates.
+
+### What the hardware allows
+
+- **The matrix thread can't vector-work during a call.** The core issues activation and weight pairs at the matrix
+  unit's pace, about 9.4 cycles a pair (`hmx-timing-reduction-sm8550-20261113.md`). The thread issuing a convolution has
+  no spare slots; only the other hardware threads do.
+- **Matrix and vector work can run at the same time.** The lockstep section already runs vector fills on three threads
+  while a fourth issues convolutions. No contention penalty is visible in its profile, but none has been measured
+  either.
+- **Circular addressing won't buy much.** The emitter already fixes most ring addresses at emission time, by ring
+  parity. The November address-setup changes were each worth under 1 ms. Hardware `:circ` addressing would save
+  little; the time is in waiting, not in address arithmetic.
+
+### The 256-channel section: three phases within each stage
+
+Split each block's 4 tiles into two halves, A and B. Within a stage:
+
+    fill A  ->  [HMX A  ||  fill B]  ->  [HMX B  ||  combine A]  ->  combine B
+
+- **Dependencies.** A convolution reads only its own tiles and the two tiles before them. Those are half A's fill
+  output and the saved history, so HMX B needs fill A and fill B and nothing later. Combine A reads only half A's
+  planes. Each half writes its own tile slots, so nothing is shared and the stage order is preserved.
+- **Buffering.** The fill buffer is already laid out as history then block, contiguous, so half B's convolution is the
+  same call with its pointers two tiles later and a count of 2. No VTCM is added, and the weights are the same stage's.
+- **Budget.** Matrix work is 17.9 ms. Fill and combine are 12.8 ms on four threads, about 17.1 ms on three, so the two
+  sides are close to balanced, as Astra saw. Exposed time is about the fill of one half, plus the two overlapped
+  phases, plus the combine of the other half:
+  2.8 + max(9.0, 8.5) + max(9.0, 4.7) + 3.6 ≈ 24.4 ms, against 30.7 ms for the same parts today.
+- **Expected saving:** 5 to 8 ms per full window. It sits below the ideal 13 ms because each stage's first and last
+  half stay exposed, half-size calls pay the matrix unit's cold start twice, and four tiles split 2/1/1 over three
+  workers.
+
+### The 128-channel section: keep lockstep
+
+Vector work there is about 33.8 thread-ms per worker. Spread over three workers it would be about 45 ms, which already
+equals the section's 45.8 ms before any matrix work. A dedicated owner would make it slower, as Astra expected.
+Lockstep's rotating owner is the right policy for that section. Gains there must come from less fill work, for
+example the shared combine-and-fill traversal (experiment 3).
+
+### Smallest experiment that could prove it wrong
+
+1. **The change.** Change only `$chunkedStep`'s per-stage sequence to the half-block order above. Use the pool's
+   existing separate wake and join, so the controller issues HMX while the workers fill or combine.
+2. **Hold fixed.** Same recipe, weights, tables and arithmetic.
+3. **Measure.** Lighthouse fixture, 13 runs, the full PCM hash, then the timing build.
+4. **Prediction.** PCM identical. The 256-channel stage falls from 35.8 to 28–31 ms, and the whole call from 92.0 to
+   85–87 ms.
+5. **Proven wrong if** the stage falls by under 3 ms, or if the HMX marks grow by more than 20%, which would show
+   vector traffic slowing the matrix unit.
+
+With experiment 1 at Alice's fill, this gives about 133x. Reaching 150x then still needs about 9 ms from lockstep fill
+and from the source and tail stages.
