@@ -171,7 +171,7 @@
         LearnerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentLearner.dll'; Kind = 'Realization'; SHA256 = '69CAE3A53E3BFC2ED1517F321382DFFE7D35801C1C49E83E0F8D71D484E4C437'
             Source = 'StudentRule and StudentLearner in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '511CBBE0363361E6662850435EE587D91567B960B46F10E7063518EF51349603'
+        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '874D3229509D90251000496B4B2BC400F6AA393372C03978469537309DBDF38F'
             Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         TextKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '756B8FC4CF2D0034FE2568EB4227849A8FFA4E14DFCBB3F2999E6ACAC63B8765'
