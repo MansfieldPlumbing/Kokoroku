@@ -178,3 +178,73 @@ example the shared combine-and-fill traversal (experiment 3).
 
 With experiment 1 at Alice's fill, this gives about 133x. Reaching 150x then still needs about 9 ms from lockstep fill
 and from the source and tail stages.
+
+## The bucket brigade: pipelining the three branches
+
+Asked by Scott and Astra: can the three kernel branches (3, 7 and 11) be pipelined, keeping 4-tile HMX calls?
+
+### The dependencies, from the emitter
+
+`$branchBodies` wraps one inner body per branch, with strided arguments, and calls the three in turn. Reading its
+arguments and the chunked step:
+
+- **Fill (`body_turnsB_*`).** At stage 0 every branch reads the shared input ring (stride 0). After that, each branch
+  reads only its own level ring (stride one ring). K/M/S are per branch.
+- **Convolution.** Per branch, it reads that branch's fill buffer (history then block, contiguous) and its weight slot
+  `streamAt[b]`, and writes that branch's planes. It needs every input channel filled first: a complete reduction.
+- **Combine (`body_combine_*B`).** Per branch, it reads that branch's planes and writes that branch's ring. Its
+  residual is the shared input at pair 0, and the branch's own earlier level afterwards.
+- **Weights.** Branch b's next-stage weights are queued as soon as its convolution returns.
+- **Mean.** The only point where the branches meet again is the final mean, after stage 5.
+
+So each branch is an independent chain through the six stages, sharing only the read-only input and the final mean.
+Within one branch, the order is fill(s), then HMX(s), then combine(s), then fill(s+1). Each step's buffers are freed by
+the step before it: fill(s+1) overwrites the fill buffer only after HMX(s) has read it, and HMX(s+1) overwrites the
+planes only after every combine(s) has read them. **No new buffer is needed, and no call is split.**
+
+### The schedule
+
+The controller issues HMX for branches 0, 1, 2 at stage s, then 0, 1, 2 at s+1, and so on. While it runs branch b,
+the three workers do combine(b', s) and fill(b', s+1) for the branches whose convolutions have finished.
+
+The work units are one tile of one branch: the existing per-branch inner bodies with a count of 1. That gives 12
+combine-and-fill units per stage, so **4 per worker, round robin, fixed at emission**. This balances evenly at tile
+granularity, so splitting by crouton isn't needed. Splitting by crouton would also need new channel-range bodies.
+Publication is one flag per branch and tile, and the controller checks a branch's four flags before issuing its
+convolution.
+
+### Budget
+
+- **HMX:** 17.9 ms over 6 stages, about 2.98 ms a stage.
+- **Vector work:** 12.8 ms on four threads, which is 51.2 thread-ms. On three workers that is 17.1 ms, about 2.84 ms a
+  stage.
+- **Exposed time:** only the first fill and the last combine of each block are left uncovered, about 0.7 ms in all.
+  Adding the per-unit flags, the section comes to roughly 19 to 22 ms, against about 30.7 ms for the same parts today.
+- **Expected saving:** 8 to 11 ms per full window.
+
+### Against the half-block schedule
+
+| | Half blocks | Branch brigade |
+| --- | --- | --- |
+| HMX calls | Doubled, 2 tiles each | Unchanged, 4 tiles each |
+| New VTCM | None | None |
+| New bodies | None | None (existing per-branch inner bodies) |
+| Uncovered per stage | First half's fill, last half's combine | Only at the block's ends |
+| Work split | 2/1/1 tiles over 3 workers | 4/4/4 units |
+| Expected saving | 5 to 8 ms | 8 to 11 ms |
+| New mechanism | Separate wake and join | A flag per branch and tile, and a static unit table |
+
+- **Recommendation: the branch brigade goes first.** It saves more, keeps the matrix calls whole, and relies on the
+  network's own independence between branches.
+- **Assigning one worker per branch is worse.** The kernel-11 branch's worker would have only the other two
+  convolutions' time, about 1.4 ms, to do 2.84 ms of work, so it would set the pace near 26 ms.
+- **Hardware circular addressing adds little here.** The unit table is static, so each worker's addresses are
+  emission-time constants.
+
+### Smallest experiment that could prove it wrong
+
+1. **The change.** Only the chunked step's per-stage sequence, plus one flag word per branch and tile in unused VTCM.
+2. **Measure.** Lighthouse fixture, 13 runs, full PCM hash, then the timing build.
+3. **Prediction.** PCM identical. The 256-channel stage falls from 35.8 to 24–28 ms, and the whole call from 92.0 to
+   82–86 ms.
+4. **Proven wrong if** the stage falls by under 4 ms, or if the HMX marks grow by more than 20%.
