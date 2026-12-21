@@ -2433,6 +2433,7 @@ function ConvertTo-StudentLabelWords([string] $Digits) {
 #   no word holds a doubled l: "unnaturally" came out with two.
 #   t before a syllabic -en is not flapped (button, written, straighten), so neither is it in straightened or straightening.
 #   the prefix un- before a word keeps its vowel (unspoken, unhappy, unnatural), except the function words unless and until.
+#   an accented letter is read as its letter: "Sandríne" was spelled out letter by letter, as if it were initials.
 function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
     $laws = @(
         @('one piece', { param($w, $p) ($w -cmatch "^[A-Za-z]+$") ? $p.Replace(' ', '') : $p }),
@@ -2450,6 +2451,10 @@ function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
             $word = [string]$t.Word; $was = [string]$t.Pron
             if (!$was -or $null -eq $t.EmissionStart -or $t.PronunciationSource -ceq 'NumberRole' -or $word -cnotmatch '[A-Za-z]') { continue }
             $now = $was; $used = [Collections.Generic.List[string]]::new()
+            if ($word -cmatch '[^\x00-\x7F]') {
+                $plain = [regex]::Replace($word.Normalize([Text.NormalizationForm]::FormD), '\p{Mn}', '')
+                if ($plain -cne $word -and $plain -cmatch '^[A-Za-z]+$') { $said = [string]$Frontend.Pronounce.Invoke($plain).KokoroPhones; if ($said) { $said = $said.Trim(); if ($said -cmatch '^[^ ]+$' -and $said -cne $now) { $now = $said; $used.Add('accents read as their letters') } } }
+            }
             foreach ($law in $laws) { $next = [string](& $law[1] $word $now); if ($next -cne $now) { $used.Add($law[0]); $now = $next } }
             if ($used.Count -and ([string]$result.KokoroPhones).Substring($t.EmissionStart, $was.Length) -ceq $was) {
                 $edits.Add(@([int]$t.EmissionStart, $was.Length, $now)); $t.Resolve($now); $t.PronunciationSource = "SoundLaw $($used -join ', ')"
