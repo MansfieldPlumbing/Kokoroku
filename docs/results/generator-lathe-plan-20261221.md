@@ -35,9 +35,45 @@ from zero history, run the passage's valid span and drain.
   SM8550 in `generator-span-front-pieces-sm8550-20261028.md`.
 - **Valid PCM spans and the document mailbox** from the document stream.
 
+## What the shipping generator allows
+
+The shipping export (`Export-ExperimentGenerator.ps1`: 56,521 frames, backward schedule, 120-tile spans, resident
+sources) unrolls every span: built on the PC, `Layout.SpanLoop` is `{First 3, End 3}`, no loop, 596,670 steps. A
+resident source's lockstep runs take their steps as constants, so the uniform-span loop never applies. An unbounded
+loop therefore means a new emitter schedule, not a changed loop bound.
+
+## The shorter road: full windows over one continuous stream (overlap-save)
+
+The generator is a finite-reach convolutional network once its levels are constants, so a window's output away from
+its edges depends only on input within its reach. Running full 942-tick windows over one continuous feature and pitch
+stream, each overlapping the last by a halo, and keeping only each window's interior, gives the output of one unbroken
+run, with no DSP change. Estimated reach (stock kernel sizes 3, 7, 11, dilations 1, 3, 5): about 75 ms at the
+800 Hz stage plus 13 ms at the 4,800 Hz stage plus the transposed convolutions and the tail, so a halo near 0.1-0.2 s
+each side against an 11.8 s window: under 3% recomputed. The phone test below measures it.
+
+Three things are not local and need carrying:
+1. **Harmonic phase.** The source's phase is cumulative (`src/kernels/Kokoro.HarmonicSource16.ps1`):
+   `inc_m = (f0_m(Q16) * M) >> 24`, `P_k = sum_(m<=k) 300 inc_m`, Q32 turns, wrapping. A window starting at stream
+   tick D must start at the stream's `P_D`. The input has no phase field, but the window's first ticks lie in the
+   discarded halo: choose their f0 so that their `300 * sum inc` equals `P_D` mod 2^32. Every `P` is a multiple of 4,
+   as is `300 * inc`, so an exact solution exists over a few ticks; the host searches it in integers. Their odd
+   pitch affects only their own samples, inside the halo.
+2. **Noise.** Counter-based per sample within a window (`x_k = seed xor ((2 i + k) * 0x9E3779B9)`), so a window's
+   noise is not the stream's. It is noise: statistically the same, and the halo warms the convolutions. For exactness
+   tests the input's noise scale is set to 0.
+3. **Coefficients** (voice row and levels) switch at window boundaries instead of passage boundaries. With one voice
+   row and slowly moving levels the step is small; gated by listening.
+
+Throughput: windows are full, so calls per chapter fall from one per passage to about audio / (11.78 s - halo);
+Alice chapter 1 (661 s) needs about 57 full windows against 64 passage windows today.
+
 ## Steps
 
-1. **Unbounded span loop.** The uniform-span loop's end comes from a producer-published span count in the mailbox, and
+0. **Phone test of the overlap-save equivalence** (noise scale 0, the assembly's fixed coefficients): window A over
+   stream ticks [0, 942), window B over [471, 1413) with its first ticks set for phase. Their PCM over the shared
+   region must agree sample for sample away from the edges; where agreement starts and ends measures the halo.
+
+1. **Later: unbounded span loop.** The uniform-span loop's end comes from a producer-published span count in the mailbox, and
    the loop waits when input is not yet there. Lead-in spans run once at stream start, drain spans once at the end.
    Workspace windows on, so memory does not grow with the document.
 2. **Per-span coefficients.** Each span reads its AdaIN coefficient block from a ring the producer fills. The producer
