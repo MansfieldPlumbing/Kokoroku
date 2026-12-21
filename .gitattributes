@@ -26,3 +26,4 @@
 /student/gestures/*.f32 binary
 /student/heart-levels.f32 binary
 /assets/** binary
+/student/heart-generator-sites.txt text eol=lf
