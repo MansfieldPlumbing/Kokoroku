@@ -437,3 +437,17 @@ further ahead, which failed on straight-line code. It now grows until the packet
 **Testing from now on.** Scott retired the lighthouse fixture (old fixed level table). Candidates are judged on chosen
 text end to end with `student/Invoke-HeartUtterance.ps1`, first Scott's story chapter 1 (571 s, approved PCM
 `456A288A…`). `tools/Invoke-GeneratorTailProbe.ps1 -Silent` checks and times without playing.
+
+## Story chapter 1 end to end, 2026-12-21
+
+Scott's story chapter 1 (86 passages, 571.4 s of speech), four workers, per-sentence levels, Kokoroku pair
+`phone-alone/pair-comma`. Every run's PCM `456A288A7F969A6C…`, identical across all three generators.
+Overlapped warm passes (2, 4, 6) and the generator's median per call:
+
+| Generator | Chapter, warm | Real time | Generator per call |
+| --- | ---: | ---: | ---: |
+| Today's (`hexagon-sound/fast`) | 8,107–8,129 ms | 70.3x | 92.2 ms |
+| `emitter-latency-model` | 7,840–7,893 ms | 72.6x | 88.9–89.3 ms |
+| `section-pipelined-fill` | **7,691–7,725 ms** | **74.1x** | **87.4–87.8 ms** |
+
+The pipelined fill saves about 410 ms on the chapter, 5%, with the same audio.
