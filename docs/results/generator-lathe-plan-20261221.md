@@ -42,7 +42,10 @@ sources) unrolls every span: built on the PC, `Layout.SpanLoop` is `{First 3, En
 resident source's lockstep runs take their steps as constants, so the uniform-span loop never applies. An unbounded
 loop therefore means a new emitter schedule, not a changed loop bound.
 
-## The shorter road: full windows over one continuous stream (overlap-save)
+## The reference: full windows over one continuous stream (overlap-save)
+
+Not the end state: each window would still start the generator cold, which the lathe removes. It is the reference
+that carried state gives the same audio, and the PCM the persistent loop must reproduce.
 
 The generator is a finite-reach convolutional network once its levels are constants, so a window's output away from
 its edges depends only on input within its reach. Running full 942-tick windows over one continuous feature and pitch
@@ -73,7 +76,9 @@ Alice chapter 1 (661 s) needs about 57 full windows against 64 passage windows t
    stream ticks [0, 942), window B over [471, 1413) with its first ticks set for phase. Their PCM over the shared
    region must agree sample for sample away from the edges; where agreement starts and ends measures the halo.
 
-1. **Later: unbounded span loop.** The uniform-span loop's end comes from a producer-published span count in the mailbox, and
+1. **The goal: a persistent span loop.** A new emitter schedule writes one generic 120-tile span: the resident
+   sources' lockstep steps as register values, inputs and PCM as rings in the workspace windows, the noise counter and
+   harmonic phase carried.  The uniform-span loop's end comes from a producer-published span count in the mailbox, and
    the loop waits when input is not yet there. Lead-in spans run once at stream start, drain spans once at the end.
    Workspace windows on, so memory does not grow with the document.
 2. **Per-span coefficients.** Each span reads its AdaIN coefficient block from a ring the producer fills. The producer
