@@ -40,7 +40,7 @@ looking back is carried inside the generator's loop; the front end never resends
 | Noise counter | Generator | One sample counter for the whole stream; one seed per stream. |
 | Convolution and section history | Generator | Lives in the span loop; never zeroed mid-stream. |
 | Running levels (AdaIN) | Front end computes, generator applies | The running level below. Replaces today's six whole-passage totals. |
-| Voice row | Front end | Fixed for a speaker, not chosen by passage length. A change (another speaker) is a level packet with a new row, taking effect at the next span start. |
+| Voice row | Front end | Fixed for a speaker, not chosen by passage length. It may change at any tick (see below). |
 | Prosody context (sentence, phrase, speaker) | Front end | Never crosses to the generator except as tick values. |
 
 ## The running level (one definition for both halves)
@@ -60,6 +60,27 @@ the same running level, so the two halves agree on what "loud" means at any mome
 
 Changing from whole-passage levels to this one changes the sound slightly. The bit-identical speedups land
 first; this goes in behind a switch, and Scott listens before it becomes the default.
+
+## The voice travels with the stream (design only, not built)
+
+The voice is a property of ticks, not of the stream: Heart can hand one word to Adam and take it back without the
+generator stopping. Every voice shares the generator's weights; a voice is its style row. So a switch changes:
+
+- **The voice row**, which feeds the front end's prosody (timing, pitch, field) and the generator's AdaIN
+  coefficients. The front end marks the tick where the new voice starts; its prosody for that word is the new
+  voice's own.
+- **The generator's coefficients** (the AdaIN gains and biases computed on the host from the row). These become a
+  packet with a starting tick, not a per-passage constant.
+- **The running level**: each voice keeps its own, and a voice that comes back resumes where it left off, so
+  Heart after Adam's word sounds like Heart before it.
+
+What carries straight through a switch: harmonic phase, the noise counter, and the loop's history. The waveform
+stays continuous; only its colour changes.
+
+Where it can switch cleanly: at any tick, but best at a silent tick or a stop consonant's closure, where nothing
+is sounding. The generator blends old and new coefficients over a few ticks (about 25 ms) starting at the marked
+tick, so a switch mid-span needs coefficients applied per tile rather than per span. Until that exists, a switch
+takes effect at the next span start, which is fine for a speaker turn but too coarse for one word.
 
 ## Backpressure
 
