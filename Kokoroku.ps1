@@ -268,8 +268,27 @@ function Read-HeartResource([Reflection.Assembly] $Package, [string] $Name) {
     } finally { $stream.Dispose() }
 }
 
+# Load an assembly PSC compiled, with its long methods marked for full optimization. PSC cannot ask for that yet. Without it .NET
+# runs each new method in a slow first form and puts off the fast one while anything else is still being compiled, so several busy
+# workers stay in the slow form for whole chapters. Only the mark in the copy in memory changes: no instruction does.
+function Import-StudentKernel([byte[]] $Bytes) {
+    if (!('Reflection.Metadata.PEReaderExtensions' -as [type])) { return [Reflection.Assembly]::Load($Bytes) }
+    $image = [byte[]]$Bytes.Clone(); $file = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new($Bytes, $false))
+    try {
+        $reader = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($file); $methods = [Reflection.Metadata.Ecma335.TableIndex]::MethodDef
+        $first = $file.PEHeaders.MetadataStartOffset + [Reflection.Metadata.Ecma335.MetadataReaderExtensions]::GetTableMetadataOffset($reader, $methods)
+        $size = [Reflection.Metadata.Ecma335.MetadataReaderExtensions]::GetTableRowSize($reader, $methods)
+        for ($i = 0; $i -lt $reader.MethodDefinitions.Count; $i++) {
+            # A row starts with the body's address and then the implementation flags, where 512 is AggressiveOptimization.
+            $row = $first + $size * $i; $body = [BitConverter]::ToInt32($image, $row)
+            if ($body -and [Reflection.Metadata.PEReaderExtensions]::GetMethodBody($file, $body).Size -ge 256) { $image[$row + 5] = $image[$row + 5] -bor 2 }
+        }
+    } finally { $file.Dispose() }
+    [Reflection.Assembly]::Load($image)
+}
+
 function Open-StudentPronunciation([Reflection.Assembly] $Package) {
-    $assembly = [Reflection.Assembly]::Load((Read-HeartResource $Package 'Phonemizer.dll'))
+    $assembly = Import-StudentKernel (Read-HeartResource $Package 'Phonemizer.dll')
     $phonics = $assembly.GetType('CorePhonics', $true)
     $flags = [Reflection.BindingFlags]'Public,NonPublic,Static'
     if (!$phonics.GetField('Loaded', $flags).GetValue($null)) {
@@ -4526,7 +4545,7 @@ function Test-KokorokuResource($System, [string] $Name, [bool] $Check = $false) 
 
 # A kernel compiled by PSC, from its own file or from inside the package.
 function Open-KokorokuKernel($System, [string] $Name, [string] $Type) {
-    $key = "kernel:$Name"; if (!$System.Cache.ContainsKey($key)) { $System.Cache[$key] = [Reflection.Assembly]::Load(($System.Manifest.Resources.ContainsKey($Name) ? (Read-KokorokuResource $System $Name) : (Read-HeartResource (Open-KokorokuPackage $System) "$Name.dll"))) }
+    $key = "kernel:$Name"; if (!$System.Cache.ContainsKey($key)) { $System.Cache[$key] = Import-StudentKernel ($System.Manifest.Resources.ContainsKey($Name) ? (Read-KokorokuResource $System $Name) : (Read-HeartResource (Open-KokorokuPackage $System) "$Name.dll")) }
     $System.Cache[$key].GetType($Type, $true)
 }
 function Open-KokorokuPackage($System) {
