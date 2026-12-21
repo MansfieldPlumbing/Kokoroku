@@ -44,10 +44,13 @@ param(
     # Say every line of heart.txt as one document this many times, overlapped and not.
     [ValidateRange(0, 100)][int] $Document,
     # How many runspaces prepare passages for a document.
-    [ValidateRange(1, 6)][int] $Workers = 1
+    [ValidateRange(1, 6)][int] $Workers = 1,
+    # The phone makes each passage's generator coefficients from its text, instead of reading heart-style.bin.
+    [switch] $PhoneStyle
 )
 $ErrorActionPreference = 'Stop'
 if ($HeartStyle -and !$StudentHeart) { throw 'Heart style requires StudentHeart' }
+if ($PhoneStyle -and (!$HeartStyle -or !$Composition)) { throw 'Phone style needs HeartStyle and a composition' }
 if ($StudentHeart -and (!$GeneratorAssembly -or !$SharedWorkspace -or !$ResidentPayloads -or !$CapturePcm)) {
     throw 'Student Heart needs the managed resident generator, shared workspace and PCM capture.'
 }
@@ -107,6 +110,7 @@ if ($GeneratorAssembly) {
     [IO.File]::WriteAllLines($spec, @("GeneratorAssembly=$id","Runs=$Runs"))
     if ($StudentHeart) { [IO.File]::AppendAllText($spec, "StudentHeart=True`n") }
     if ($HeartStyle) { [IO.File]::AppendAllText($spec, "HeartStyle=True`n") }
+    if ($PhoneStyle) { [IO.File]::AppendAllText($spec, "PhoneStyle=True`n") }
     if ($Document) { [IO.File]::AppendAllText($spec, "Document=$Document`nWorkers=$Workers`n") }
     if ($Composition) { [IO.File]::AppendAllText($spec, "Composition=$Composition`n") }
 }
@@ -164,7 +168,7 @@ try {
         $files += , @($GeneratorAssembly, "$target/Kokoroku.dll")
         if ($StudentHeart) {
             $files += , @((Join-Path $fixture 'Kokoroku.dll'), ($Composition ? "$target/system/Kokoroku.dll" : "$target/StudentHeart.dll"))
-            if ($HeartStyle) { $files += , @((Join-Path $fixture 'heart-style.bin'), "$target/heart-style.bin") }
+            if ($HeartStyle -and !$PhoneStyle) { $files += , @((Join-Path $fixture 'heart-style.bin'), "$target/heart-style.bin") }
             $files += , ($Composition ? @((Join-Path $fixture 'Kokoroku.ps1'), "$target/system/Kokoroku.ps1") : @("$PSScriptRoot/../Kokoroku.ps1", "$target/Open-StudentHeart.ps1"))
             foreach ($n in 'heart.txt','scales.bin') { $files += , @((Join-Path $fixture $n), "$target/$n") }
         } else {

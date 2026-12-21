@@ -2128,6 +2128,78 @@ function Open-StudentPassage($Readings, $Table, [string] $Clues, [double] $Least
     [pscustomobject]@{ Read = $read; Pronounce = $Readings.Pronounce; Vocab = $Readings.Vocab; Styles = $Readings.Styles }
 }
 
+# The Hexagon generator's host coefficients for one passage, made where the passage is read. Each AdaIN channel's Ka and Mb
+# come from the voice row, its levels from the passage's length, voicing and pitch, and then K, M and S with the integer
+# arithmetic of src/kernels/Kokoro.AdaInTurnsCoefficients.ps1. The same steps as Set-OfflineGeneratorStyle,
+# Set-OfflineGeneratorLevels and ConvertTo-KokoroGeneratorStageCoefficients, without writing the generator's tables.
+class StudentGeneratorStyle {
+    static [void] Put([byte[]] $target, [int] $at, [int] $value) {
+        $target[$at] = [byte]($value -band 255); $target[$at + 1] = [byte](($value -shr 8) -band 255)
+        $target[$at + 2] = [byte](($value -shr 16) -band 255); $target[$at + 3] = [byte](($value -shr 24) -band 255)
+    }
+
+    static [byte[]] Coefficients([float[][]] $fc, [float[][]] $bias, [float[][]] $alpha, [float[][]] $normWeight, [float[][]] $normBias,
+            [int[]] $sites, [int[]] $steps, [float[]] $levels, [float[]] $style, [float[]] $pitch) {
+        [int] $count = $fc.Length; [int] $n = $pitch.Length; [int] $width = $style.Length
+        if ($count -lt 1 -or $sites.Length -ne 3 * $count -or $n -lt 1) { throw [ArgumentException]::new('Invalid generator sites.') }
+        [int] $voiced = 0; [double] $sum = 0.0; [double] $squares = 0.0
+        for ($i = 0; $i -lt $n; $i++) { [double] $hertz = $pitch[$i]; if ($hertz -gt 10) { $voiced++; $sum += $hertz; $squares += $hertz * $hertz } }
+        [double] $mean = 200.0; [double] $spread = 0.0
+        # The variance is rounded to whole Hz squared, as [Math]::Max(0, x) does in PowerShell, where the levels were learned.
+        if ($voiced -gt 0) { $mean = $sum / $voiced; $spread = [Math]::Sqrt([double][Math]::Max(0, [int][Math]::Round($squares / $voiced - $mean * $mean))) }
+        [double[]] $totals = [double[]]::new(6)
+        $totals[0] = 1.0; $totals[1] = [Math]::Log([double]$n); $totals[2] = 100.0 / $n; $totals[3] = [double]$voiced / $n; $totals[4] = $mean / 200; $totals[5] = $spread / 50
+        [int] $channels = [int]($levels.Length / 12)
+        [int] $bytes = 0
+        for ($s = 0; $s -lt $count; $s++) { $bytes += 12 * $sites[3 * $s] }
+        if ($bytes -ne 12 * $channels -or $steps.Length -ne $channels) { throw [ArgumentException]::new('Invalid generator levels.') }
+        [byte[]] $out = [byte[]]::new($bytes)
+        [int] $at = 0
+        for ($s = 0; $s -lt $count; $s++) {
+            [int] $c = $sites[3 * $s]; [int] $km = $sites[3 * $s + 2]
+            [float[]] $w = $fc[$s]; [float[]] $b = $bias[$s]; [float[]] $a = $alpha[$s]; [float[]] $nw = $normWeight[$s]; [float[]] $nb = $normBias[$s]
+            for ($ch = 0; $ch -lt $c; $ch++) {
+                [double] $gain = 1 + [double]$b[$ch]; [double] $offset = [double]$b[$ch + $c]
+                for ($j = 0; $j -lt $width; $j++) {
+                    $gain += [double]$w[$ch * $width + $j] * $style[$j]
+                    $offset += [double]$w[($ch + $c) * $width + $j] * $style[$j]
+                }
+                if ($nb.Length -gt 0) { $offset += $gain * $nb[$ch] }
+                if ($nw.Length -gt 0) { $gain *= $nw[$ch] }
+                [long] $ka = [long][Math]::Round($gain * $a[$ch] * [Math]::Pow(2, 37) / [Math]::PI)
+                [int] $mb = [int][Math]::Round($offset * $a[$ch] * [Math]::Pow(2, 22) / [Math]::PI)
+                [double] $variance = 0.0; [double] $shift = 0.0
+                for ($j = 0; $j -lt 6; $j++) { $variance += $totals[$j] * $levels[2 * $j * $channels + $at]; $shift += $totals[$j] * $levels[(2 * $j + 1) * $channels + $at] }
+                [double] $deviation = [Math]::Exp($variance / 2); [double] $average = [Math]::Round($shift * $deviation * 65535)
+                [double] $size = [Math]::Abs([double]$ka); [double] $unit = 1073741824.0
+                while ($unit / $deviation -gt 2147483647 -or $size * $unit / $deviation -gt 1.8e19) { $unit /= 2 }
+                if ($unit / $deviation -lt 1000 -or [Math]::Abs($average) -gt 2147483647) { throw [ArgumentException]::new("Level out of range at channel $at.") }
+                # K = sign(Ka) min((|Ka| a + b/2) / b, 2^31 - 1), where b is a power of two, in 64-bit halves.
+                [long] $ratio = [long][Math]::Round($unit / $deviation); [int] $power = [int][Math]::Round([Math]::Log2($unit))
+                if ([Math]::Pow(2, $power) -ne $unit -or $power -lt 1 -or $power -gt 30) { throw [ArgumentException]::new("Unexpected level unit at channel $at.") }
+                [long] $magnitude = [Math]::Abs($ka); [long] $high = $magnitude -shr 32; [long] $low = $magnitude -band 4294967295
+                [long] $upper = $high * $ratio; [long] $k = 2147483647
+                if ($upper -le (2147483647 -shr (32 - $power))) { $k = [Math]::Min([long]2147483647, ($upper -shl (32 - $power)) + (($low * $ratio + ([long]1 -shl ($power - 1))) -shr $power)) }
+                if ($ka -lt 0) { $k = -$k }
+                # M = Mb - sign(K c) min((|K c| + e/2) / e, 2^31 - 1), e = 65535 * 2^15. Floor, corrected in whole numbers.
+                [long] $product = $k * [long]$average; [long] $near = [Math]::Abs($product) + 1073725440
+                [long] $taken = [long][Math]::Floor([double]$near / 2147450880.0)
+                while ($taken * 2147450880 -gt $near) { $taken-- }
+                while (($taken + 1) * 2147450880 -le $near) { $taken++ }
+                $taken = [Math]::Min($taken, [long]2147483647)
+                if ($product -lt 0) { $taken = -$taken }
+                [long] $m = ([long]$mb - $taken) -band 4294967295
+                if ($m -gt 2147483647) { $m -= 4294967296 }
+                [StudentGeneratorStyle]::Put($out, $km + 4 * $ch, [int]$k)
+                [StudentGeneratorStyle]::Put($out, $km + 4 * ($c + $ch), [int]$m)
+                [StudentGeneratorStyle]::Put($out, $km + 4 * (2 * $c + $ch), $steps[$at])
+                $at++
+            }
+        }
+        return $out
+    }
+}
+
 # A person in a passage, and what the passage said about how their name sounds. A later statement about the same person
 # replaces the earlier one, which is kept. Nothing here outlives the passage.
 class StudentPerson {
@@ -3521,6 +3593,34 @@ function Invoke-KokorokuStock($System, [string] $Phones, [float[]] $Style, [int[
 
 # One stretch of text to generator input, a stage at a time. With the shipping choices it is ConvertTo-StudentHeartInput, and
 # with the baseline's it is Invoke-StudentTimingCandidate, number for number. Clock receives milliseconds by stage.
+# The Hexagon generator's host coefficients, prepared where the text is read. -Tables are the generator's own tables, for
+# each channel's S. -Interpreted runs the kernel from this script instead of its compiled realization, to compare the two.
+function Open-KokorokuGeneratorStyle($System, [byte[]] $Tables, [switch] $Interpreted) {
+    Use-KokorokuPart $System 'GeneratorStyle' {
+        $package = Open-KokorokuPackage $System; $names = [Collections.Generic.HashSet[string]]::new([string[]]@($package.GetManifestResourceNames().ForEach({ $_ -creplace '\.br$', '' })))
+        $tensor = { param([string] $Name) $bytes = Read-HeartResource $package $Name; $from = 4 * (1 + [BitConverter]::ToInt32($bytes, 0)); $values = [float[]]::new(($bytes.Length - $from) / 4); [Buffer]::BlockCopy($bytes, $from, $values, 0, $bytes.Length - $from); , $values }
+        $lines = @([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'GeneratorSites')).Split("`n").Where({ $_ -and !$_.StartsWith('#') }))
+        $fc = [float[][]]::new($lines.Count); $bias = [float[][]]::new($lines.Count); $alpha = [float[][]]::new($lines.Count); $normWeight = [float[][]]::new($lines.Count); $normBias = [float[][]]::new($lines.Count)
+        $sites = [int[]]::new(3 * $lines.Count); $steps = [Collections.Generic.List[int]]::new()
+        for ($i = 0; $i -lt $lines.Count; $i++) {
+            $module, $block, $stage, $width, $record, $km = $lines[$i].Trim().Split(' ')
+            $half = 1 + [int]$stage % 2; $pair = [int][Math]::Floor([int]$stage / 2); $at = "decoder.module.generator.$module.$block"; $prefix = "$at.adain$half.$pair"
+            $alpha[$i] = & $tensor "$at.alpha$half.$pair"; $fc[$i] = & $tensor "$prefix.fc.weight"; $bias[$i] = & $tensor "$prefix.fc.bias"
+            $normWeight[$i] = $names.Contains("$prefix.norm.weight") ? (& $tensor "$prefix.norm.weight") : [float[]]::new(0)
+            $normBias[$i] = $names.Contains("$prefix.norm.bias") ? (& $tensor "$prefix.norm.bias") : [float[]]::new(0)
+            $sites[3 * $i] = [int]$width; $sites[3 * $i + 1] = [int]$record; $sites[3 * $i + 2] = [int]$km
+            for ($ch = 0; $ch -lt [int]$width; $ch++) { $steps.Add([BitConverter]::ToInt32($Tables, [int]$record + 32 * $ch + 12)) }
+        }
+        $raw = Read-KokorokuResource $System 'HeartLevels'; $levels = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $levels, 0, $raw.Length)
+        $kernel = $Interpreted ? [StudentGeneratorStyle] : (Open-KokorokuKernel $System 'GeneratorStyleKernel' 'StudentGeneratorStyle')
+        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Levels = $levels }
+    }
+}
+# One passage's 110,592 bytes of K/M/S, for its voice row and pitch.
+function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]] $Pitch) {
+    $Style.Kernel::Coefficients($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $Style.Steps, $Style.Levels, $VoiceRow, $Pitch)
+}
+
 function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}) {
     $choose = $System.Composition; $watch = [Diagnostics.Stopwatch]::StartNew(); $lap = { param($n) $Clock[$n] += $watch.Elapsed.TotalMilliseconds; $watch.Restart() }
     $front = Open-KokorokuPronunciation $System $choose.Pronunciation; $package = Open-KokorokuPackage $System
