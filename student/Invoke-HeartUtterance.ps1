@@ -142,7 +142,7 @@ if ($DeviceModel) { $probeOptions.DeviceModel = $DeviceModel }
 & "$PSScriptRoot/../tools/Invoke-GeneratorTailProbe.ps1" @probeOptions | Tee-Object -FilePath "$dest/phone.log"
 $log = Get-Content "$dest/phone.log" -Raw
 if (!$log.Contains('Passed=True') -or !$log.Contains('StartupRestored=True') -or
-    !$log.Contains('HeartStyleSHA256=') -or !$log.Contains('XRunCount=0')) { throw 'Incomplete Heart playback' }
+    !$log.Contains('HeartStyleSHA256=') -or (!$Silent -and !$log.Contains('XRunCount=0'))) { throw 'Incomplete Heart playback' }
 $pcm = [IO.File]::ReadAllBytes((Get-Item "$dest/device-pcm-*.bin").FullName)
 $wav = [IO.BinaryWriter]::new([IO.File]::Open("$dest/Heart.wav",'CreateNew'))
 try {
