@@ -1,0 +1,72 @@
+# One stream: the contract between the front end and the generator
+
+December 21, 2026. Status: agreed shape, not built yet. Companion to `generator-lathe-plan-20261221.md`.
+
+A chapter, or a whole book, is one stream with a start and an end. Nothing behind the front end starts, stops,
+refills or resets on a sentence, a passage or a pause. Sentences and pauses still shape prosody inside the
+front end; they reach the generator only as the values of ticks.
+
+## Units
+
+- A **tick** is 1/80 s. The front end speaks in ticks. The generator turns each tick into 300 samples at 24 kHz.
+- A **span** is the generator's unit of work, about a third of today's 11.8 s window. Spans are internal to the
+  generator; the front end never needs to align to them.
+
+## What the front end emits, per tick, in order
+
+1. The acoustic field: 512 channels, FP16, channel-major within a span slot (the layout `PackHeart` writes today).
+2. f0 as Q16 Hz (int32). Unvoiced ticks carry 0.
+3. A voicing flag (derived from f0 today; kept explicit so levels need no guess).
+
+Once a tick is emitted it is final. The front end may look ahead as far as it likes before emitting (a phrase, a
+sentence, a speaker turn) but it never revises a tick it has handed over, and ticks arrive strictly in order.
+Pauses are ticks like any other: a rest of 450 ms is 36 silent ticks, not a gap in the stream.
+
+The front end's own models (the field step works on at most 510 sounds) are the front end's business. If it
+works in chunks, its joins must be invisible in the ticks it emits, by the same overlap rule as below.
+
+## How far ahead the generator needs ticks
+
+Measured on the phone (`generator-overlap-equivalence-sm8550-20261221.md`): a window's output agrees exactly with
+the stream's from 0.200 s after its start to 0.134 s before its end. So the generator sees about **16 ticks back
+and 11 ticks ahead** of any sample. Output up to tick *t* is final once ticks through *t* + 11 have arrived. The
+looking back is carried inside the generator's loop; the front end never resends ticks.
+
+## State: who carries what
+
+| State | Carried by | Notes |
+| --- | --- | --- |
+| Harmonic phase (per harmonic, Q32) | Generator | Built: the source runs span by span with its phase carried (6287bf1). |
+| Noise counter | Generator | One sample counter for the whole stream; one seed per stream. |
+| Convolution and section history | Generator | Lives in the span loop; never zeroed mid-stream. |
+| Running levels (AdaIN) | Front end computes, generator applies | From a trailing window of voiced ticks only, held through pauses and silence, so a long rest does not pump the level. Sent as one level packet per span, applied at span starts and eased over the span. Replaces today's six whole-passage totals. |
+| Voice row | Front end | Fixed for a speaker, not chosen by passage length. A change (another speaker) is a level packet with a new row, taking effect at the next span start. |
+| Prosody context (sentence, phrase, speaker) | Front end | Never crosses to the generator except as tick values. |
+
+## Backpressure
+
+- Input is a ring of span slots in shared memory. The front end fills the next free slot and posts its sequence
+  number to the mailbox; the generator posts each slot it has consumed. A full ring blocks the front end; an
+  empty ring makes the generator wait. Neither side drops, pads or restarts.
+- Output PCM is a ring the same way; the player or file writer frees slots.
+- The ring depth is sized from the profile: enough slots that the front end's slowest stretch (the first
+  passage, a long sentence) never drains it. The DSP never waits on input after start-up when the front end is
+  faster than the generator on average.
+
+## Start and end
+
+- **Start**: the stream opens with 16 silent ticks (the generator's look-back), so the first spoken tick sees
+  the same context as any other. Levels start from the voice row's own defaults.
+- **End**: the front end posts the stream's final tick count. The generator pads with silent ticks to cover its
+  11-tick look-ahead and the rest of its last span, runs out, and reports the exact sample count to keep. The
+  writer trims to it.
+- A stream may also be cancelled; the generator then stops at its next span start.
+
+## Order of removal (what still depends on passages today)
+
+1. Harmonic phase: done (span by span, carried).
+2. Windowed tensors inside the loop, then input and PCM rings, then the loop's end from the mailbox.
+3. Noise counter and seed carried across the stream.
+4. Levels from the trailing voiced window, sent per span.
+5. Voice row by speaker, not by sound count.
+6. The 510-sound cap leaves the contract: the front end chunks internally with invisible joins.
