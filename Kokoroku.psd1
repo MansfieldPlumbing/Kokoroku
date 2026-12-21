@@ -174,7 +174,7 @@
         SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '874D3229509D90251000496B4B2BC400F6AA393372C03978469537309DBDF38F'
             Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '756B8FC4CF2D0034FE2568EB4227849A8FFA4E14DFCBB3F2999E6ACAC63B8765'
+        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '7A1C92941B694FB76A09E010134F7C04E21A24BC3DEF9E011994C0E070861E73'
             Source = 'StudentTextOperation in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         DecoderFidelity = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderFidelity.bin'; Kind = 'Machinery'; SHA256 = '441987B791F00F61B125E7CF81032AE22D96DE8B83DDA02395FF1508039388B3'
@@ -221,7 +221,7 @@
         HeartLevels = @{ Pack = $true; In = 'Repository'; File = 'student/heart-levels.f32'; Kind = 'Relationship'; SHA256 = 'B65E317B62209B2B2B7297E82796EEB9B8E18B6B1357D0E925AF777F0FBD81AD'
             Source = 'How each level inside the Hexagon generator follows a sentence''s length, voicing and pitch, from the CPU generator on 164 sentences in the Preferred voice'
             Producer = 'Assets hexagon-sound, Learn.ps1, Short.ps1, Fit.ps1 and Pack.ps1' }
-        GeneratorStyleKernel = @{ Pack = $true; In = 'Assets'; File = 'generator-style/StudentGeneratorStyle.dll'; Kind = 'Realization'; SHA256 = '26E4547E9ED36AF1768BEC392214888F782C997815133CFF330F1A49D48470DF'
+        GeneratorStyleKernel = @{ Pack = $true; In = 'Assets'; File = 'generator-style/StudentGeneratorStyle.dll'; Kind = 'Realization'; SHA256 = 'F8B4B43C43F19A25F522CD09CE8CDAB991DA3539914F2E98035A4628D32182EF'
             Source = 'StudentGeneratorStyle in Kokoroku.ps1, compiled by PSC'
             Producer = './student/Build-StudentAcousticField.ps1 -ClassName StudentGeneratorStyle -OutputPath <assets>/generator-style/StudentGeneratorStyle.dll' }
         GeneratorSites = @{ Pack = $true; In = 'Repository'; File = 'student/heart-generator-sites.txt'; Kind = 'Machinery'; SHA256 = '9688933136E02045518DA24562AF8BE3A28CF0ED4301CB939D1DB43DD94BEC82'

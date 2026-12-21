@@ -2286,10 +2286,75 @@ class StudentSmallDecoder {
 # Everything is token major. Width 512 in and out: three five-token windows, each normalized over its
 # channels and bent at zero, then one recurrence in each direction of 256 cells.
 class StudentTextOperation {
+    # Project for ARM64, two rows at a time: their 32 running sums each fill 16 of its 32 registers, where four rows of 512-bit sums
+    # go through memory. The sums and the order they are added up in are the same. columns is a multiple of 32.
+    static [void] Pair([float[]] $weights, [int] $w0, [int] $w1, [int] $columns, [float[]] $source, [int] $from, [float[]] $target, [int] $at) {
+        [System.Runtime.Intrinsics.Vector128[float]] $a0 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+        [System.Runtime.Intrinsics.Vector128[float]] $a1 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $a2 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $a3 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $a4 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $a5 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $a6 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $a7 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $b0 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $b1 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $b2 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $b3 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $b4 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $b5 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $b6 = $a0
+        [System.Runtime.Intrinsics.Vector128[float]] $b7 = $a0
+        [int] $end = $from + $columns
+        while ($from -lt $end) {
+            [System.Runtime.Intrinsics.Vector128[float]] $x0 = [System.Runtime.Intrinsics.Vector128]::Create($source, $from)
+            [System.Runtime.Intrinsics.Vector128[float]] $x1 = [System.Runtime.Intrinsics.Vector128]::Create($source, $from + 4)
+            [System.Runtime.Intrinsics.Vector128[float]] $x2 = [System.Runtime.Intrinsics.Vector128]::Create($source, $from + 8)
+            [System.Runtime.Intrinsics.Vector128[float]] $x3 = [System.Runtime.Intrinsics.Vector128]::Create($source, $from + 12)
+            $a0 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x0, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w0), $a0)
+            $a1 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x1, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w0 + 4), $a1)
+            $a2 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x2, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w0 + 8), $a2)
+            $a3 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x3, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w0 + 12), $a3)
+            $b0 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x0, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w1), $b0)
+            $b1 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x1, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w1 + 4), $b1)
+            $b2 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x2, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w1 + 8), $b2)
+            $b3 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x3, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w1 + 12), $b3)
+            $from += 16; $w0 += 16; $w1 += 16
+            $x0 = [System.Runtime.Intrinsics.Vector128]::Create($source, $from)
+            $x1 = [System.Runtime.Intrinsics.Vector128]::Create($source, $from + 4)
+            $x2 = [System.Runtime.Intrinsics.Vector128]::Create($source, $from + 8)
+            $x3 = [System.Runtime.Intrinsics.Vector128]::Create($source, $from + 12)
+            $a4 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x0, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w0), $a4)
+            $a5 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x1, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w0 + 4), $a5)
+            $a6 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x2, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w0 + 8), $a6)
+            $a7 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x3, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w0 + 12), $a7)
+            $b4 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x0, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w1), $b4)
+            $b5 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x1, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w1 + 4), $b5)
+            $b6 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x2, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w1 + 8), $b6)
+            $b7 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($x3, [System.Runtime.Intrinsics.Vector128]::Create($weights, $w1 + 12), $b7)
+            $from += 16; $w0 += 16; $w1 += 16
+        }
+        [float] $l0 = [System.Runtime.Intrinsics.Vector128]::Sum([System.Runtime.Intrinsics.Vector128]::Add($a0, $a4))
+        $l0 = $l0 + [System.Runtime.Intrinsics.Vector128]::Sum([System.Runtime.Intrinsics.Vector128]::Add($a1, $a5))
+        [float] $u0 = [System.Runtime.Intrinsics.Vector128]::Sum([System.Runtime.Intrinsics.Vector128]::Add($a2, $a6))
+        $u0 = $u0 + [System.Runtime.Intrinsics.Vector128]::Sum([System.Runtime.Intrinsics.Vector128]::Add($a3, $a7))
+        [float] $s0 = $l0 + $u0
+        [float] $l1 = [System.Runtime.Intrinsics.Vector128]::Sum([System.Runtime.Intrinsics.Vector128]::Add($b0, $b4))
+        $l1 = $l1 + [System.Runtime.Intrinsics.Vector128]::Sum([System.Runtime.Intrinsics.Vector128]::Add($b1, $b5))
+        [float] $u1 = [System.Runtime.Intrinsics.Vector128]::Sum([System.Runtime.Intrinsics.Vector128]::Add($b2, $b6))
+        $u1 = $u1 + [System.Runtime.Intrinsics.Vector128]::Sum([System.Runtime.Intrinsics.Vector128]::Add($b3, $b7))
+        [float] $s1 = $l1 + $u1
+        $target[$at] = $target[$at] + $s0
+        $target[$at + 1] = $target[$at + 1] + $s1
+    }
+
     # target[at + r] += weights[r, *] . source[from ..]
     static [void] Project([float[]] $weights, [int] $first, [int] $rows, [int] $columns, [float[]] $source, [int] $from, [float[]] $target, [int] $at) {
         [int] $end = $columns - $columns % 32
         [int] $r = 0
+        if ([System.Runtime.Intrinsics.Arm.AdvSimd]::IsSupported -and $end -eq $columns) {
+            for (; $r -lt $rows - 1; $r += 2) { [StudentTextOperation]::Pair($weights, $first + $r * $columns, $first + ($r + 1) * $columns, $columns, $source, $from, $target, $at + $r) }
+        }
         for (; $r -lt $rows - 3; $r += 4) {
             [int] $w0 = $first + $r * $columns
             [int] $w1 = $w0 + $columns
@@ -2734,50 +2799,96 @@ function Open-StudentPassage($Readings, $Table, [string] $Clues, [double] $Least
 # arithmetic of src/kernels/Kokoro.AdaInTurnsCoefficients.ps1. The same steps as Set-OfflineGeneratorStyle,
 # Set-OfflineGeneratorLevels and ConvertTo-KokoroGeneratorStageCoefficients, without writing the generator's tables.
 class StudentGeneratorStyle {
-    static [void] Put([byte[]] $target, [int] $at, [int] $value) {
-        $target[$at] = [byte]($value -band 255); $target[$at + 1] = [byte](($value -shr 8) -band 255)
-        $target[$at + 2] = [byte](($value -shr 16) -band 255); $target[$at + 3] = [byte](($value -shr 24) -band 255)
+    # A site's weights with four channels side by side: for each four, the four gains' weights for one style number, then the four
+    # offsets', then the next style number.
+    static [float[]] Turn([float[]] $w, [int] $width) {
+        [int] $c = [int]($w.Length / (2 * $width))
+        if ($c % 4 -or $w.Length -ne 2 * $width * $c) { throw [ArgumentException]::new('Invalid generator sites.') }
+        [float[]] $turned = [float[]]::new($w.Length)
+        for ([int] $ch = 0; $ch -lt $c; $ch++) {
+            [int] $to = 2 * $width * ($ch - ($ch -band 3)) + ($ch -band 3)
+            for ([int] $j = 0; $j -lt $width; $j++) { $turned[$to + 8 * $j] = $w[$ch * $width + $j]; $turned[$to + 8 * $j + 4] = $w[($c + $ch) * $width + $j] }
+        }
+        return $turned
     }
 
-    static [byte[]] Coefficients([float[][]] $fc, [float[][]] $bias, [float[][]] $alpha, [float[][]] $normWeight, [float[][]] $normBias,
-            [int[]] $sites, [int[]] $steps, [float[]] $levels, [float[]] $style, [float[]] $pitch) {
-        [int] $count = $fc.Length; [int] $n = $pitch.Length; [int] $width = $style.Length
+    # What only the voice decides, for every channel in site order: Ka, then Mb. fc is turned. Each sum runs in double precision
+    # through the style numbers in order.
+    static [long[]] Voice([float[][]] $fc, [float[][]] $bias, [float[][]] $alpha, [float[][]] $normWeight, [float[][]] $normBias, [int[]] $sites, [float[]] $style) {
+        [int] $count = $fc.Length; [int] $width = $style.Length; [int] $channels = 0
+        if ($count -lt 1 -or $sites.Length -ne 3 * $count) { throw [ArgumentException]::new('Invalid generator sites.') }
+        for ([int] $s = 0; $s -lt $count; $s++) { if ($sites[3 * $s] % 4) { throw [ArgumentException]::new('Invalid generator sites.') }; $channels += $sites[3 * $s] }
+        [long[]] $made = [long[]]::new(2 * $channels); [double[]] $gains = [double[]]::new(4); [double[]] $offsets = [double[]]::new(4)
+        [double] $up = [Math]::Pow(2, 37); [double] $down = [Math]::Pow(2, 22); [int] $at = 0
+        for ([int] $s = 0; $s -lt $count; $s++) {
+            [int] $c = $sites[3 * $s]
+            [float[]] $w = $fc[$s]; [float[]] $b = $bias[$s]; [float[]] $a = $alpha[$s]; [float[]] $nw = $normWeight[$s]; [float[]] $nb = $normBias[$s]
+            [int] $next = 0
+            for ([int] $ch = 0; $ch -lt $c; $ch += 4) {
+                [System.Runtime.Intrinsics.Vector128[float]] $start = [System.Runtime.Intrinsics.Vector128]::Create($b, $ch)
+                [System.Runtime.Intrinsics.Vector128[double]] $one = [System.Runtime.Intrinsics.Vector128]::Create([double]1)
+                [System.Runtime.Intrinsics.Vector128[double]] $g = [System.Runtime.Intrinsics.Vector128]::Add($one, [System.Runtime.Intrinsics.Vector128]::WidenLower($start))
+                [System.Runtime.Intrinsics.Vector128[double]] $h = [System.Runtime.Intrinsics.Vector128]::Add($one, [System.Runtime.Intrinsics.Vector128]::WidenUpper($start))
+                $start = [System.Runtime.Intrinsics.Vector128]::Create($b, $c + $ch)
+                [System.Runtime.Intrinsics.Vector128[double]] $o = [System.Runtime.Intrinsics.Vector128]::WidenLower($start)
+                [System.Runtime.Intrinsics.Vector128[double]] $p = [System.Runtime.Intrinsics.Vector128]::WidenUpper($start)
+                for ([int] $j = 0; $j -lt $width; $j++) {
+                    [System.Runtime.Intrinsics.Vector128[double]] $v = [System.Runtime.Intrinsics.Vector128]::Create([double]$style[$j])
+                    [System.Runtime.Intrinsics.Vector128[float]] $x = [System.Runtime.Intrinsics.Vector128]::Create($w, $next)
+                    [System.Runtime.Intrinsics.Vector128[float]] $y = [System.Runtime.Intrinsics.Vector128]::Create($w, $next + 4)
+                    $g = [System.Runtime.Intrinsics.Vector128]::Add($g, [System.Runtime.Intrinsics.Vector128]::Multiply([System.Runtime.Intrinsics.Vector128]::WidenLower($x), $v))
+                    $h = [System.Runtime.Intrinsics.Vector128]::Add($h, [System.Runtime.Intrinsics.Vector128]::Multiply([System.Runtime.Intrinsics.Vector128]::WidenUpper($x), $v))
+                    $o = [System.Runtime.Intrinsics.Vector128]::Add($o, [System.Runtime.Intrinsics.Vector128]::Multiply([System.Runtime.Intrinsics.Vector128]::WidenLower($y), $v))
+                    $p = [System.Runtime.Intrinsics.Vector128]::Add($p, [System.Runtime.Intrinsics.Vector128]::Multiply([System.Runtime.Intrinsics.Vector128]::WidenUpper($y), $v))
+                    $next += 8
+                }
+                [System.Runtime.Intrinsics.Vector128]::CopyTo($g, $gains, 0); [System.Runtime.Intrinsics.Vector128]::CopyTo($h, $gains, 2); [System.Runtime.Intrinsics.Vector128]::CopyTo($o, $offsets, 0); [System.Runtime.Intrinsics.Vector128]::CopyTo($p, $offsets, 2)
+                for ([int] $k = 0; $k -lt 4; $k++) {
+                    [double] $gain = $gains[$k]; [double] $offset = $offsets[$k]
+                    if ($nb.Length -gt 0) { $offset += $gain * $nb[$ch + $k] }
+                    if ($nw.Length -gt 0) { $gain *= $nw[$ch + $k] }
+                    $made[$at] = [long][Math]::Round($gain * $a[$ch + $k] * $up / [Math]::PI)
+                    $made[$channels + $at] = [int][Math]::Round($offset * $a[$ch + $k] * $down / [Math]::PI)
+                    $at++
+                }
+            }
+        }
+        return $made
+    }
+
+    # The voice's numbers with the levels that this pitch asks for: K, M and S of every site.
+    static [byte[]] Levels([long[]] $voice, [int[]] $sites, [int[]] $steps, [float[]] $levels, [float[]] $pitch) {
+        [int] $count = [int]($sites.Length / 3); [int] $n = $pitch.Length
         if ($count -lt 1 -or $sites.Length -ne 3 * $count -or $n -lt 1) { throw [ArgumentException]::new('Invalid generator sites.') }
         [int] $voiced = 0; [double] $sum = 0.0; [double] $squares = 0.0
-        for ($i = 0; $i -lt $n; $i++) { [double] $hertz = $pitch[$i]; if ($hertz -gt 10) { $voiced++; $sum += $hertz; $squares += $hertz * $hertz } }
+        for ([int] $i = 0; $i -lt $n; $i++) { [double] $hertz = $pitch[$i]; if ($hertz -gt 10) { $voiced++; $sum += $hertz; $squares += $hertz * $hertz } }
         [double] $mean = 200.0; [double] $spread = 0.0
         # The variance is rounded to whole Hz squared, as [Math]::Max(0, x) does in PowerShell, where the levels were learned.
         if ($voiced -gt 0) { $mean = $sum / $voiced; $spread = [Math]::Sqrt([double][Math]::Max(0, [int][Math]::Round($squares / $voiced - $mean * $mean))) }
-        [double[]] $totals = [double[]]::new(6)
-        $totals[0] = 1.0; $totals[1] = [Math]::Log([double]$n); $totals[2] = 100.0 / $n; $totals[3] = [double]$voiced / $n; $totals[4] = $mean / 200; $totals[5] = $spread / 50
+        [double] $t1 = [Math]::Log([double]$n); [double] $t2 = 100.0 / $n; [double] $t3 = [double]$voiced / $n; [double] $t4 = $mean / 200; [double] $t5 = $spread / 50
         [int] $channels = [int]($levels.Length / 12)
-        [int] $bytes = 0
-        for ($s = 0; $s -lt $count; $s++) { $bytes += 12 * $sites[3 * $s] }
-        if ($bytes -ne 12 * $channels -or $steps.Length -ne $channels) { throw [ArgumentException]::new('Invalid generator levels.') }
-        [byte[]] $out = [byte[]]::new($bytes)
+        [int] $total = 0
+        for ([int] $s = 0; $s -lt $count; $s++) { $total += $sites[3 * $s] }
+        if ($total -ne $channels -or $steps.Length -ne $channels -or $voice.Length -ne 2 * $channels) { throw [ArgumentException]::new('Invalid generator levels.') }
+        [int[]] $out = [int[]]::new(3 * $channels)
         [int] $at = 0
-        for ($s = 0; $s -lt $count; $s++) {
+        for ([int] $s = 0; $s -lt $count; $s++) {
             [int] $c = $sites[3 * $s]; [int] $km = $sites[3 * $s + 2]
-            [float[]] $w = $fc[$s]; [float[]] $b = $bias[$s]; [float[]] $a = $alpha[$s]; [float[]] $nw = $normWeight[$s]; [float[]] $nb = $normBias[$s]
-            for ($ch = 0; $ch -lt $c; $ch++) {
-                [double] $gain = 1 + [double]$b[$ch]; [double] $offset = [double]$b[$ch + $c]
-                for ($j = 0; $j -lt $width; $j++) {
-                    $gain += [double]$w[$ch * $width + $j] * $style[$j]
-                    $offset += [double]$w[($ch + $c) * $width + $j] * $style[$j]
-                }
-                if ($nb.Length -gt 0) { $offset += $gain * $nb[$ch] }
-                if ($nw.Length -gt 0) { $gain *= $nw[$ch] }
-                [long] $ka = [long][Math]::Round($gain * $a[$ch] * [Math]::Pow(2, 37) / [Math]::PI)
-                [int] $mb = [int][Math]::Round($offset * $a[$ch] * [Math]::Pow(2, 22) / [Math]::PI)
-                [double] $variance = 0.0; [double] $shift = 0.0
-                for ($j = 0; $j -lt 6; $j++) { $variance += $totals[$j] * $levels[2 * $j * $channels + $at]; $shift += $totals[$j] * $levels[(2 * $j + 1) * $channels + $at] }
+            if ($km % 4) { throw [ArgumentException]::new('Invalid generator sites.') }
+            $km = $km -shr 2
+            for ([int] $ch = 0; $ch -lt $c; $ch++) {
+                [long] $ka = $voice[$at]
+                [double] $variance = 0.0 + $levels[$at]; $variance += $t1 * $levels[2 * $channels + $at]; $variance += $t2 * $levels[4 * $channels + $at]
+                $variance += $t3 * $levels[6 * $channels + $at]; $variance += $t4 * $levels[8 * $channels + $at]; $variance += $t5 * $levels[10 * $channels + $at]
+                [double] $shift = 0.0 + $levels[$channels + $at]; $shift += $t1 * $levels[3 * $channels + $at]; $shift += $t2 * $levels[5 * $channels + $at]
+                $shift += $t3 * $levels[7 * $channels + $at]; $shift += $t4 * $levels[9 * $channels + $at]; $shift += $t5 * $levels[11 * $channels + $at]
                 [double] $deviation = [Math]::Exp($variance / 2); [double] $average = [Math]::Round($shift * $deviation * 65535)
-                [double] $size = [Math]::Abs([double]$ka); [double] $unit = 1073741824.0
-                while ($unit / $deviation -gt 2147483647 -or $size * $unit / $deviation -gt 1.8e19) { $unit /= 2 }
+                [double] $size = [Math]::Abs([double]$ka); [double] $unit = 1073741824.0; [int] $power = 30
+                while ($unit / $deviation -gt 2147483647 -or $size * $unit / $deviation -gt 1.8e19) { $unit /= 2; $power-- }
                 if ($unit / $deviation -lt 1000 -or [Math]::Abs($average) -gt 2147483647) { throw [ArgumentException]::new("Level out of range at channel $at.") }
-                # K = sign(Ka) min((|Ka| a + b/2) / b, 2^31 - 1), where b is a power of two, in 64-bit halves.
-                [long] $ratio = [long][Math]::Round($unit / $deviation); [int] $power = [int][Math]::Round([Math]::Log2($unit))
-                if ([Math]::Pow(2, $power) -ne $unit -or $power -lt 1 -or $power -gt 30) { throw [ArgumentException]::new("Unexpected level unit at channel $at.") }
+                if ($power -lt 1) { throw [ArgumentException]::new("Unexpected level unit at channel $at.") }
+                # K = sign(Ka) min((|Ka| a + b/2) / b, 2^31 - 1), where b is 2 to the power, in 64-bit halves.
+                [long] $ratio = [long][Math]::Round($unit / $deviation)
                 [long] $magnitude = [Math]::Abs($ka); [long] $high = $magnitude -shr 32; [long] $low = $magnitude -band 4294967295
                 [long] $upper = $high * $ratio; [long] $k = 2147483647
                 if ($upper -le (2147483647 -shr (32 - $power))) { $k = [Math]::Min([long]2147483647, ($upper -shl (32 - $power)) + (($low * $ratio + ([long]1 -shl ($power - 1))) -shr $power)) }
@@ -2789,15 +2900,17 @@ class StudentGeneratorStyle {
                 while (($taken + 1) * 2147450880 -le $near) { $taken++ }
                 $taken = [Math]::Min($taken, [long]2147483647)
                 if ($product -lt 0) { $taken = -$taken }
-                [long] $m = ([long]$mb - $taken) -band 4294967295
+                [long] $m = ($voice[$channels + $at] - $taken) -band 4294967295
                 if ($m -gt 2147483647) { $m -= 4294967296 }
-                [StudentGeneratorStyle]::Put($out, $km + 4 * $ch, [int]$k)
-                [StudentGeneratorStyle]::Put($out, $km + 4 * ($c + $ch), [int]$m)
-                [StudentGeneratorStyle]::Put($out, $km + 4 * (2 * $c + $ch), $steps[$at])
+                $out[$km + $ch] = [int]$k
+                $out[$km + $c + $ch] = [int]$m
+                $out[$km + 2 * $c + $ch] = $steps[$at]
                 $at++
             }
         }
-        return $out
+        [byte[]] $bytes = [byte[]]::new(12 * $channels)
+        [Buffer]::BlockCopy($out, 0, $bytes, 0, $bytes.Length)
+        return $bytes
     }
 }
 
@@ -5202,27 +5315,30 @@ function Open-KokorokuGeneratorStyle($System, [byte[]] $Tables, [switch] $Interp
     Use-KokorokuPart $System 'GeneratorStyle' {
         $package = Open-KokorokuPackage $System; $names = [Collections.Generic.HashSet[string]]::new([string[]]@($package.GetManifestResourceNames().ForEach({ $_ -creplace '\.br$', '' })))
         $tensor = { param([string] $Name) $bytes = Read-HeartResource $package $Name; $from = 4 * (1 + [BitConverter]::ToInt32($bytes, 0)); $values = [float[]]::new(($bytes.Length - $from) / 4); [Buffer]::BlockCopy($bytes, $from, $values, 0, $bytes.Length - $from); , $values }
+        $kernel = $Interpreted ? [StudentGeneratorStyle] : (Open-KokorokuKernel $System 'GeneratorStyleKernel' 'StudentGeneratorStyle')
         $lines = @([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'GeneratorSites')).Split("`n").Where({ $_ -and !$_.StartsWith('#') }))
         $fc = [float[][]]::new($lines.Count); $bias = [float[][]]::new($lines.Count); $alpha = [float[][]]::new($lines.Count); $normWeight = [float[][]]::new($lines.Count); $normBias = [float[][]]::new($lines.Count)
         $sites = [int[]]::new(3 * $lines.Count); $steps = [Collections.Generic.List[int]]::new()
         for ($i = 0; $i -lt $lines.Count; $i++) {
             $module, $block, $stage, $width, $record, $km = $lines[$i].Trim().Split(' ')
             $half = 1 + [int]$stage % 2; $pair = [int][Math]::Floor([int]$stage / 2); $at = "decoder.module.generator.$module.$block"; $prefix = "$at.adain$half.$pair"
-            $alpha[$i] = & $tensor "$at.alpha$half.$pair"; $fc[$i] = & $tensor "$prefix.fc.weight"; $bias[$i] = & $tensor "$prefix.fc.bias"
+            $alpha[$i] = & $tensor "$at.alpha$half.$pair"; $fc[$i] = $kernel::Turn((& $tensor "$prefix.fc.weight"), 128); $bias[$i] = & $tensor "$prefix.fc.bias"
             $normWeight[$i] = $names.Contains("$prefix.norm.weight") ? (& $tensor "$prefix.norm.weight") : [float[]]::new(0)
             $normBias[$i] = $names.Contains("$prefix.norm.bias") ? (& $tensor "$prefix.norm.bias") : [float[]]::new(0)
             $sites[3 * $i] = [int]$width; $sites[3 * $i + 1] = [int]$record; $sites[3 * $i + 2] = [int]$km
             for ($ch = 0; $ch -lt [int]$width; $ch++) { $steps.Add([BitConverter]::ToInt32($Tables, [int]$record + 32 * $ch + 12)) }
         }
         $raw = Read-KokorokuResource $System 'HeartLevels'; $levels = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $levels, 0, $raw.Length)
-        $kernel = $Interpreted ? [StudentGeneratorStyle] : (Open-KokorokuKernel $System 'GeneratorStyleKernel' 'StudentGeneratorStyle')
-        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Levels = $levels }
+        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Levels = $levels; Voices = [Collections.Generic.Dictionary[string, long[]]]::new([StringComparer]::Ordinal) }
     }
 }
 # One passage's 110,592 bytes of K/M/S, for its voice row and pitch.
 function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]] $Pitch) {
-    # The comma keeps the kernel's byte[] whole: the pipeline would otherwise unroll it into an object[] of 110,592 boxed bytes.
-    return , ($Style.Kernel::Coefficients($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $Style.Steps, $Style.Levels, $VoiceRow, $Pitch))
+    # A voice row's share is 2.4 million products that no passage changes, so it is worked out once and kept. The commas keep the
+    # kernel's arrays whole: the pipeline would otherwise unroll 110,592 bytes into an object[] of boxed bytes.
+    $row = [byte[]]::new(4 * $VoiceRow.Length); [Buffer]::BlockCopy($VoiceRow, 0, $row, 0, $row.Length); $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($row))
+    if (!$Style.Voices.ContainsKey($key)) { if ($Style.Voices.Count -ge 64) { $Style.Voices.Clear() }; $Style.Voices[$key] = $Style.Kernel::Voice($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $VoiceRow) }
+    return , ($Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $Style.Levels, $Pitch))
 }
 
 function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false) {
