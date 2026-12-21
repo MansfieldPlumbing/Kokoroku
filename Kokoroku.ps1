@@ -4649,7 +4649,7 @@ function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]
     return , ($Style.Kernel::Coefficients($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $Style.Steps, $Style.Levels, $VoiceRow, $Pitch))
 }
 
-function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null) {
+function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false) {
     $choose = $System.Composition; $watch = [Diagnostics.Stopwatch]::StartNew(); $lap = { param($n) $Clock[$n] += $watch.Elapsed.TotalMilliseconds; $watch.Restart() }
     $front = Open-KokorokuPronunciation $System $choose.Pronunciation; $package = Open-KokorokuPackage $System
     $kernel = Open-KokorokuKernel $System 'StudentProsody' 'StudentAcousticField'; $model = Use-KokorokuPart $System 'Model' { Open-StudentHeart $package }
@@ -4681,6 +4681,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
     elseif ($ours) { $table = Use-KokorokuPart $System "Timing:$($choose.Timing)" { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { Set-StudentRests ([string]$read.KokoroPhones) $durations } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     if ($Hesitations) { Set-StudentHesitations $Hesitations.Asked $Hesitations.Kinds $read $durations $Hesitations.Seen }; & $lap 'Timing'
+    if ($Measure) { return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations } }
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
     else {
         $curves = $kernel::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }
@@ -4727,6 +4728,60 @@ function Invoke-KokorokuSpeech($System, [string] $Text, [bool] $Sound = $true, $
     }
 }
 
+# Any text as passages that each fit the generator's window, with every rest counted: Limit is in its ticks, 80 a second. A passage
+# ends where the text rests anyway: after a sentence when one ends in the second half of the window, else after a mark inside
+# one, else between two words. Each is timed as it will be spoken, not guessed from its letters. Rest is the silence that closes a
+# passage and opens the next. Only for as long as the generator has a window: the stream needs no passages.
+class StudentPassage {
+    StudentPassage() {}
+    [string] $Text
+    [int] $At                 # where it begins in the whole text
+    [int] $Ticks              # how long it is, 80 a second
+    [string] $Ends            # Text, Sentence, Mark or Word: what it was cut after
+    [int] $Rest               # silence from its last sound to the next passage's first, 80 a second
+}
+function Split-KokorokuText($System, [string] $Text, [int] $Limit = 942) {
+    $breaks = [Collections.Generic.List[object]]::new(); $close = '["\u201D\u2019'')\]]*'
+    foreach ($m in [regex]::Matches($Text, "[.!?\u2026]+$close(?=\s)|\n\s*\n|[,;:]$close(?=\s)|\u2014$close|\s(?=\S)")) {
+        $end = $m.Index + $m.Length; $c = $m.Value[0]; $rank = $c -cin ',', ';', ':', [char]0x2014 ? 2 : [char]::IsWhiteSpace($c) ? ($m.Value.Contains([char]10) -and $m.Length -gt 1 ? 3 : 1) : 3
+        # The point of Mr. or of an initial ends nothing, and neither does a mark that a small letter follows, as in "No!" he said.
+        if ($rank -eq 3 -and $c -ceq '.' -and [regex]::IsMatch($Text.Substring([Math]::Max(0, $m.Index - 8), $m.Index - [Math]::Max(0, $m.Index - 8)), '(?:^|[^\p{L}])(?:Mr|Mrs|Ms|Dr|Prof|Rev|Hon|Capt|Cmdr|Cdr|Lt|Col|Gen|Maj|Sgt|Cpl|Adm|Ens|St|Gov|Sen|Rep|Messrs|Mme|Mlle|vs|\p{Lu})$')) { continue }
+        if ($rank -eq 3) { $n = $end; while ($n -lt $Text.Length -and !([char]::IsLetterOrDigit($Text[$n]))) { $n++ }; if ($n -lt $Text.Length -and [char]::IsLower($Text[$n])) { $rank = 2 } }
+        $breaks.Add([pscustomobject]@{ End = $end; Rank = $rank })
+    }
+    $breaks.Add([pscustomobject]@{ End = $Text.Length; Rank = 4 })
+    $measure = { param($from, $to) $said = ($Text.Substring($from, $to - $from) -replace '\s+', ' ').Trim(); if ($said -cnotmatch '[\p{L}\p{N}]') { return }
+        $r = Invoke-KokorokuStages $System $said @{} $null $true; $ticks = 0; foreach ($d in $r.Durations) { $ticks += 2 * $d }
+        # Silence outside the first and last sounds, and the edges with it.
+        $open = 0; while (' "().,!?;:'.IndexOf($r.Phones[$open]) -ge 0) { $open++ }; $lead = 0; for ($i = 0; $i -le $open; $i++) { $lead += 2 * $r.Durations[$i] }
+        $shut = $r.Phones.Length - 1; while (' "().,!?;:'.IndexOf($r.Phones[$shut]) -ge 0) { $shut-- }; $tail = 0; for ($i = $shut + 2; $i -lt $r.Durations.Length; $i++) { $tail += 2 * $r.Durations[$i] }
+        [pscustomobject]@{ Text = $said; Ticks = $ticks; Lead = $lead; Tail = $tail } }
+    $made = [Collections.Generic.List[StudentPassage]]::new(); $from = 0; $next = 0; $pace = 5.0; $before = 0
+    while ($from -lt $Text.Length) {
+        $best = $null; $most = [int]($Limit / $pace); $tries = 0; $over = [int]::MaxValue
+        while ($tries++ -lt 12) {
+            $pick = $null; $sentence = $null; $mark = $null; $word = $null
+            for ($b = $next; $b -lt $breaks.Count; $b++) {
+                $break = $breaks[$b]; $size = $break.End - $from; if ($break.End -ge $over -or ($size -gt $most -and ($word -or $mark -or $sentence))) { break }
+                if ($break.Rank -ge 3) { $sentence = $b } elseif ($break.Rank -eq 2) { $mark = $b } else { $word = $b }
+                if ($size -gt $most) { break }
+            }
+            $half = $from + $most / 2; $pick = $null -ne $sentence -and ($breaks[$sentence].End -ge $half) ? $sentence : $null -ne $mark -and ($breaks[$mark].End -ge $half) ? $mark : $word ?? $mark ?? $sentence
+            if ($null -eq $pick) { throw "No place to cut at character $from fits $Limit ticks." }; if ($best -and $best.Break -ge $pick) { break }
+            $one = & $measure $from $breaks[$pick].End; if (!$one) { $best = [pscustomobject]@{ Break = $pick; One = $null }; break }
+            if ($one.Ticks -gt $Limit) { $over = $breaks[$pick].End; if ($best) { break }; $most = [Math]::Max(1, [int](0.97 * $most * $Limit / $one.Ticks)); $most = [Math]::Min($most, $over - $from - 1); continue }
+            $best = [pscustomobject]@{ Break = $pick; One = $one }; $pace = 0.7 * $pace + 0.3 * $one.Ticks / ($breaks[$pick].End - $from); $most = [int](0.99 * $Limit * ($breaks[$pick].End - $from) / $one.Ticks)
+        }
+        if (!$best) { throw "No place to cut at character $from fits $Limit ticks." }
+        if ($best.One) {
+            if ($made.Count) { $made[-1].Rest = $before + $best.One.Lead }; $before = $best.One.Tail
+            $made.Add([StudentPassage]@{ Text = $best.One.Text; At = $from; Ticks = $best.One.Ticks; Ends = @{ 1 = 'Word'; 2 = 'Mark'; 3 = 'Sentence'; 4 = 'Text' }[[int]$breaks[$best.Break].Rank] })
+        }
+        $from = $breaks[$best.Break].End; $next = $best.Break + 1
+    }
+    , $made.ToArray()
+}
+
 # Two realizations of one stage on the same text, with every other stage alike.
 function Compare-KokorokuStage($System, [string] $Stage, [string] $Left, [string] $Right, [string] $Text, [bool] $Sound = $false) {
     $a = Invoke-KokorokuSpeech (Select-Kokoroku $System @{ $Stage = $Left }) $Text $Sound; $b = Invoke-KokorokuSpeech (Select-Kokoroku $System @{ $Stage = $Right }) $Text $Sound
@@ -4759,6 +4814,7 @@ function New-KokorokuSystem($Manifest, [string] $Root, [string] $Assets, [string
     $made | Add-Member ScriptMethod Compare { param([string] $Stage, [string] $Left, [string] $Right, [string] $Text, [bool] $Sound = $false) Compare-KokorokuStage $this $Stage $Left $Right $Text $Sound }
     $made | Add-Member ScriptMethod Explain { param($Speech, [string] $Word) $Speech.Pronunciations.Where({ $_.Word -ceq $Word }); $Speech.Words.Where({ $_.Text -ceq $Word }) | Select-Object Text, Types, Pronunciations, Evidence, Status; $Speech.Numbers.Where({ $_.Written -ceq $Word }) | Select-Object Written, Role, Said, Evidence }
     $made | Add-Member ScriptMethod Read { param([string[]] $Sentences) & (Open-KokorokuPronunciation $this 'Objects').Passage.Read $Sentences }
+    $made | Add-Member ScriptMethod Passages { param([string] $Text, [int] $Limit = 942) Split-KokorokuText $this $Text $Limit }
     $made | Add-Member ScriptMethod Save { param($Speech, [string] $Path) & (Open-KokorokuGenerator $this) { param($p, $a) Write-OfflineWave $p $a } $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path) $Speech.Audio }
     $made | Add-Member ScriptMethod Replay { param($Provenance) $again = Invoke-KokorokuSpeech (Select-Kokoroku $this $Provenance.Composition) $Provenance.Text ($null -ne $Provenance.Audio) $Provenance.Hesitations; [pscustomobject]@{ SameField = $again.Provenance.Field -ceq $Provenance.Field; SameAudio = $again.Provenance.Audio -ceq $Provenance.Audio; SameSource = $again.Provenance.Source -ceq $Provenance.Source; Speech = $again } }
     $made | Add-Member ScriptMethod Check { param([string] $Name) Test-KokorokuResource $this $Name $true }

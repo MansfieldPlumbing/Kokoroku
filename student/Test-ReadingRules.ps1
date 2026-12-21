@@ -37,4 +37,8 @@ $plain = & $rest 'He was in the airlock. No one came.' 'ˈɛɹlˌɑk'; $turn = &
 Assert-Case 'a sentence end rests, and a change of speaker rests longer' ($plain -ge 450 -and $turn -ge 650 -and $word -le 100) "$word, $plain, $turn ms"
 # The rest is on the mark. The space before the next word holds the start of that word, so nothing is added there.
 $r = $system.Voices['Heart'].Analyze("$([char]0x201C)Run.$([char]0x201D) $([char]0x201C)Is it safe?$([char]0x201D)"); $i = $r.Phones.IndexOf('.') + 1; Assert-Case 'the rest is on the mark and not on the next word' ($r.Timing[$i].Ticks -ge 15 -and $r.Timing[$r.Phones.IndexOf('ɪz')].Ticks -le 4) "$($r.Timing[$i].Ticks), $($r.Timing[$r.Phones.IndexOf('ɪz')].Ticks) ticks"
+$story = "The door was open. Mr. Smith went in, slowly, and looked about him for the lamp he had left there. $([char]0x201C)Who is there?$([char]0x201D) he said. $([char]0x201C)Nobody,$([char]0x201D) said a voice.`n`nHe ran down the long dark stair and out into the garden and over the wall and away across the fields without once looking behind him until he had come to the river."
+$parts = $system.Passages($story, 420); $squash = { param($t) $t -replace '\s+', '' }
+Assert-Case 'long text is cut into passages that fit, rests counted, and loses nothing' ($parts.Count -gt 2 -and !$parts.Where({ $_.Ticks -gt 420 }).Count -and (& $squash ($parts.Text -join '')) -ceq (& $squash $story)) "$($parts.Ticks -join ', ')"
+Assert-Case 'a cut after a sentence rests as a sentence end does, and Mr. ends nothing' (!$parts.Where({ ($_.Ends -ceq 'Sentence' -and $_.Rest -lt 36) -or $_.Text.EndsWith('Mr.') }).Count) "$($parts.Rest -join ', ')"
 if ($script:failed) { "$($script:failed) failed"; exit 1 }
