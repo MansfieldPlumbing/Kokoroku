@@ -28,6 +28,8 @@ $managedProgram = $null
 $mappedWeights = $null
 try {
     $kv = @{}; foreach ($l in [IO.File]::ReadAllLines([IO.Path]::Combine($dir, 'spec.txt'))) { $p = $l.Split('=', 2); if ($p.Count -eq 2) { $kv[$p[0]] = $p[1] } }
+    # Silent: verify and time only; nothing reaches the speaker.
+    $silent = $kv.ContainsKey('Silent')
     $load = { param([string]$Name, [object[]]$Arguments)
         $ast = [Management.Automation.Language.Parser]::ParseFile([IO.Path]::Combine($root, $Name), [ref]$null, [ref]$null)
         $ast.GetScriptBlock().InvokeReturnAsIs($Arguments) }
@@ -303,7 +305,7 @@ try {
         }
         
         $lines.Add("SpeechWav=speech.wav SHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($wave))))")
-        if ($allOk) {
+        if ($allOk -and -not $silent) {
             $audio = & $load 'Audio.AAudio.psm1' @($abi)
             $stream = & $audio.Open 24000 1
             $playClock = [Diagnostics.Stopwatch]::StartNew()
@@ -392,7 +394,7 @@ try {
                 [IO.File]::WriteAllLines($receipt, $lines)
             }
             $lines.Add("SpeechWav=speech.wav SHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes($wave))))")
-            if ($allOk) {
+            if ($allOk -and -not $silent) {
                 $audio = & $load 'Audio.AAudio.psm1' @($abi)
                 $stream = & $audio.Open 24000 1
                 $playClock = [Diagnostics.Stopwatch]::StartNew()
@@ -653,7 +655,7 @@ try {
         $lines.Add("Run=$run InvokeRc=$rc Stage=$stage Done=$done RegionTicks=$dt Timer48=$timer48 Timer56=$timer56 Timer64=$timer64 Timer72=$timer72 InvokeMs=$($sw.Elapsed.TotalMilliseconds.ToString('F3', $inv)) PcmSHA256=$hash$layerTimers")
         [IO.File]::WriteAllLines($receipt, $lines)
         if (-not $allOk) { throw 'Invocation or PCM parity failed; stopping before playback.' }
-        if ($requestLifetime) {
+        if ($requestLifetime -and -not $silent) {
             if ($null -eq $audio) {
                 $audio = & $load 'Audio.AAudio.psm1' @($abi)
                 $requestFloats = [float[]]::new($samples)
@@ -754,7 +756,7 @@ try {
     if ($ticks.Count) { $sorted = $ticks.ToArray(); [Array]::Sort($sorted); $median = $sorted[[int][math]::Floor($sorted.Count / 2)]
         $lines.Add("MedianRegionTicks=$median MedianRegionMs=$(($median / 19200.0).ToString('F3', $inv)) AudioSeconds=$(($samples / 24000.0).ToString('F3', $inv))") }
     # Diagnostic jobs without PCM declare Samples=1: nothing to play.
-    if (-not $requestLifetime -and $allOk -and $null -ne $pcm -and $samples -gt 1) {
+    if (-not $silent -and -not $requestLifetime -and $allOk -and $null -ne $pcm -and $samples -gt 1) {
         $audio = & $load 'Audio.AAudio.psm1' @($abi)
         $stream = & $audio.Open 24000 1
         $floats = [float[]]::new($samples); for ($j = 0; $j -lt $samples; $j++) { $floats[$j] = [float]($pcm[$j] / 32768.0) }

@@ -22,6 +22,8 @@ param(
     [ValidateRange(10, 600)][int] $TimeoutSeconds = 180,
     [pscustomobject] $EmissionArtifact,
     [ValidatePattern('^[0-9A-F]{64}$')][string] $ExpectedPcmSHA256,
+    # Verify and time without playing the PCM.
+    [switch] $Silent,
     [switch] $CapturePcm,
     [switch] $AttributeBuffers,
     [switch] $SharedWorkspace,
@@ -119,6 +121,7 @@ if ($CapturePcm) {
     [IO.File]::AppendAllText($spec, "CapturePcm=True`n")
 }
 if ($ExpectedPcmSHA256) { [IO.File]::AppendAllText($spec, "ExpectedPcmSHA256=$ExpectedPcmSHA256`n") }
+if ($Silent) { [IO.File]::AppendAllText($spec, "Silent=1`n") }
 if ($Serve) { [IO.File]::AppendAllText($spec, "Serve=True`n") }
 if ($Speech) { [IO.File]::AppendAllText($spec, "Speech=True`n") }
 $ready = if ($Serve) { '(?m)^(Listening|Passed)=' } else { '(?m)^Passed=' }
