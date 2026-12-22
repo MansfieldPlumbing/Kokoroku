@@ -232,12 +232,46 @@ The first run of the continuous fill never returned. After it, every full genera
 build that had passed two minutes earlier. A trivial DSP job still worked. Force-stopping the app did not help; restarting
 the phone did.
 
-**The cause is not known.** The fill is the suspect because it was the first run to hang. What has been ruled out:
-- **Arithmetic:** in a PC simulation it writes the same bytes as today's fill on random data, for both channel counts.
-- **Encoding:** the bytes in the library match an independent encoding of the intended instructions.
-- **Packets:** every packet has a legal slot order and asks for at most four HVX units.
+**The likely cause is a load in the wrong slot.** Run by itself on one thread, without HMX and without waits, the fill hung
+again. In that library 616 of its 1,231 packets with a vector load or store had a lone vector load in slot 1 and an ordinary
+instruction in slot 0. Table 5-5 of the V73 HVX manual lists a lone load only in slot 0, and says an unlisted combination
+raises an exception. An earlier version of this page said every packet had a legal slot order. That was wrong: the check
+allowed a load in either slot. Libraries that had run correctly have no such packet.
 
-It stays off the phone until the hang is explained. Then the fill runs alone first, before any generator.
+**With those 616 loads moved to slot 0** and nothing else changed, the fill ran by itself: 128 and 256 channels, every byte
+equal to today's fill, nothing written outside its tile. The faulty one was not run again, so this is strong evidence, not
+proof. PSC's scheduler and its replay now apply the rule: a packet's only load or store takes slot 0.
+
+## The shorter fill is exact but not faster, 2026-12-22
+
+The 12-packet fill, corrected, is exact by itself and inside the generator (8-tile configuration, timing profile, 1-second
+wait limit, 9 runs each, PCM `44064819` in all 36):
+
+| Order | Fill | Median region |
+| --- | --- | ---: |
+| 1 | 12-packet | 81.34 ms |
+| 2 | today's | 80.73 ms |
+| 3 | today's | 80.41 ms |
+| 4 | 12-packet | 81.49 ms |
+
+**Why:** each fill alone, 128 channels, everything in VTCM. Cycles for each row pair, one run:
+
+| Fill | HVX packets | 1 thread | 2 threads | 4 threads | VTCM stall, 1 / 4 threads |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| today's | 15.2 | 37.5 | 36.6 | 37.2 | 0.5 / 0.6 |
+| 14-packet | 14.6 | 44.4 | 39.3 | 44.5 | 4.5 / 6.5 |
+| 12-packet | 12.6 | 40.5 | 36.0 | 39.1 | 4.8 / 5.8 |
+| 12-packet, constant loads removed (timing only) | 12.6 | 37.6 | 33.0 | 33.7 | 0.2 / 0.2 |
+| 12-packet, results read a packet later | 12.9 | 40.9 | 35.4 | 41.0 | 4.2 / 6.6 |
+| 12-packet, at most 3 instructions a packet | 14.6 | 44.5 | 38.2 | 41.3 | 4.0 / 4.9 |
+
+A second pass with other counters gave 1-thread figures 3 to 6 cycles lower for the new fills, so that column is rough.
+
+- **Threads do not slow each other down** in today's fill: 37 cycles on one thread or four.
+- **The new fill loses its gain to memory.** It reads eight constant vectors from VTCM in every row pair; today's keeps them
+  in registers for 16 row pairs.
+- **A packet costs about 2 cycles on its thread, plus stalls** (inferred from these rows). The counters leave 2 to 4 cycles a
+  row pair unexplained.
 
 ## Two halfword multiplies fit in one packet, 2026-12-21
 
@@ -249,7 +283,7 @@ explains the 180 production packets thought to ask for five units: counted this 
 
 **The fill's floor falls from 13 packets a row pair to 11.** Six of its thirteen multiplies are this form. PSC's scheduler
 finds 12, or **12.6 over a tile's 64 row pairs**, against 14.7 with the old rule and about 17 in the generator. The search
-needed about 1,500 attempts per interval; 40 stopped at 14. Not run on the phone.
+needed about 1,500 attempts per interval; 40 stopped at 14. Its phone results are above.
 
 ## A limit on the wait loops, 2026-12-21
 
@@ -262,5 +296,5 @@ inside a kernel is not covered.
 ## Next
 
 - **256-channel section:** the 8-tile blocks in the document stream, then the story chapter end to end.
-- **128-channel sections:** explain the hang above. Then one thread for HMX and one for weight copies, with the four HVX
+- **128-channel sections:** a 12 to 13-packet fill that keeps its constants in registers. Then one thread for HMX and one for weight copies, with the four HVX
   threads each taking the oldest ready job. VTCM for five or six tiles in flight comes first.
