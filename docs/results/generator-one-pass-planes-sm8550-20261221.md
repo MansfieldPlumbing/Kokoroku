@@ -326,9 +326,18 @@ Phone, SM8550, timing profile, 1-second limit, 9 runs a row, every run's PCM `44
 | 3 | continuous fill | 76.37 ms |
 | 4 | matrix thread | **75.10 ms** |
 
-In the claiming stretches HMX convolves for 21.8 of 23.2 ms, **94%**. The lockstep time is 32.4 ms, down from 34.4.
-About 9 ms of it lies outside those stretches, nearly all in the 256-channel sound source, which keeps the old schedule; HMX
-convolves for about 2.9 ms there. A simulation had predicted 30.3 ms.
+Lockstep time is 32.4 ms, down from 34.4; a simulation had predicted 30.3. Timers around each section and around the HMX
+thread's whole stretch (one profile run, 75.36 ms, PCM exact) split it:
+
+| Section | Whole run | HMX convolving | HMX thread waiting | Its other time | A hand waiting |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 128 main | 19.5 ms | 15.0 | 1.2 | 2.9 | 0.6 to 0.7 |
+| 128 sound source | 9.6 ms | 6.8 | 0.1 | 2.5 | 2.0 to 2.1 |
+| 256 sound source (old schedule) | 3.4 ms | 2.8 | | | |
+
+HMX is busy **77%** of the time in the claiming stretches (21.9 of 28.5 ms). The "other time" is what the HMX thread spends between
+jobs: finding the next one, address arithmetic, fences and the timers themselves, about 0.25 us a job over some 21,000 jobs.
+**Correction:** this section first said 94%, and about 9 ms in the 256 sound source. Both left that time out.
 
 **A fault found before release.** The first version (libraries `F10D72BB` and `1EA8FA54`, never published here) could wait
 forever: with HMX far enough behind, a list slot was reused before the HMX thread saw its old tile finish. Two phone runs
@@ -374,4 +383,5 @@ inside a kernel is not covered.
 
 - **256-channel section:** the 8-tile blocks and the continuous fill in the document stream, then the story chapter end to end.
 - **128-channel sections:** the early exit for valid PCM, then a thread for weight copies.
-- **256-channel sound source:** about 9 ms, HMX busy for about a third of it. Find out what its hands spend that time on.
+- **HMX thread:** cut its 5.4 ms between jobs. The sound source should gain most, because its hands wait 2 ms for HMX.
+- **256-channel sound source:** at most about 0.6 ms to win.
