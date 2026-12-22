@@ -1,0 +1,409 @@
+diff --git a/Invoke-HexagonDevelopment.ps1 b/Invoke-HexagonDevelopment.ps1
+index aaca0e2..aaee21f 100644
+--- a/Invoke-HexagonDevelopment.ps1
++++ b/Invoke-HexagonDevelopment.ps1
+@@ -126,6 +126,8 @@ $script:Instructions = @(
+     @{ Op='pcycle';         Pattern='0110111100011110PP000000000ddddd'; Rule='CounterPair'; Asm='r{d1}:{d} = pcycle'; Source='PRM' }
+     @{ Op='hwticks';        Pattern='0110100000011110PP000000000ddddd'; Rule='CounterPair'; Asm='r{d1}:{d} = c31:30'; Source='PRM' }
+     @{ Op='upcycle';        Pattern='0110100000001110PP000000000ddddd'; Rule='CounterPair'; Asm='r{d1}:{d} = upcycle'; Source='SDK 6.4.0.2: r7:6 = upcycle -> 0x680EC006; PRM 2.2.9: reads zero unless the RTOS enables user access' }
++    @{ Op='load-locked';    Pattern='10010010000sssssPP000---000ddddd'; Asm='r{d} = memw_locked(r{s})'; Source='V73 PRM 80-N2040-53 Rev. AB, Load locked (p. 311)' }
++    @{ Op='store-locked';   Pattern='10100000101sssssPP-ttttt----00dd'; Asm='memw_locked(r{s},p{d}) = r{t}'; Source='V73 PRM 80-N2040-53 Rev. AB, Store conditional (p. 312)' }
+     @{ Op='store-d';        Pattern='10100ii1110sssssPPitttttiiiiiiii'; Rule='Offset'; Scale=8; Min=-8192; Max=8184; Message='Double word offset out of range or unaligned'; Pairs='t'; PairMessage='Store-d source register pair must be even and 0..30'; Asm='memd(r{s}+#{Offset}) = r{t1}:{t}'; Source='SDK 6.4.0.2' }
+     @{ Op='mxclracc';       Pattern='1010011011100000PP00000000010001'; Asm='mxclracc'; Source='SDK 6.4.0.2 +hmxv73' }
+     @{ Op='mxclracc.hf';    Pattern='1010011011100000PP00000000010011'; Asm='mxclracc.hf'; Source='SDK 6.4.0.2 +hmxv73' }
+diff --git a/src/jobs/Kokoro.Generator60x16Run.ps1 b/src/jobs/Kokoro.Generator60x16Run.ps1
+index 8f3f718..ddc38cb 100644
+--- a/src/jobs/Kokoro.Generator60x16Run.ps1
++++ b/src/jobs/Kokoro.Generator60x16Run.ps1
+@@ -86,6 +86,9 @@ function New-KokoroGenerator60x16RunSteps {
+         [ValidateSet('Accumulate','Export','Constants')][string]$AdaInMode='Accumulate',
+         # Capacity-sized residual stage with a live int32 frame count appended to the input.
+         [switch]$RuntimeFrames,
++        # Longest a lockstep thread waits for the matrix lock or its neighbor before the job gives up (0: forever).
++        # Then every thread leaves its program and the completion word is 0x5350cccc instead of 1 (see $spinCheck).
++        [ValidateRange(0,60000)][int]$SpinLimitMs=0,
+         [ValidateCount(8,8)][ValidateRange(0,1023)][int[]]$PmuEvents,
+         # Diagnosis: end after stage StopAfterStage (b*6 + s) with its output (C after a first half, R after a
+         # second half) in the final-tensor slot.
+@@ -190,6 +193,8 @@ function New-KokoroGenerator60x16RunSteps {
+         [switch]$TallBlocks,
+         # Every fill as one pipeline over 64 row pairs, scheduled by PSC's PacketIssue (Kokoro.AdaInSnakeContinuous.ps1).
+         [switch]$ContinuousFill,
++        # The 128-channel lockstep sections run their matrix work on a thread of its own, with six tiles on the go.
++        [switch]$MatrixThread,
+         # Backward schedule: the controller contact. Each fill reads the controller value v of its tile's position (one
+         # int32 word per tile, v << 16) and applies K = K_base + P_K * v and M = M_base + P_M * v per channel (Q31
+         # multiply, as K * x), with K_base, M_base and S from the stage's supplied AdaIN values as before and P_K, P_M per
+@@ -401,7 +406,7 @@ function New-KokoroGenerator60x16RunSteps {
+             [pscustomobject]@{Branch=$bb;Stage=$st;Pair=[int][math]::Floor($st/2);Half=$st%2;Dilation=@(1,3,5)[[int][math]::Floor($st/2)]
+                 WeightOffset=$branchWeights[$bb]+$st*2L*$Channels*$Channels*$sectionKernels[$bb];WeightBytes=[long]$WeightPlanes*$Channels*$Channels*$sectionKernels[$bb];RecordOffset=$pBase+(6L*$bb+$st)*$recordBytes}}})
+         $tilePlanes=4L+2*($WeightPlanes-1)
+-        $planesStride=& $al ($tilePlanes*$batch*$tileBytes)
++        $planesStride=& $al ($tilePlanes*$planeTiles*$tileBytes)
+         # Shifts of the runtime ring addressing (the step in r17): block and tile bytes, tiles per block.
+         $blockBytes=[long]$batch*$tileBytes; $blockShift=[int][math]::Round([math]::Log($blockBytes,2)); $batchShift=[int][math]::Round([math]::Log($batch,2)); $tileShift=[int][math]::Round([math]::Log($tileBytes,2))
+     if($sectionSchedule -eq 'Backward'){
+@@ -413,9 +418,13 @@ function New-KokoroGenerator60x16RunSteps {
+         $tileRegions.Planes=$at; $at+=& $al ($branches*$planesStride)
+         if($at -gt 1048576){throw 'HMX planes must lie in the first 1 MiB of VTCM.'}
+         $fillAt=@{}
+-        foreach($plane in 'High','Low'){ for($st=0;$st -lt 6;$st++){
++        # One weight plane at 128 channels: the matrix kernel reads no low window, so its rings are left out.
++        $noLowRings=$MatrixThread -and $WeightPlanes -eq 1 -and $sfx -notlike '*_c256'
++        foreach($plane in $(if($noLowRings){,'High'}else{'High','Low'})){ for($st=0;$st -lt 6;$st++){
+             if([math]::Floor($at/1048576) -ne [math]::Floor(($at+$branches*$fillBytes-1)/1048576)){ $at=[long]([math]::Ceiling($at/1048576)*1048576) }
+             $fillAt["$plane.$st"]=$at; $at+=$branches*$fillBytes } }
++        # Its address stays valid for the shared bodies' unused argument.
++        if($noLowRings){ for($st=0;$st -lt 6;$st++){ $fillAt["Low.$st"]=$fillAt["High.$st"] } }
+         $at=& $al $at
+         foreach($r in @(@('Input',$ringBytes),@('Levels',(3L*$branches*$ringBytes)),@('Stage',(3L*$branches*$ringBytes)),@('Mean',([long]$batch*$tileBytes)),@('Moments',(16L*$Channels)),@('Kms',(6L*$branches*$kmsBytes)),@('Records',(6L*$branches*$recordBytes)),@('Controller',$(if($ControllerContact){$controllerBytes}else{0L})),@('Progress',128L))){ $tileRegions[$r[0]]=$at; $at+=& $al $r[1] }
+         $tileWeightAt=[long[]]::new(6*$branches); foreach($g in $tileStages){ $tileWeightAt[6*$g.Branch+$g.Stage]=$at; $at+=$g.WeightBytes }
+@@ -496,6 +505,9 @@ function New-KokoroGenerator60x16RunSteps {
+     $tileBytes=$layout.TileBytes; $recordBytes=$layout.RecordBytes; $blocksPerTile=$Channels/32; $kmsBytes=$(if($ControllerContact){20}else{12})*$Channels; $momentVectors=$Channels/8
+     $tablesAt=32*$Channels; $ratiosAt=80*$Channels
+     $tiles=$layout.Tiles; $tensorBytes=$layout.TensorBytes; $R=$layout.Regions; $planeStride=$layout.PlaneStride
++    # The matrix thread's section: every tile of the eight-tile rings has its own matrix output slot.
++    $pull=$MatrixThread -and $Channels -eq 128 -and (-not $sec.Source -or $ResidentSourceChannels -contains 128) -and $WeightPlanes -eq 1 -and $Schedule -eq 'Backward'
++    $planeTiles=$(if($pull){8}else{$batch}); if($pull){ if($batch -ne 4 -or $ControllerContact){throw 'The matrix thread serves blocks of four tiles without controller input.'}; $planeStride=8L*$tileBytes }
+     # The fronts and noise convolutions keep the common block size, whatever this section's own.
+     $frontStride=[long]$BatchTiles*$tileBytes
+     $offResidual=$R.Residual.Offset; $offConv=$R.ConvOutput.Offset; $offWin=$R.Window.Offset; $offLow=$R.WindowLow.Offset; $offPlanes=$R.Planes.Offset; $offWeights=$R.Weights.Offset
+@@ -760,6 +772,10 @@ function New-KokoroGenerator60x16RunSteps {
+     # neighbor's progress, +12 the fill, +16 the combine, +20 the mean and output transfer, +24 the input transfer;
+     # +28 the interval's start tick (low word).
+     $lockstepTelemetryOffset=$scratchOffset+60928
++    # The matrix thread's ready list (-MatrixThread), in cached DDR for the locked accesses; its stack is at scratch + 24576.
++    # +0 region number, +4 quit, +8 matrix body, +12 VTCM, +16 workspace; +64 next tile, +68 limit, +72 first tile; +128 a state
++    # word per ring slot; +192 fills published per ring slot; +256 regions reached by hand k (+4 k); +320 regions left by the matrix thread.
++    $listOffset=$scratchOffset+20480
+     # Spin waits poll the pool between pause(#16) instructions.
+     $poolPause=128
+     $futexWait={param([int]$addrReg,[int]$valueReg) $s.Add(@{Op='addi';d=1;s=$valueReg;i=0}); $s.Add(@{Op='addi';d=0;s=$addrReg;i=0}); $s.Add(@{Op='imm';d=3;i=0}); $s.Add(@{Op='imm';d=4;i=-1}); $s.Add(@{Op='imm';d=5;i=-1}); $s.Add(@{Op='trap0';i=0x20}) }
+@@ -835,6 +851,17 @@ function New-KokoroGenerator60x16RunSteps {
+             $s.Add(@{Op='got-call';Import='qurt_thread_create';d=14})
+             & $ptr 6 25 ($poolOffset+64*$k); $s.Add(@{Op='store';s=6;t=0;Offset=28})
+         }
++        if($MatrixThread){
++            if($HvxThreads -ne 4){throw 'The matrix thread joins four HVX threads.'}
++            if($PmuEvents -and $pmuSiteOffset+64*$pmuSiteRecordCount -gt 20480){throw 'PMU records overlap the ready list.'}
++            & $ptr 4 25 $listOffset; $s.Add(@{Op='vxor';d=0;s=0;t=0}); for($k=0;$k -lt 4;$k++){$s.Add(@{Op='vstore';s=4;t=0;Offset=(128*$k)})}
++            & $ptr 7 25 ($poolOffset+512+256); & $ptr 6 25 ($poolOffset+256)
++            & $imm 0 0x007F0000L; $s.Add(@{Op='store';s=7;t=0;Offset=16}); & $imm 0 0xFFFEFF00L; $s.Add(@{Op='store';s=7;t=0;Offset=20})
++            & $imm 0 16384; $s.Add(@{Op='store';s=7;t=0;Offset=24}); & $ptr 0 25 ($scratchOffset+24576); $s.Add(@{Op='store';s=7;t=0;Offset=28}); $s.Add(@{Op='syncht'})
++            $s.Add(@{Op='addi';d=0;s=6;i=24}); $s.Add(@{Op='addi';d=1;s=7;i=0}); & $addr 2 'hmx_worker'; & $ptr 3 25 $listOffset
++            $s.Add(@{Op='got-call';Import='qurt_thread_create';d=14})
++            & $ptr 6 25 ($poolOffset+256); $s.Add(@{Op='store';s=6;t=0;Offset=28})
++        }
+     }
+     $poolStop={
+         if($HvxThreads -eq 1){return}
+@@ -846,6 +873,12 @@ function New-KokoroGenerator60x16RunSteps {
+             $s.Add(@{Op='got-call';Import='qurt_thread_join';d=14})
+             & $ptr 6 25 ($poolOffset+64*$k); $s.Add(@{Op='store';s=6;t=0;Offset=40})
+         }
++        if($MatrixThread){
++            & $ptr 6 25 $listOffset; $s.Add(@{Op='imm';d=0;i=1}); $s.Add(@{Op='store';s=6;t=0;Offset=4}); $s.Add(@{Op='syncht'})
++            $s.Add(@{Op='load';d=0;s=6;Offset=0}); $s.Add(@{Op='addi';d=0;s=0;i=1}); $s.Add(@{Op='store';s=6;t=0;Offset=0})
++            $s.Add(@{Op='addi';d=0;s=6;i=0}); $s.Add(@{Op='imm';d=1;i=1}); $s.Add(@{Op='trap0';i=0x11})
++            & $ptr 6 25 ($poolOffset+256); $s.Add(@{Op='load';d=0;s=6;Offset=24}); $s.Add(@{Op='addi';d=1;s=6;i=36}); $s.Add(@{Op='got-call';Import='qurt_thread_join';d=14})
++        }
+     }
+ 
+     # DMA ledger (Layout.DmaLedger): bytes each run moves, by section, span and class, every transfer counted as often as
+@@ -1223,10 +1256,29 @@ function New-KokoroGenerator60x16RunSteps {
+     }
+     # Lockstep threads. QuRT matrix lock traps (Kokoro.HmxMatrixProbe.ps1): try-lock is r5 = 2, trap0(#0x1d), 0 in
+     # r0 on success; unlock2(0) is r0 = 0, r5 = 1.
++    # Spin limit (-SpinLimitMs), in the pool's unused words 512 to 575: +0 the failure word, +4 + 4 k thread k's wait start.
++    # The failure word is kind (1 lock, 2 neighbor) + 16 thread + 256 stage of the wait that ran out. A waiting thread
++    # never holds the lock, so it leaves by its program's normal exit ($spinExit); the main thread, outside a program, by
++    # 'spin_failed'. A thread stuck inside a kernel never reaches a wait: the join still waits for it.
++    $spinExit=$null
++    $spinStart={ if($SpinLimitMs){ $k=if($spinExit){$thread}else{0}
++        $s.Add(@{Op='hwticks';d=6}); & $ptr 8 25 ($poolOffset+512); $s.Add(@{Op='store';s=8;t=6;Offset=(4+4*$k)}) } }
++    $spinLeave={ & $call $(if($spinExit){$spinExit}else{'spin_failed'}) }  # a far jump: neither target returns, and both frames hold r31
++    $spinCheck={param([int]$kind) if($SpinLimitMs){ $k=if($spinExit){$thread}else{0}; $live=& $label; $time=& $label
++        & $ptr 8 25 ($poolOffset+512); $s.Add(@{Op='load';d=9;s=8;Offset=0}); $s.Add(@{Op='imm';d=7;i=0})
++        $s.Add(@{Op='eq';d=0;s=9;t=7}); $s.Add(@{Op='jump-p';u=0;Label=$live}); & $spinLeave
++        $s.Add(@{Op='label';Name=$live}); $s.Add(@{Op='hwticks';d=6}); $s.Add(@{Op='load';d=9;s=8;Offset=(4+4*$k)}); $s.Add(@{Op='sub';d=6;s=6;t=9})
++        & $imm 9 (19200L*$SpinLimitMs); $s.Add(@{Op='gtu';d=0;s=9;t=6}); $s.Add(@{Op='jump-p';u=0;Label=$time})
++        & $imm 9 ($kind+16*$k+$(if($spinExit){256*$st}else{0})); $s.Add(@{Op='store';s=8;t=9;Offset=0}); & $spinLeave
++        $s.Add(@{Op='label';Name=$time}) } }
+     $matrixLock={ $again=& $label; $held=& $label
+-        $s.Add(@{Op='label';Name=$again}); $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x1d})
+-        $s.Add(@{Op='imm';d=1;i=0}); $s.Add(@{Op='eq';d=0;s=0;t=1}); $s.Add(@{Op='jump-p';u=0;Label=$held})
+-        $s.Add(@{Op='pause';i=$poolPause}); & $jump $again
++        $tryLock={ $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x1d})
++            $s.Add(@{Op='imm';d=1;i=0}); $s.Add(@{Op='eq';d=0;s=0;t=1}); $s.Add(@{Op='jump-p';u=0;Label=$held}) }
++        if($SpinLimitMs){ & $tryLock; & $spinStart }
++        $s.Add(@{Op='label';Name=$again})
++        if($SpinLimitMs){ $s.Add(@{Op='pause';i=$poolPause}); & $spinCheck 1; & $tryLock }
++        else { & $tryLock; $s.Add(@{Op='pause';i=$poolPause}) }
++        & $jump $again
+         $s.Add(@{Op='label';Name=$held}) }
+     $matrixUnlock={ $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=5;i=1}); $s.Add(@{Op='trap0';i=0x1d}) }
+     # Register r <- 6 block + add: a thread's progress count after a stage (block constant, or r17 at run time).
+@@ -1240,8 +1292,12 @@ function New-KokoroGenerator60x16RunSteps {
+         & $progressValue 1 $block $(if($thread -eq 0){$st-6}else{$st})
+         & $ptr 2 18 ($tileRegions.Progress+4*$neighbor)
+         $again=& $label; $ready=& $label
+-        $s.Add(@{Op='label';Name=$again}); $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='gt';d=0;s=3;t=1}); $s.Add(@{Op='jump-p';u=0;Label=$ready})
+-        $s.Add(@{Op='pause';i=$poolPause}); & $jump $again
++        $isReady={ $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='gt';d=0;s=3;t=1}); $s.Add(@{Op='jump-p';u=0;Label=$ready}) }
++        if($SpinLimitMs){ & $isReady; & $spinStart }
++        $s.Add(@{Op='label';Name=$again})
++        if($SpinLimitMs){ $s.Add(@{Op='pause';i=$poolPause}); & $spinCheck 2; & $isReady }
++        else { & $isReady; $s.Add(@{Op='pause';i=$poolPause}) }
++        & $jump $again
+         $s.Add(@{Op='label';Name=$ready}) }
+     # Lockstep telemetry: start an interval, and add the ticks since its start to one of the thread's sums (r6..r9).
+     $tickStart={param([int]$thread) if(-not $PmuEvents){ return }
+@@ -1284,7 +1340,7 @@ function New-KokoroGenerator60x16RunSteps {
+                     $deltas=@(0L); if($phys -ge $ringTiles-2){ $deltas+=-$ringBytes }
+                     foreach($delta in $deltas){
+                         $hiAt=$highBase+$branch*$fillBytes+$phys*[long]$tileBytes+$delta; $loAt=$lowBase+$branch*$fillBytes+$phys*[long]$tileBytes+$delta
+-                        if($fx -is [string]){ & $fill $hiAt 1 0x80008000L; & $fill $loAt 1 0 } else { & $padRows $hiAt 0x8000 $fx[0] $fx[1]; & $padRows $loAt 0 $fx[0] $fx[1] }
++                        if($fx -is [string]){ & $fill $hiAt 1 0x80008000L; if(-not $noLowRings){ & $fill $loAt 1 0 } } else { & $padRows $hiAt 0x8000 $fx[0] $fx[1]; if(-not $noLowRings){ & $padRows $loAt 0 $fx[0] $fx[1] } }
+                     }
+                 }
+             }
+@@ -1344,6 +1400,11 @@ function New-KokoroGenerator60x16RunSteps {
+             if(& $edgeStep $j){ & $step $j ($j % 2); $j++; continue }
+             $end=$j; while($end -lt $j1 -and -not (& $edgeStep $end)){ $end++ }
+             $loopEnd=$j+$period*[int][math]::Floor(($end-$j)/$period)
++            if($pull -and $pullThread -ge 0 -and $end-$j -ge 2){
++                if($ValidPcmSpans){throw 'The pull region has no valid PCM exit yet.'}
++                & $imm 17 $j; & $imm 16 $end; $outerRepeat=$dmaRepeat; $dmaRepeat=$outerRepeat*[long]($end-$j); & $pullRegion $pullThread; $dmaRepeat=$outerRepeat
++                $j=$end; continue
++            }
+             if($loopEnd -gt $j){
+                 & $imm 17 $j
+                 $steps=& $label; $stepsDone=& $label
+@@ -1358,31 +1419,158 @@ function New-KokoroGenerator60x16RunSteps {
+             $j=$end
+         }
+     }
++    # Pull region (-MatrixThread): uniform steps r17 .. r16 - 1, at run time. Tile t's state word is 16 t + phase: 2 st its fill
++    # st is published and waits for the matrix thread, 2 st + 1 its convolutions st wait for a hand, 14 a hand has it, 15 done.
++    # A hand claims the oldest tile whose convolutions are ready (locked compare and swap), combines and fills its next
++    # stage; with none ready it starts tile n once tile n - 6 is done, so a ring slot's last reader is past before its reuse.
++    # Convolutions st of tile t read tiles t - 1 and t - 2: they wait for those tiles' fills st (8 t + fills published).
++    # r26 the list, r27 the limit, r21 the next tile, r17 and r19 the claimed tile and phase, r23 set while idle.
++    $listSlot={param([int]$r,[int]$tileReg,[int]$at) $s.Add(@{Op='imm';d=15;i=7}); $s.Add(@{Op='and';d=$r;s=$tileReg;t=15}); $s.Add(@{Op='asl-i';d=$r;s=$r;i=2}); $s.Add(@{Op='addi';d=$r;s=$r;i=$at}); $s.Add(@{Op='add';d=$r;s=$r;t=26})}
++    $listValue={param([int]$r,[int]$tileReg,[int]$shift,[int]$add) $s.Add(@{Op='asl-i';d=$r;s=$tileReg;i=$shift}); $s.Add(@{Op='addi';d=$r;s=$r;i=$add})}
++    $setState={param([int]$phase) & $listSlot 2 17 128; & $listValue 1 17 4 $phase; $s.Add(@{Op='store';s=2;t=1;Offset=0})}
++    $waitWord={param([int]$baseReg,[int]$offset,[int]$valueReg)   # until the word equals the register
++        $again=& $label; $ready=& $label
++        $s.Add(@{Op='load';d=3;s=$baseReg;Offset=$offset}); $s.Add(@{Op='eq';d=0;s=3;t=$valueReg}); $s.Add(@{Op='jump-p';u=0;Label=$ready}); & $spinStart
++        $s.Add(@{Op='label';Name=$again}); $s.Add(@{Op='pause';i=$poolPause}); & $spinCheck 3
++        $s.Add(@{Op='load';d=3;s=$baseReg;Offset=$offset}); $s.Add(@{Op='eq';d=0;s=3;t=$valueReg}); $s.Add(@{Op='jump-p';u=0;Label=$ready}); & $jump $again
++        $s.Add(@{Op='label';Name=$ready}) }
++    $pullFill={param([int]$st)
++        $src=& $fillSource $st; $highBase=$fillAt["High.$st"]+$guardBytes; $mirror=& $label; $filled=& $label
++        & $tileAt 0 $src[0] $ringTiles $null 0; & $tileAt 1 $highBase $ringTiles $null 0; $s.Add(@{Op='addi';d=2;s=1;i=0}); & $ptr 3 18 ($tileRegions.Kms+$st*$kmsBytes); $s.Add(@{Op='imm';d=4;i=1})
++        & $tickStart $thread
++        $s.Add(@{Op='imm';d=7;i=($ringTiles-1)}); $s.Add(@{Op='and';d=6;s=17;t=7}); $s.Add(@{Op='imm';d=7;i=($ringTiles-3)}); $s.Add(@{Op='gtu';d=0;s=6;t=7}); $s.Add(@{Op='jump-p';u=0;Label=$mirror})
++        & $call "body_turnsB_$($src[1])$sfx"; & $jump $filled
++        $s.Add(@{Op='label';Name=$mirror}); & $call "body_turnsB_$($src[1])_mirror$sfx"
++        $s.Add(@{Op='label';Name=$filled}); & $tickAdd $thread 12
++        $s.Add(@{Op='syncht'}); & $listSlot 2 17 192; & $listValue 1 17 3 ($st+1); $s.Add(@{Op='store';s=2;t=1;Offset=0}); & $setState (2*$st) }
++    $pullRegion={param([int]$thread)
++        $st=0; $batchShift=0; $blockShift=$tileShift   # the ring addresses take a tile in r17 here, not a block
++        $loop=& $label; $try=& $label; $begin=& $label; $idle=& $label; $wasIdle=& $label; $leave=& $label; $start=& $label; $got=& $label
++        & $ptr 26 25 $listOffset
++        $s.Add(@{Op='load';d=22;s=26;Offset=(256+4*$thread)}); $s.Add(@{Op='addi';d=22;s=22;i=1}); $s.Add(@{Op='syncht'}); $s.Add(@{Op='store';s=26;t=22;Offset=(256+4*$thread)})
++        if($thread -eq 0){
++            for($k=1;$k -lt $batch;$k++){ & $waitWord 26 (256+4*$k) 22 }
++            $s.Add(@{Op='addi';d=21;s=22;i=-1}); & $waitWord 26 320 21
++            $s.Add(@{Op='asl-i';d=21;s=17;i=2}); $s.Add(@{Op='store';s=26;t=21;Offset=64}); $s.Add(@{Op='store';s=26;t=21;Offset=72}); $s.Add(@{Op='asl-i';d=1;s=16;i=2}); $s.Add(@{Op='store';s=26;t=1;Offset=68})
++            for($k=1;$k -le 8;$k++){ $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $setState 15; & $listSlot 2 17 192; & $listValue 1 17 3 7; $s.Add(@{Op='store';s=2;t=1;Offset=0}) }
++            & $addr 0 "body_matrix$sfx"; $s.Add(@{Op='store';s=26;t=0;Offset=8}); $s.Add(@{Op='store';s=26;t=18;Offset=12}); $s.Add(@{Op='store';s=26;t=25;Offset=16})
++            $s.Add(@{Op='syncht'}); $s.Add(@{Op='store';s=26;t=22;Offset=0}); $s.Add(@{Op='addi';d=0;s=26;i=0}); $s.Add(@{Op='imm';d=1;i=1}); $s.Add(@{Op='trap0';i=0x11})
++        } else { & $waitWord 26 0 22 }
++        $s.Add(@{Op='load';d=27;s=26;Offset=68}); $s.Add(@{Op='imm';d=23;i=0})
++        $s.Add(@{Op='label';Name=$loop}); $s.Add(@{Op='load';d=21;s=26;Offset=64})
++        for($k=6;$k -ge 1;$k--){ $next=& $label
++            $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $listSlot 2 17 128; $s.Add(@{Op='load';d=19;s=2;Offset=0}); $s.Add(@{Op='asl-i';d=4;s=17;i=4}); $s.Add(@{Op='sub';d=19;s=19;t=4})
++            $s.Add(@{Op='imm';d=4;i=12}); $s.Add(@{Op='gtu';d=0;s=4;t=19}); $yes=& $label; $s.Add(@{Op='jump-p';u=0;Label=$yes}); & $jump $next
++            $s.Add(@{Op='label';Name=$yes}); $s.Add(@{Op='imm';d=4;i=1}); $s.Add(@{Op='and';d=5;s=19;t=4}); $s.Add(@{Op='eq';d=0;s=5;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$try})
++            $s.Add(@{Op='label';Name=$next}) }
++        $s.Add(@{Op='gt';d=0;s=27;t=21}); $s.Add(@{Op='jump-p';u=0;Label=$begin})
++        # Every tile has started: leave when the last six are done.
++        for($k=6;$k -ge 1;$k--){ $next=& $label; $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $listSlot 2 17 128; & $listValue 4 17 4 15; $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='eq';d=0;s=3;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$next}); & $jump $idle; $s.Add(@{Op='label';Name=$next}) }
++        & $jump $leave
++        $s.Add(@{Op='label';Name=$begin}); $s.Add(@{Op='addi';d=17;s=21;i=-6}); & $listSlot 2 17 128; & $listValue 4 17 4 15; $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='eq';d=0;s=3;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$start})
++        $s.Add(@{Op='label';Name=$idle}); $s.Add(@{Op='imm';d=4;i=1}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$wasIdle}); $s.Add(@{Op='imm';d=23;i=1}); & $tickStart $thread; & $spinStart
++        $s.Add(@{Op='label';Name=$wasIdle}); $s.Add(@{Op='pause';i=$poolPause}); & $spinCheck 3; & $jump $loop
++        # Claims. A lost race takes the timed wait, then looks again from the oldest tile: no path here can repeat without a time limit.
++        $s.Add(@{Op='label';Name=$try}); $s.Add(@{Op='load-locked';d=3;s=2}); $s.Add(@{Op='asl-i';d=4;s=17;i=4}); $s.Add(@{Op='add';d=5;s=4;t=19}); $same=& $label; $s.Add(@{Op='eq';d=0;s=3;t=5}); $s.Add(@{Op='jump-p';u=0;Label=$same}); & $jump $idle
++        $s.Add(@{Op='label';Name=$same}); $s.Add(@{Op='addi';d=4;s=4;i=14}); $s.Add(@{Op='store-locked';d=0;s=2;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$got}); & $jump $idle
++        $s.Add(@{Op='label';Name=$start}); $s.Add(@{Op='addi';d=2;s=26;i=64}); $s.Add(@{Op='load-locked';d=3;s=2}); $same=& $label; $s.Add(@{Op='eq';d=0;s=3;t=21}); $s.Add(@{Op='jump-p';u=0;Label=$same}); & $jump $idle
++        $mine=& $label; $s.Add(@{Op='label';Name=$same}); $s.Add(@{Op='addi';d=4;s=21;i=1}); $s.Add(@{Op='store-locked';d=0;s=2;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$mine}); & $jump $idle
++        $s.Add(@{Op='label';Name=$mine}); $s.Add(@{Op='addi';d=17;s=21;i=0}); & $setState 14; $s.Add(@{Op='imm';d=19;i=13})
++        $s.Add(@{Op='label';Name=$got}); $busy=& $label; $s.Add(@{Op='imm';d=4;i=0}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$busy}); $s.Add(@{Op='imm';d=23;i=0}); & $tickAdd $thread 8; $s.Add(@{Op='label';Name=$busy})
++        $jobs=@(for($st=0;$st -lt 6;$st++){ & $label }); for($st=0;$st -lt 6;$st++){ $s.Add(@{Op='imm';d=4;i=(2*$st+1)}); $s.Add(@{Op='eq';d=0;s=19;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$jobs[$st]}) }
++        $st=0; & $tickStart $thread
++        $s.Add(@{Op='asl-i';d=1;s=17;i=$tileShift}); & $imm 15 $r0Offset; $s.Add(@{Op='add';d=1;s=1;t=15}); $s.Add(@{Op='add';d=1;s=1;t=$r0Base}); & $tileAt 2 $tileRegions.Input $ringTiles $null 0; & $dmaRegisters $tileBytes
++        & $tickAdd $thread 24; & $pullFill 0; & $jump $loop
++        for($st=0;$st -lt 6;$st++){
++            $p=[int][math]::Floor($st/2); $s.Add(@{Op='label';Name=$jobs[$st]}); & $tickStart $thread
++            & $tileAt 0 $tileRegions.Planes $ringTiles $null 0; & $ptr 2 18 ($tileRegions.Records+$st*$recordBytes+$ratiosAt); $s.Add(@{Op='imm';d=3;i=1})
++            if($st % 2 -eq 0){ & $tileAt 1 ($tileRegions.Stage+[long]$branches*$p*$ringBytes) $ringTiles $null 0; & $call "body_combine_convB$sfx" }
++            else {
++                $residual=if($p -eq 0){@($tileRegions.Input,'shared')}else{@(($tileRegions.Levels+[long]$branches*($p-1)*$ringBytes),'branch')}
++                & $tileAt 1 ($tileRegions.Levels+[long]$branches*$p*$ringBytes) $ringTiles $null 0; & $tileAt 5 $residual[0] $ringTiles $null -1
++                & $call "body_combine_residualB_$($residual[1])$sfx" }
++            & $tickAdd $thread 16
++            if($st -lt 5){ & $pullFill ($st+1); & $jump $loop; continue }
++            & $tickStart $thread
++            if($branches -eq 3){
++                for($branch=0;$branch -lt 3;$branch++){ & $tileAt $branch ($tileRegions.Levels+(6L+$branch)*$ringBytes) $ringTiles $null 0 }
++                & $ptr 3 18 ($tileRegions.Mean+$thread*[long]$tileBytes); $s.Add(@{Op='imm';d=4;i=1}); & $call "body_mean$sfx"; $s.Add(@{Op='syncht'}); & $ptr 1 18 ($tileRegions.Mean+$thread*[long]$tileBytes)
++            } else { & $tileAt 1 ($tileRegions.Levels+2L*$ringBytes) $ringTiles $null 0 }
++            $s.Add(@{Op='asl-i';d=2;s=17;i=$tileShift}); & $imm 15 ($finalOffset-3L*$tileBytes); $s.Add(@{Op='add';d=2;s=2;t=15}); $s.Add(@{Op='add';d=2;s=2;t=25}); & $dmaRegisters $tileBytes
++            & $tickAdd $thread 20; $s.Add(@{Op='syncht'}); & $setState 15; & $jump $loop
++        }
++        # The steps after the region find this hand's progress word as the region's last step would have left it.
++        $s.Add(@{Op='label';Name=$leave}); $idled=& $label; $s.Add(@{Op='imm';d=4;i=0}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$idled}); & $tickAdd $thread 8; $s.Add(@{Op='label';Name=$idled})
++        $s.Add(@{Op='addi';d=17;s=16;i=0}); $s.Add(@{Op='imm';d=15;i=6}); $s.Add(@{Op='mpyi';d=1;s=17;t=15}); & $ptr 2 18 ($tileRegions.Progress+4*$thread); $s.Add(@{Op='syncht'}); $s.Add(@{Op='store';s=2;t=1;Offset=0})
++    }
++    # The matrix thread's body for one region (r0 VTCM, r1 workspace): it holds the matrix lock and runs the oldest tile whose
++    # convolutions can run, until every tile is done. r21 the oldest tile not done.
++    $matrixProgram={
++        $thread=4; $st=0; $batchShift=0; $spinExit=$(if($SpinLimitMs){& $label}else{$null})
++        $loop=& $label; $scan=& $label; $run=& $label; $wasIdle=& $label; $leave=& $label
++        $s.Add(@{Op='allocframe';Bytes=128}); foreach($r in 16,18,20,22,24,26){ $s.Add(@{Op='store-d';s=29;t=$r;Offset=(($r-16)*4)}) }
++        $s.Add(@{Op='addi';d=18;s=0;i=0}); $s.Add(@{Op='addi';d=25;s=1;i=0}); & $ptr 26 25 $listOffset; $s.Add(@{Op='load';d=21;s=26;Offset=72}); $s.Add(@{Op='load';d=27;s=26;Offset=68}); $s.Add(@{Op='imm';d=23;i=0})
++        & $matrixLock
++        $s.Add(@{Op='label';Name=$loop}); $s.Add(@{Op='eq';d=0;s=21;t=27}); $s.Add(@{Op='jump-p';u=0;Label=$leave})
++        & $listSlot 2 21 128; & $listValue 4 21 4 14; $s.Add(@{Op='load';d=3;s=2;Offset=0}); $done=& $label; $s.Add(@{Op='gt';d=0;s=3;t=4})  # done, or its slot already a later tile's
++        $s.Add(@{Op='jump-p';u=0;Label=$done}); & $jump $scan
++        $s.Add(@{Op='label';Name=$done}); $s.Add(@{Op='addi';d=21;s=21;i=1}); & $jump $loop
++        $s.Add(@{Op='label';Name=$scan})
++        for($k=0;$k -lt 6;$k++){ $next=& $label; $yes=& $label; $even=& $label
++            $s.Add(@{Op='addi';d=17;s=21;i=$k}); & $listSlot 2 17 128; $s.Add(@{Op='load';d=19;s=2;Offset=0}); $s.Add(@{Op='asl-i';d=4;s=17;i=4}); $s.Add(@{Op='sub';d=19;s=19;t=4})
++            $s.Add(@{Op='imm';d=4;i=12}); $s.Add(@{Op='gtu';d=0;s=4;t=19}); $s.Add(@{Op='jump-p';u=0;Label=$yes}); & $jump $next
++            $s.Add(@{Op='label';Name=$yes}); $s.Add(@{Op='imm';d=4;i=1}); $s.Add(@{Op='and';d=5;s=19;t=4}); $s.Add(@{Op='eq';d=0;s=5;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$next})
++            $s.Add(@{Op='lsr-i';d=6;s=19;i=1})
++            foreach($back in 1,2){ $met=& $label; $s.Add(@{Op='addi';d=7;s=17;i=(-$back)}); & $listSlot 2 7 192; & $listValue 4 7 3 0; $s.Add(@{Op='add';d=4;s=4;t=6}); $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='gt';d=0;s=3;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$met}); & $jump $next; $s.Add(@{Op='label';Name=$met}) }
++            & $jump $run
++            $s.Add(@{Op='label';Name=$next}) }
++        $s.Add(@{Op='imm';d=4;i=1}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$wasIdle}); $s.Add(@{Op='imm';d=23;i=1}); & $tickStart $thread; & $spinStart
++        $s.Add(@{Op='label';Name=$wasIdle}); $s.Add(@{Op='pause';i=$poolPause}); & $spinCheck 3; & $jump $loop
++        $s.Add(@{Op='label';Name=$run}); $busy=& $label; $s.Add(@{Op='imm';d=4;i=0}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$busy}); $s.Add(@{Op='imm';d=23;i=0}); & $tickAdd $thread 8
++        $s.Add(@{Op='label';Name=$busy}); $s.Add(@{Op='syncht'}); & $tickStart $thread
++        $jobs=@(for($st=0;$st -lt 6;$st++){ & $label }); for($st=0;$st -lt 6;$st++){ $s.Add(@{Op='imm';d=4;i=(2*$st)}); $s.Add(@{Op='eq';d=0;s=19;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$jobs[$st]}) }
++        for($st=0;$st -lt 6;$st++){
++            $s.Add(@{Op='label';Name=$jobs[$st]}); $highBase=$fillAt["High.$st"]+$guardBytes
++            for($branch=0;$branch -lt $branches;$branch++){ $at=6*$branch+$st
++                & $tileAt 0 ($highBase+$branch*$fillBytes) $ringTiles $null 0; $s.Add(@{Op='addi';d=1;s=0;i=0})
++                & $ptr 2 18 $tileWeightAt[$at]; & $ptr 3 18 ($tileRegions.Records+$at*$recordBytes+$tablesAt); $s.Add(@{Op='imm';d=4;i=1}); & $tileAt 5 ($tileRegions.Planes+$branch*$planesStride) $ringTiles $null 0
++                & $call "body_convB_b${branch}_s$st$sfx" }
++            $s.Add(@{Op='syncht'}); & $tickAdd $thread 4; & $setState (2*$st+1); & $jump $loop
++        }
++        $st=0; $s.Add(@{Op='label';Name=$leave}); if($spinExit){ $s.Add(@{Op='label';Name=$spinExit}) }
++        & $matrixUnlock; $s.Add(@{Op='syncht'}); $s.Add(@{Op='load';d=1;s=26;Offset=0}); $s.Add(@{Op='store';s=26;t=1;Offset=320})
++        foreach($r in 16,18,20,22,24,26){ $s.Add(@{Op='load-d';d=$r;s=29;Offset=(($r-16)*4)}) }; $s.Add(@{Op='dealloc-return'})
++    }
+     # Runtime: the steps start at r3 and number r4 (the dispatch's register argument and segment count), all uniform,
+     # an even count starting on the parity of j0.
+     $lockstepProgram={param([int]$thread,[int]$j0,[int]$j1,[switch]$Runtime)
++        if($SpinLimitMs){ $spinExit=& $label }
+         $s.Add(@{Op='allocframe';Bytes=256})
+         foreach($r in 16,18,20,22,24,26){ $s.Add(@{Op='store-d';s=29;t=$r;Offset=(($r-16)*4)}) }
+         $s.Add(@{Op='addi';d=18;s=0;i=0}); $s.Add(@{Op='addi';d=25;s=1;i=0}); $s.Add(@{Op='addi';d=20;s=2;i=0})
+         $s.Add(@{Op='addi';d=24;s=29;i=(64+63)}); & $imm 0 -64; $s.Add(@{Op='and';d=24;s=24;t=0})
+         if($Runtime){
+             $s.Add(@{Op='addi';d=17;s=3;i=0}); $s.Add(@{Op='add';d=16;s=3;t=4})
++            if($pull){ $dmaRepeat=$dmaRepeat*[long]($j1-$j0); & $pullRegion $thread }
++            else {
+             $steps=& $label; $stepsDone=& $label
+             $s.Add(@{Op='label';Name=$steps})
+             $dmaRepeat=$dmaRepeat*[long][math]::Floor(($j1-$j0)/2)
+             foreach($stepInPair in 0,1){ & $lockstepTile $null (($j0+$stepInPair) % 2) $thread; $s.Add(@{Op='addi';d=17;s=17;i=1}) }
+             $s.Add(@{Op='eq';d=0;s=17;t=16}); $s.Add(@{Op='jump-p';u=0;Label=$stepsDone}); & $jump $steps
+             $s.Add(@{Op='label';Name=$stepsDone})
++            }
+         }
+         # The loop body is two steps (an even and an odd ring slot).
+-        else { & $stepRange $j0 $j1 { param($block,$parity) & $lockstepTile $block $parity $thread } 2 }
++        else { $pullThread=$thread; & $stepRange $j0 $j1 { param($block,$parity) & $lockstepTile $block $parity $thread } 2 }
++        if($SpinLimitMs){ $s.Add(@{Op='label';Name=$spinExit}) }
+         foreach($r in 16,18,20,22,24,26){ $s.Add(@{Op='load-d';d=$r;s=29;Offset=(($r-16)*4)}) }
+         $s.Add(@{Op='dealloc-return'})
+     }
+     $backwardInit={
+         . $stageSetup
+         # Conv-input rings and guards start as the conv-input zero; residual and stage rings as x = 0.
+-        foreach($plane in 'High','Low'){ for($st=0;$st -lt 6;$st++){ & $fill $fillAt["$plane.$st"] ($branches*($ringTiles+2)) $(if($plane -eq 'High'){0x80008000L}else{0L}) } }
++        foreach($plane in $(if($noLowRings){,'High'}else{'High','Low'})){ for($st=0;$st -lt 6;$st++){ & $fill $fillAt["$plane.$st"] ($branches*($ringTiles+2)) $(if($plane -eq 'High'){0x80008000L}else{0L}) } }
+         & $fill $tileRegions.Input $ringTiles 0x80008000L; & $fill $tileRegions.Levels (3*$branches*$ringTiles) 0x80008000L; & $fill $tileRegions.Stage (3*$branches*$ringTiles) 0x80008000L
+         & $mark 'Boundary' "Res${Channels}_0"
+     }
+@@ -1402,6 +1590,12 @@ function New-KokoroGenerator60x16RunSteps {
+             & $dispatch "body_lockstep_t0$sfx$runName" @(for($thread=0;$thread -lt $batch;$thread++){ @{Count=($j1-$j0);Body="body_lockstep_t$thread$sfx$runName";Arguments=@(@{Register=18},@{Register=25},@{Register=20},@{Register=19})} })
+         }
+         else { & $dispatch "body_lockstep_t0$sfx$runName" @(for($thread=0;$thread -lt $batch;$thread++){ @{Count=1;Body="body_lockstep_t$thread$sfx$runName";Arguments=@(@{Register=18},@{Register=25},@{Register=20})} }) }
++        if($SpinLimitMs){
++            $ok=& $label
++            & $ptr 8 25 ($poolOffset+512); $s.Add(@{Op='load';d=9;s=8;Offset=0}); $s.Add(@{Op='imm';d=7;i=0})
++            $s.Add(@{Op='eq';d=0;s=9;t=7}); $s.Add(@{Op='jump-p';u=0;Label=$ok}); & $spinLeave
++            $s.Add(@{Op='label';Name=$ok})
++        }
+         & $matrixLock; & $mark 'Lockstep'
+     }
+     # Chunked schedule. VTCM bytes srcOff -> destOff on the main thread, 1 KiB at a time.
+@@ -1701,7 +1895,7 @@ function New-KokoroGenerator60x16RunSteps {
+         Add-KokoroGeneratorTail16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $Frames -InputBase 25 -InputOffset $finalOffset -WeightsBase 21 -WeightsOffset $tailWeightOffset -TablesBase 22 -TablesOffset $tailParameterOffset -PcmBase 23 -PcmOffset $pcmOffset
+         & $mark 'Tail' 'Exit'
+     }
+-    $lockstepBodies=[Collections.Generic.List[object]]::new()
++    $lockstepBodies=[Collections.Generic.List[object]]::new(); $pullThread=-1
+     # Span fronts (the layer fronts' arithmetic over a tile range, $spanFront regions). Each reads its input tiles with
+     # one tile of halo from the full-length tensor (zero planes past either end), adds the section's supplied source
+     # stream and writes the section input to the workspace (r25 + r0Slot) at its tiles.
+@@ -2089,6 +2283,19 @@ function New-KokoroGenerator60x16RunSteps {
+     $s.Add(@{Op='imm';d=0;i=$(if($Tail -or $GenericHarness -or -not $withMean){1}else{19})});$s.Add(@{Op='store';s=23;t=0;Offset=44})
+     foreach($r in 16,18,20,22,24,26){$s.Add(@{Op='load-d';d=$r;s=29;Offset=(($r-16)*4)})}
+     $s.Add(@{Op='dealloc-return'})
++    # Spin limit ran out: every thread has left its program. Let queued DMA land, stop the pool, take the lock back if it
++    # is free (the wrapper releases it), and return the failure in the completion word.
++    if($SpinLimitMs){
++        $s.Add(@{Op='label';Name='spin_failed'}); $s.Add(@{Op='dmwait';d=0})
++        if($DocumentStream){$s.Add(@{Op='load';d=23;s=29;Offset=60})}
++        & $poolStop
++        $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x1d})
++        $s.Add(@{Op='hwticks';d=0}); $s.Add(@{Op='store-d';s=23;t=26;Offset=0}); $s.Add(@{Op='store-d';s=23;t=0;Offset=8})
++        & $ptr 8 25 ($poolOffset+512); $s.Add(@{Op='load';d=9;s=8;Offset=0}); & $imm 0 0x53500000L; $s.Add(@{Op='add';d=0;s=0;t=9})
++        $s.Add(@{Op='store';s=23;t=0;Offset=44})
++        foreach($r in 16,18,20,22,24,26){$s.Add(@{Op='load-d';d=$r;s=29;Offset=(($r-16)*4)})}
++        $s.Add(@{Op='dealloc-return'})
++    }
+ 
+     $foldedTables=[Collections.Generic.List[object]]::new()
+     $bodies=[Collections.Generic.List[object]]::new()
+@@ -2113,6 +2320,7 @@ function New-KokoroGenerator60x16RunSteps {
+     $bodies.Add(@("body_combine_residual$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidual$sfx"))))
+     if($sectionSchedule -ne 'Layer'){
+         # This section's thread programs (body_lockstep_t<k><suffix>_s<run>).
++        if($pull){ $mainSteps=$s; $s=[Collections.Generic.List[hashtable]]::new(); $marksOff=$true; & $matrixProgram; $bodies.Add(@("body_matrix$sfx",$s.ToArray())); $s=$mainSteps; $marksOff=$false }
+         if($sectionSchedule -eq 'Backward'){ foreach($pair in $lockstepBodies){ if($pair[0] -cmatch "^body_lockstep_t\d+$([regex]::Escape($sfx))_s"){ $bodies.Add($pair) } } }
+         # A computed source's noise_convs convolves both weight planes: its sum is the three-group combine.
+         if($sec.Source){ $bodies.Add(@("body_combine_noise$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -Mode Residual -Channels $Channels -Groups 3 -Group3Shifts -PlaneStride $frontStride -ZeroResidual -LabelPrefix "combinenoise$sfx")))) }
+@@ -2243,6 +2451,16 @@ function New-KokoroGenerator60x16RunSteps {
+         $s.Add(@{Op='imm';d=0;i=3}); $s.Add(@{Op='imm';d=5;i=0}); $s.Add(@{Op='trap0';i=0x55})
+         $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='got-call';Import='qurt_thread_exit';d=14})
+     }
++    if($MatrixThread){
++        # hmx_worker(r0 = the ready list): no HVX lock. It sleeps between regions, and runs the body each region names.
++        $loop=& $label; $idle=& $label; $quit=& $label
++        $s.Add(@{Op='label';Name='hmx_worker'}); $s.Add(@{Op='addi';d=17;s=0;i=0}); $s.Add(@{Op='imm';d=18;i=0})
++        $s.Add(@{Op='label';Name=$loop}); $s.Add(@{Op='load';d=0;s=17;Offset=0}); $s.Add(@{Op='eq';d=0;s=0;t=18}); $s.Add(@{Op='jump-p';u=0;Label=$idle}); $s.Add(@{Op='addi';d=18;s=0;i=0})
++        $s.Add(@{Op='load';d=1;s=17;Offset=4}); $s.Add(@{Op='imm';d=2;i=1}); $s.Add(@{Op='eq';d=0;s=1;t=2}); $s.Add(@{Op='jump-p';u=0;Label=$quit})
++        $s.Add(@{Op='load';d=0;s=17;Offset=12}); $s.Add(@{Op='load';d=1;s=17;Offset=16}); $s.Add(@{Op='load';d=20;s=17;Offset=8}); $s.Add(@{Op='callr';s=20}); & $jump $loop
++        $s.Add(@{Op='label';Name=$idle}); & $futexWait 17 18; & $jump $loop
++        $s.Add(@{Op='label';Name=$quit}); $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='got-call';Import='qurt_thread_exit';d=14})
++    }
+     if($PmuEvents){
+         $s.Add(@{Op='label';Name='body_pmu_mark'}); $s.Add(@{Op='allocframe';Bytes=16}); $s.Add(@{Op='store';s=29;t=0;Offset=0}); $s.Add(@{Op='store';s=29;t=1;Offset=4})
+         $s.Add(@{Op='imm';d=5;i=0}); $s.Add(@{Op='trap0';i=0x63})

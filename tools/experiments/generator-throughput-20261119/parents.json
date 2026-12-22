@@ -42,5 +42,6 @@
   "section-one-pass-planes": "section-pipelined-fill",
   "section-constant-group": "section-one-pass-planes",
   "section-tall-blocks": "section-constant-group",
-  "section-continuous-fill": "section-tall-blocks"
+  "section-continuous-fill": "section-tall-blocks",
+  "section-matrix-thread": "section-continuous-fill"
 }

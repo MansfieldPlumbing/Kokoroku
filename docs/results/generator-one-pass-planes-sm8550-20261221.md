@@ -302,6 +302,53 @@ In the last run of each, a thread's fill work fell from about 20.4 to 16.9 ms. T
 patch on this chain builds the same library as the study copy without it. It needs `PacketIssue.dll`, compiled by PSC
 (`50cda93` or later), in the checkout's root. Off by default. Not run: the story chapter and the never-ending stream.
 
+## Hands that claim ready tiles, and a thread for HMX: about 1.9 ms a window, 2026-12-22
+
+`section-matrix-thread` (parent `section-continuous-fill`, `-MatrixThread`, use it with `-SpinLimitMs`; the patch carries
+that option too). Before, each of the four threads owned every fourth tile and took turns on HMX. Now, in the uniform
+stretches of both 128-channel sections:
+
+- Four HVX threads each claim the oldest tile whose convolutions are ready, combine it and fill its next stage. With none
+  ready they start a new tile. Up to six tiles are in flight; nothing is dropped.
+- A fifth thread, with no HVX unit, holds HMX and runs the oldest ready tile's convolutions.
+- The list is eight state words in cached DDR, claimed with `memw_locked` (V73 manual, pp. 311 and 312). Every wait has the limit.
+- Tiles near an end keep the old schedule, with a meeting point on each side.
+
+Room in VTCM comes from two changes: the low-byte rings, which no 128-channel kernel reads, are gone (exact on the phone,
+76.7 ms), and every ring slot has its own HMX output slot.
+
+Phone, SM8550, timing profile, 1-second limit, 9 runs a row, every run's PCM `44064819`:
+
+| Order | Build | Median region |
+| --- | --- | ---: |
+| 1 | matrix thread | **75.17 ms** |
+| 2 | continuous fill | 77.74 ms |
+| 3 | continuous fill | 76.37 ms |
+| 4 | matrix thread | **75.10 ms** |
+
+In the claiming stretches HMX convolves for 21.8 of 23.2 ms, **94%**. The 128-channel lockstep time is 32.4 ms, down from 34.4;
+about 9 ms of it lies outside those stretches. A simulation had predicted 30.3 ms.
+
+**A fault found before release.** The first version (libraries `F10D72BB` and `1EA8FA54`, never published here) could wait
+forever: with HMX far enough behind, a list slot was reused before the HMX thread saw its old tile finish. Two phone runs
+of it had been exact. The test now accepts any later value as finished. The check that found it runs the emitted wait,
+claim and address code on the PC, five threads in random order, with each kernel a timed job on tagged tiles:
+
+| Case | Main section | Sound source section |
+| --- | --- | --- |
+| random orders | 4 of 4 match the old schedule, all 1,767 tiles | 5 of 5 |
+| HMX held back, hands finishing late: first version | gives up, 2 of 2 | gives up, 2 of 2 |
+| the same, fixed version | matches, 2 of 2 | matches, 2 of 2 |
+
+It also catches a missing neighbor check, a claim without the lock and a lock that never succeeds. It does not model the
+kernels' arithmetic or the memory system; the phone's PCM covers those.
+
+Handover, measured alone: 0.03 to 0.09 us one way. One spare thread polling with `pause` 128 slows four filling threads by
+6.5%; with `pause` 8, by 29%.
+
+Off by default. Not built: `-ValidPcmSpans` and `-DocumentStream` (the patch refuses the first), so neither the story chapter nor the
+never-ending stream has run with it.
+
 ## Two halfword multiplies fit in one packet, 2026-12-21
 
 `vmpy(Vu.h,Vv.h):<<1:rnd:sat` takes one multiply unit on this phone, not two. The V73 HVX manual disagrees with itself:
@@ -325,5 +372,4 @@ inside a kernel is not covered.
 ## Next
 
 - **256-channel section:** the 8-tile blocks and the continuous fill in the document stream, then the story chapter end to end.
-- **128-channel sections:** one thread for HMX and one for weight copies, with the four HVX
-  threads each taking the oldest ready job. VTCM for five or six tiles in flight comes first.
+- **128-channel sections:** the 9 ms outside the claiming stretches, the early exit for valid PCM, then a thread for weight copies.
