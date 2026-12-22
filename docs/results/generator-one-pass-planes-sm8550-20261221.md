@@ -155,9 +155,9 @@ These are ceilings, not forecasts. They leave out handover costs and any slowdow
 
 `generator-150x-study-sm8550-20261221.md` ruled out a dedicated matrix thread because the chip has four HVX contexts. That
 holds for three vector workers plus one matrix thread. It does not cover a fifth thread, which would need no HVX context:
-the V73 HVX manual allows more hardware threads than vector contexts. **Not known yet: how many hardware threads this
-chip has.** The phone can say (`qurt_sysenv_get_max_hw_threads`), and that comes before any building. With only four,
-the 64-row version is the next step here.
+the V73 HVX manual allows more hardware threads than vector contexts. **The phone reports six hardware threads**
+(`qurt_sysenv_get_max_hw_threads`, read twice, return code 0), so two are spare. An HMX thread needs no HVX context:
+`hmx-hardware-lock-20260923.md` took the matrix lock and ran an HMX instruction on this phone after releasing HVX.
 
 A worker would also need another tile to work on while HMX has its last one, so more tiles in flight and more VTCM.
 
@@ -199,14 +199,48 @@ The fifth-thread rows charge 0.1 µs per handover and slow the vector work by 3%
   Spread over 16 row pairs, that uses up the whole gain. Reading the channel constants from memory as temporary operands
   would let one loop run through all four channel blocks. PSC's scheduler fits this kernel that way (42 operations, a row
   pair every 14 packets), and its independent replay agrees: 16.6 packets a row pair over 16, **14.7 over a tile's 64**, no
-  oversubscribed packet and no early read. No such library has been built or run.
+  oversubscribed packet and no early read. **It has been built, and it has no phone result: see the hang below.**
 - **Worth about 2.7 ms in the lockstep parts,** by the same model, if the cycles per packet hold.
 
 **Order of work:** the fill first, since it helps either way and needs no new threads or VTCM. Then the fifth thread, if the
 phone reports a spare one. The 64-row version adds almost nothing on top of the two.
 
+## Blocks of 8 tiles in the 256 section, 2026-12-21
+
+`section-tall-blocks` (parent `section-constant-group`, `-TallBlocks`) works the 256-channel main section in blocks of
+8 tiles instead of 4, so each branch's weights are loaded half as often. It uses fixed slots instead of rings, one stage
+buffer per branch and two alternating HMX output slots. It includes the branch brigade. The order stays depth-first, and
+VTCM is unchanged at 7,602,176 bytes.
+
+Full window, counters on, 9 runs a row, every run's PCM `44064819`:
+
+| Run order | `section-constant-group` | 8-tile blocks |
+| --- | ---: | ---: |
+| parent first | 83.36 ms | 79.55 ms |
+| 8-tile first | 82.98 ms | **79.59 ms** |
+
+**About 3.6 ms a window.** It comes from the 256 section: 28.2 to 25.2 ms (`Stage.Res256_0`, last run of each).
+The 128 section did not get faster (39.5 and 40.2 ms). Off by default.
+
+**Not measured:** the story chapter end to end, and the never-ending stream. Without resident source sections, the span
+loop repeats with the same first and last span as before (checked on the PC). It still needs that check with resident
+sources.
+
+## The continuous fill hung the phone, 2026-12-21
+
+The first run of the continuous fill never returned. After it, every full generator run hung too, including the parent
+build that had passed two minutes earlier. A trivial DSP job still worked. Force-stopping the app did not help; restarting
+the phone did.
+
+**The cause is not known.** The fill is the suspect because it was the first run to hang. What has been ruled out:
+- **Arithmetic:** in a PC simulation it writes the same bytes as today's fill on random data, for both channel counts.
+- **Encoding:** the bytes in the library match an independent encoding of the intended instructions.
+- **Packets:** every packet has a legal slot order and asks for at most four HVX units.
+
+It stays off the phone until the hang is explained. Then the fill runs alone first, before any generator.
+
 ## Next
 
-- **256-channel section:** blocks of 8 tiles with the brigade, as budgeted above.
-- **128-channel sections:** the fill through PSC's packet scheduler as one continuous loop, then the fifth thread if the
-  phone has one.
+- **256-channel section:** the 8-tile blocks in the document stream, then the story chapter end to end.
+- **128-channel sections:** explain the hang above. Then one thread for HMX and one for weight copies, with the four HVX
+  threads each taking the oldest ready job. VTCM for five or six tiles in flight comes first.

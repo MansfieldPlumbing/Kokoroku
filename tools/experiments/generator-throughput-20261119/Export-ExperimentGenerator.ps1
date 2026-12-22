@@ -13,7 +13,9 @@ param(
     [switch]$OnePass,
     # The section-constant-group variant (its checkout must carry that patch). It also needs folded tables:
     # Convert-KokoroFoldedTables on the fixture's tables.bin, with the folded-tables.json written here.
-    [switch]$FoldGroups
+    [switch]$FoldGroups,
+    # The section-tall-blocks variant (its checkout must carry that patch). Needs -OnePass; that patch also carries -Brigade.
+    [switch]$TallBlocks
 )
 $ErrorActionPreference = 'Stop'
 if ($DocumentStream -and (!$ResidentPayloads -or !$ValidPcmSpans)) { throw 'Document stream requires resident payloads and valid PCM spans.' }
@@ -43,6 +45,7 @@ $options = @{
 if ($Brigade) { $options.Brigade = $true }
 if ($OnePass) { $options.OnePass = $true }
 if ($FoldGroups) { $options.FoldGroups = $true }
+if ($TallBlocks) { $options.TallBlocks = $true }
 if ($ValidPcmSpans) { $options.ValidPcmSpans = $true }
 if ($DocumentStream) { $options.DocumentStream = $true }
 if ($ProfileTiming) { $options.PmuEvents = @(0,0,0,0,0,0,0,0) }
