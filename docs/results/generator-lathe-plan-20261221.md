@@ -129,6 +129,31 @@ is no longer the gate. Instead:
   The harmonic source runs once for the whole window **before** the spans (`Har256`, `Har128`: "harmonic source
   (before the spans)"), so its output cannot be windowed. Every other handed-over tensor is already windowed.
 
+## Progress (2026-12-22)
+
+- **Every handed-over tensor is windowed** with `-SpanSource -WorkspaceWindows`: the span loop with windows
+  (`3ed5ad3`), `Har256` (`cb3262e`), `har60`/`Har128` written by the source's span pieces (`cf0eba8`) and the tail's
+  input (`c63058b`). Each step gave the three-window export's PCM `8EEC7D8C...` on the OnePlus 11, and the default
+  and unwindowed builds stayed byte-identical. The wait limit (`-SpinLimitMs 1000`) works with windows.
+- **DSP workspace against length** (output workspace, all windows on against none): 62.3 against 312.1 MiB at 3
+  windows, 64.0 against 603.5 at 6, 67.2 against 1186.3 at 12. What still grows, about 0.55 MiB a window, is the PCM;
+  the job input (field, pitch, noise) grows from 4.4 to 17.6 MiB. Those are the rings.
+
+### Ring design (step 3 below)
+
+- **One slot per span, R slots (R a power of two).** The producer writes each span's whole input into slot
+  k mod R, halo included (the field's tiles [D0 - 1, D1 + 1), the pitch frames and noise blocks its source piece reads),
+  so the DSP never reads across a slot edge; the overlap is written twice, by the producer, which is cheap.
+- **Ring immediates are tagged at emission** (slot base, slot bytes, R). The span loop's rewriter turns a tagged
+  immediate into base + (r16 & (R - 1)) * slot bytes instead of base + r16 * stride; spans outside the loop take
+  their slot directly. Nothing else in the span changes, so the lockstep bodies stay identical.
+- **PCM the same way:** the tail writes span k's samples into PCM slot k mod R.
+- **Mailbox words, per stream:** produced span count (written by the host), done span count (written by the DSP after
+  a span's PCM is cleaned to memory), consumed span count (host), and the end span (host, -1 until known). Before span
+  k the DSP waits for produced > k and consumed > k - R; the host waits for done > k - R before refilling slot k mod R.
+  Today's per-passage mailbox already polls with `dcinva`; these are four more words in the same 128-byte header.
+- **The loop end** comes from the end span: the generic span checks it and leaves the loop for the drain spans.
+
 ## Next steps, in order
 
 1. Harmonic source per span: run the chunked source inside each span over the span's own samples, its phase carried

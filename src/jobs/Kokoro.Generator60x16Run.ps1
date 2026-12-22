@@ -1169,7 +1169,7 @@ function New-KokoroGenerator60x16RunSteps {
             $need=& $spanSourceNeed $span; $srcNeed=$need[0]; $harNeed=$need[1]
             if($srcNeed -gt $sourceDone){
                 if($workspace['Har128'] -and $workspace['Har128'].Windowed){ & $wsCheck 'Har128' $span.Index 'Write' $sourceDone $srcNeed }
-                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -HarOrigin (& $wsOrigin 'Har128' $span.Index) -HarPlaneTiles $har60Tiles -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
+                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -HarOrigin (& $wsOrigin 'Har128' $span.Index) -HarPlaneTiles $har60Tiles -F0Window:$WorkspaceWindows -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
                 & $sync; $sourceDone=$srcNeed
             }
             if($harNeed -gt $harDone){

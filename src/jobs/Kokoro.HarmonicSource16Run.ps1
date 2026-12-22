@@ -44,6 +44,8 @@ function Add-KokoroHarmonicSource16JobSteps {
         [int]$HarBase=23,[long]$HarOffset=256,[int]$SignalBase=-1,[long]$SignalOffset=0,
         # A windowed har, for chunked pieces only (see Add-KokoroHarmonicStft16JobSteps).
         [long]$HarOrigin=0,[int]$HarPlaneTiles=-1,
+        # Chunked pieces: load only the pitch frames this piece reads (with margin), not the whole F0, before its chunks.
+        [switch]$F0Window,
         # -SeededNoise: the input holds the noise seed (uint32) and scale (int32) where z would be; the noise is generated on
         # the DSP (New-KokoroSourceNoiseSteps) into the same VTCM region, from sample 0.
         [switch]$SeededNoise,
@@ -70,7 +72,7 @@ function Add-KokoroHarmonicSource16JobSteps {
     if($ChunkTiles){
         if($SignalBase -ge 0){ throw 'A chunked source keeps no whole signal to write out' }
         $stftArgs=@{EmitParallel=$EmitParallel;Steps=$s;Calls=$calls;Frames=$Frames;BatchTiles=$BatchTiles;WeightsBase=$WeightsBase;WeightsOffset=$WeightsOffset;TablesBase=$TablesBase;TablesOffset=$TablesOffset;HarBase=$HarBase;HarOffset=$HarOffset;HarOrigin=$HarOrigin;HarPlaneTiles=$HarPlaneTiles;SignalInVtcm=$true;Regions=$reg}
-        & $dma 18 $reg.F0.Offset $InputBase $InputOffset $layout.F0Bytes
+        if(-not $F0Window){ & $dma 18 $reg.F0.Offset $InputBase $InputOffset $layout.F0Bytes }
         & $dma 18 $reg.SourceConstants.Offset $TablesBase ($TablesOffset+$layout.Stft.ParameterBytes) 4096
         Add-KokoroHarmonicStft16JobSteps @stftArgs -Setup Only -KeepLabels:($FirstTile -gt 0)
         $endAt=if($EndTile -ge 0){[math]::Min($EndTile,$layout.Tiles)}else{$layout.Tiles}
@@ -81,6 +83,14 @@ function Add-KokoroHarmonicSource16JobSteps {
         # Phase arrays at sample j: base + 2 (j - B0); r2..r4 and r5, r6 for a phase piece starting at sample j.
         $phaseBases={param([long]$j) & $ptr 2 18 ($psiE+2*$j); & $ptr 3 18 ($psiO+2*$j); & $ptr 4 18 ($masks+2*$j); & $imm 5 $chb; & $ptr 6 18 $reg.SourceConstants.Offset }
         $carryK=if($FirstTile -gt 0){[int]$State.CarryK}else{-1}
+        # The pitch frames are addressed from f0At (the F0 region at frame 0); a windowed piece holds frames [fa, fb) there.
+        $f0At=$reg.F0.Offset
+        if($F0Window -and $endAt -gt $FirstTile){
+            $pm0=[math]::Max(0L,160L*$FirstTile-64); $pm1=[math]::Min(64L*$layout.Blocks,160L*$endAt+64)
+            $fa=if($pm0 -lt 150){0}else{[int][math]::Floor(($pm0-150)/300)}; $fb=[math]::Min($L,[int][math]::Floor(($pm1-1)/300)+3)
+            & $dma 18 $reg.F0.Offset $InputBase ($InputOffset+4L*$fa) ([math]::Max(2L,4L*($fb-$fa))); $s.Add(@{Op='syncht'})
+            $f0At=$reg.F0.Offset-4L*$fa
+        }
         for($t0=$FirstTile;$t0 -lt $endAt;$t0+=$ChunkTiles){
             $t1=[math]::Min($endAt,$t0+$ChunkTiles); $last=$t1 -eq $tiles
             $m0=[math]::Max(0L,160L*$t0-64); $m1=[math]::Min(64L*$layout.Blocks,160L*$t1+64); $b0=$m0-320
@@ -96,14 +106,14 @@ function Add-KokoroHarmonicSource16JobSteps {
             # chunk's first are run first, so that the Carry holds that chunk's starting P.
             # $heldK: the k of the P left in r9 by the last phase piece.
             $heldK=-1
-            if($m0 -lt 150){ & $ptr 0 18 $reg.F0.Offset; & $phaseBases 0; & $call 'body_source_phase_head'; & $carry 'store'; $carryK=0; $heldK=0 }
+            if($m0 -lt 150){ & $ptr 0 18 $f0At; & $phaseBases 0; & $call 'body_source_phase_head'; & $carry 'store'; $carryK=0; $heldK=0 }
             $kA=if($m0 -lt 150){0}else{[int][math]::Floor(($m0-150)/300)}; $kB=if($m1-1 -lt 150){-1}else{[math]::Min($L-2,[int][math]::Floor(($m1-1-150)/300))}
             if($kB -ge $kA){
                 if($carryK -ne $kA){ throw "Chunk at tile $t0 starts at segment $kA but the carry holds P_$carryK" }
                 $kNext=if($last){$kB+1}else{[math]::Min($kB+1,[int][math]::Floor((160L*$t1-64-150)/300))}
                 foreach($run in @(@($kA,$kNext),@($kNext,($kB+1)))){
                     if($run[1] -le $run[0]){ continue }
-                    & $ptr 0 18 ($reg.F0.Offset+4L*$run[0]); & $imm 1 ($run[1]-$run[0]); & $phaseBases (300L*$run[0]+150); & $carry 'load'
+                    & $ptr 0 18 ($f0At+4L*$run[0]); & $imm 1 ($run[1]-$run[0]); & $phaseBases (300L*$run[0]+150); & $carry 'load'
                     & $call 'body_source_phase_segments'; $heldK=$run[1]
                     if($run[1] -eq $kNext){ & $carry 'store'; $carryK=$kNext }
                 }
@@ -113,7 +123,7 @@ function Add-KokoroHarmonicSource16JobSteps {
                 & $phaseBases $tailAt; if($heldK -ne $L-1){ & $carry 'load' }; & $call 'body_source_phase_tail'
             }
             $fA=[int][math]::Floor($m0/300); $fB=[math]::Min($L-1,[int][math]::Floor(($m1-1)/300))
-            & $ptr 0 18 ($reg.F0.Offset+4L*$fA); & $imm 1 ($fB-$fA+1); & $ptr 4 18 ($masks+600L*$fA); & $imm 5 $chb; & $ptr 6 18 $reg.SourceConstants.Offset
+            & $ptr 0 18 ($f0At+4L*$fA); & $imm 1 ($fB-$fA+1); & $ptr 4 18 ($masks+600L*$fA); & $imm 5 $chb; & $ptr 6 18 $reg.SourceConstants.Offset
             & $call 'body_source_voicing'
             $s.Add(@{Op='syncht'})
             if($EmitParallel){
