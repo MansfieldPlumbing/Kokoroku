@@ -1,0 +1,15 @@
+# Which sound a word has, by the words that stand around it in its sentence. Read by Select-StudentReading in Kokoroku.ps1. See student/WordParts.md.
+# word | reading | why | pattern. The first line that fits settles the word. The sentence is in small letters with a space beside every mark, and _ is the word.
+bow | bO | joined | _ (windows?|legs?|legged|street|ties?|knots?|string|bells)\b
+bow | bW | joined | _ (wow|oars?|guns?)\b
+bow | bO | joined | _ and (arrows?|spears?|violin)\b
+bow | bW | verb | (^|[.!?;:"] )_ (down|to|before|the|your)\b
+bow | bW | verb | \b(to|not|didn't|don't|doesn't|won't|must|will|would|shall|should|could|can|cannot|may|might|do|did|does|they|we|i|you)( only| first| just| never)? _
+bow | bO | thing | \b(arrows?|archers?|archery|quiver|shafts?|shoot|spears?|javelins?|cupid|hunt\w*|ribbons?|sash|velvet|violins?|fiddles?|cello|rosin|strung|strings?|rainbow)\b
+bow | bW | ship | \b(stern|port|starboard|lee|canoes?|boats?|ship|vessel|deck|oar|keel|sail\w*|helm|foremost|consort)\b
+bow | bW | greeting | \b(ma[dk]e|makes|making|gave|give|gives|giving|given|return|returned|returns|returning|acknowledg\w*|bestow\w*)( [\w']+){0,3} (a|an|his|her|my|another|the|no)( [\w',]+){0,4} _
+bow | bW | greeting | \bwith( such)? (a|an|another|his|her)( [\w',]+){0,4} _
+bow | bW | greeting | \b(low|deep|slight|polite|stiff|formal|courteous|courtly|graceful|respectful|solemn|profound|curt|grave|elegant|ceremonious|gallant|awkward|lofty|nervous|parting|distant|imperceptible|sweeping|mock) _
+lead | lɛd | metal | _ (grey|gray|colou?red|mills?|pipes?|paint|pencils?|poisoning|shot|bullets?|weights?)\b
+lead | lɛd | metal | \bpencils?\b
+lead | lɛd | metal | \b(molten|white|red|burning|like|heavy as|cold as|bars of|feet of|hand of|made of|full of|lump of|pound of) _( [.,;:!?"]| and\b|$)

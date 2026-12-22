@@ -22,7 +22,7 @@
             Readings = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'Retained readings and 237 corrected words over Shipping. Better on every set measured, with named regressions. student/HeartPronunciationCandidate.md'
                 Open = 'Not the default until chosen' }
-            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections')
+            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections', 'WordFrames')
                 About = 'Readings with corrected words, then names, words as objects, words from their parts or by learned rules, and numbers by their role. student/WordParts.md, student/Learning.md'
                 Open = 'The layers were each checked alone, not together on a sealed set. Slower: plain PowerShell' }
         }
@@ -228,6 +228,9 @@
         WordStress = @{ Pack = $true; In = 'Repository'; File = 'student/word-stress.txt'; Kind = 'Relationship'; SHA256 = 'C35B99A88A2E830857AAB8C27E59B85132DEEB7146644B8CDABD7AF93FAB53B4'
             Source = 'Stress rules by ending, and the words they miss, from Webster 1913 and Moby'
             Producer = 'student/Read-WordSources.ps1' }
+        WordFrames = @{ Pack = $true; In = 'Repository'; File = 'student/word-frames.txt'; Kind = 'Relationship'; SHA256 = 'FB02A8DF10003494D738C0E56E6FE12AD892CEA76487BE90D39CB4F486759078'
+            Source = 'The words that stand around bow and lead, by their sound'
+            Producer = 'Written by hand, see student/WordParts.md' }
         WordCorrections = @{ Pack = $true; In = 'Repository'; File = 'student/word-corrections.csv'; Kind = 'Relationship'; SHA256 = 'E924CBC52381A9FB4297E062C5D6B428EB4E96F9D139C1B6E55CBAB1500F0DF8'
             About = 'Words the front end said wrong, with the reading the stock Kokoro dictionary gives and Wiktionary confirms'
             Producer = 'student/Learning.md' }
