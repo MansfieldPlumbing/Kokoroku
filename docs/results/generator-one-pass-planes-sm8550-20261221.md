@@ -359,6 +359,35 @@ Handover, measured alone: 0.03 to 0.09 us one way. One spare thread polling with
 Off by default. Not built: `-ValidPcmSpans` and `-DocumentStream` (the patch refuses the first), so neither the story chapter nor the
 never-ending stream has run with it.
 
+## The HMX thread picks its next job in six packets: 2.6 ms a window, 2026-12-22
+
+The HMX thread spent 5.4 ms a window between jobs, one scalar instruction a packet. `section-matrix-thread` now has:
+
+- **Its own list of what comes next.** Only the HMX thread runs convolutions, so it keeps `next[t] = 8 t + stage` on its stack.
+  Tile t can run once `next[t] < min(fills[t], fills[t - 1] + 8, fills[t - 2] + 16)`. The hands no longer publish a state for it.
+- **Two copies of the fill counts and of `next`,** so any eight tiles in a row are eight words in a row, with no wrapping.
+- **Packets for control code.** `Group-HexagonPackets -Control` also groups scalar loads, stores, compares, shifts, `min` and
+  conditional branches; nothing crosses a branch. The hands' bookkeeping uses it too. Without the switch the packer is unchanged.
+
+| Run | Generator | Median, counters on |
+| ---: | --- | ---: |
+| 1 | new | **70.93 ms** |
+| 2 | before | 74.02 ms |
+| 3 | before | 74.22 ms |
+| 4 | new | **72.02 ms** |
+
+PCM exact, 9 of 9 in every run. HMX time in the claiming stretches (run 1's last window):
+
+| Section | HMX thread's stretch | Convolving | Waiting | Other | A hand waiting |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 128 main | 18.4 ms (19.1) | 13.6 (15.0) | 3.9 (1.2) | 0.8 (2.9) | 0.4 |
+| 128 sound source | 7.5 ms (9.4) | 6.4 (6.8) | 0.4 (0.1) | 0.7 (2.5) | 0.4 to 0.5 (2.0) |
+
+Before in brackets. In the main part HMX now waits for the hands, which are busy nearly the whole time.
+
+On the PC, ten simulated orders match the reference on all 1,767 tiles, four of them with the HMX thread held back 83 to 89 times a
+run. Leaving out the t - 2 check, the start reservation or the lock is caught each time. With the switch off the library is unchanged.
+
 ## Two halfword multiplies fit in one packet, 2026-12-21
 
 `vmpy(Vu.h,Vv.h):<<1:rnd:sat` takes one multiply unit on this phone, not two. The V73 HVX manual disagrees with itself:
@@ -383,5 +412,5 @@ inside a kernel is not covered.
 
 - **256-channel section:** the 8-tile blocks and the continuous fill in the document stream, then the story chapter end to end.
 - **128-channel sections:** the early exit for valid PCM, then a thread for weight copies.
-- **HMX thread:** cut its 5.4 ms between jobs. The sound source should gain most, because its hands wait 2 ms for HMX.
+- **Hands:** their fill is about 12 of 18.7 ms in the 128 main part, and HMX waits 3.9 ms for them.
 - **256-channel sound source:** at most about 0.6 ms to win.
