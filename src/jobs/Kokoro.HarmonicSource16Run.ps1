@@ -77,6 +77,10 @@ function Add-KokoroHarmonicSource16JobSteps {
         $stftArgs=@{EmitParallel=$EmitParallel;Steps=$s;Calls=$calls;Frames=$Frames;BatchTiles=$BatchTiles;WeightsBase=$WeightsBase;WeightsOffset=$WeightsOffset;TablesBase=$TablesBase;TablesOffset=$TablesOffset;HarBase=$HarBase;HarOffset=$HarOffset;HarOrigin=$HarOrigin;HarPlaneTiles=$HarPlaneTiles;SignalInVtcm=$true;Regions=$reg}
         if(-not $F0Window){ & $dma 18 $reg.F0.Offset $InputBase $InputOffset $layout.F0Bytes }
         & $dma 18 $reg.SourceConstants.Offset $TablesBase ($TablesOffset+$layout.Stft.ParameterBytes) 4096
+        if($RoundedKernels){
+            # The words 0..31 after the constants, for the vector phase ramps.
+            & $ptr 4 18 ($reg.SourceConstants.Offset+4096); for($w=0;$w -lt 32;$w++){ $s.Add(@{Op='imm';d=5;i=$w}); $s.Add(@{Op='store';s=4;t=5;Offset=(4*$w)}) }
+        }
         Add-KokoroHarmonicStft16JobSteps @stftArgs -Setup Only -KeepLabels:($FirstTile -gt 0)
         $endAt=if($EndTile -ge 0){[math]::Min($EndTile,$layout.Tiles)}else{$layout.Tiles}
         if($FirstTile -gt 0 -and ($null -eq $State -or $CarrySlot -lt 0)){ throw 'A later source piece needs the State and CarrySlot of the pieces before it.' }
@@ -194,14 +198,14 @@ function Get-KokoroHarmonicSource16Bodies {
         if($VectorPackets){$body=Group-HexagonPackets $body}
         $parallelMerge=@(,@('body_source_merge_parallel',($prep.ToArray()+$body)))
     }
-    $noise=@(); if($SeededNoise){ $noise=@(,@('body_source_noise',@(New-KokoroSourceNoiseSteps))) }
+    $noise=@(); if($SeededNoise){ $noise=@(,@('body_source_noise',$(if($RoundedKernels){Group-HexagonPackets @(New-KokoroSourceNoiseSteps)}else{@(New-KokoroSourceNoiseSteps)}))) }
     if($Chunked){
-        foreach($part in 'Head','Segments','Tail'){ $noise+=@(,@("body_source_phase_$($part.ToLower())",@(New-KokoroSourcePhaseSteps -Part $part -LabelPrefix "sourcephase$($part.ToLower())"))) }
+        foreach($part in 'Head','Segments','Tail'){ $noise+=@(,@("body_source_phase_$($part.ToLower())",@(if($RoundedKernels -and $part -eq 'Segments'){New-KokoroSourcePhaseVectorSteps}else{New-KokoroSourcePhaseSteps -Part $part -LabelPrefix "sourcephase$($part.ToLower())"}))) }
         foreach($end in 'Front','Back'){ $noise+=@(,@("body_source_reflect_$($end.ToLower())",@(New-KokoroSourceReflectSteps -Ends $end))) }
     }
     @(
         @('body_source_phase',@(New-KokoroSourcePhaseSteps)),
-        @('body_source_voicing',@(New-KokoroSourceVoicingSteps)),
+        @('body_source_voicing',@(New-KokoroSourceVoicingSteps -Vector:($RoundedKernels -and $Chunked))),
         @('body_source_merge',$merge),
         @('body_source_reflect',@(New-KokoroSourceReflectSteps))) + $parallelMerge + $noise + @(Get-KokoroHarmonicStft16Bodies -PlaneStride $PlaneStride)
 }

@@ -101,11 +101,38 @@ function New-KokoroSourcePhaseSteps {
     $s.ToArray()
 }
 
+# The Segments part in vectors, value for value: a segment's 150 even and 150 odd samples are ramps of step 2 inc, written
+# with five unaligned vector stores each (640 bytes; the 40 past the segment are the next one's, or slack at the end).
+# Registers as Segments; the words 0..31 stand at r6 + 4096. Uses v0..v6.
+function New-KokoroSourcePhaseVectorSteps {
+    param([string]$LabelPrefix='sourcephasevector')
+    $s = [Collections.Generic.List[hashtable]]::new()
+    $s.Add(@{Op='load';d=7;s=6;Offset=0}); $s.Add(@{Op='addi';d=14;s=6;i=4096}); $s.Add(@{Op='vload';d=0;s=14;Offset=0})
+    $s.Add(@{Op='add';d=13;s=4;t=5})                                        # r13 sign
+    $s.Add(@{Op='label';Name="${LabelPrefix}_segment"})
+    $s.Add(@{Op='addi';d=0;s=0;i=4}); $s.Add(@{Op='load';d=12;s=0;Offset=0})
+    $s.Add(@{Op='mpy-d';d=10;s=12;t=7}); $s.Add(@{Op='asr-d-i';d=10;s=10;i=24}); $s.Add(@{Op='addi';d=8;s=10;i=0}); $s.Add(@{Op='asr-i';d=12;s=12;i=31})
+    $s.Add(@{Op='asr-i';d=10;s=8;i=1}); $s.Add(@{Op='add';d=11;s=9;t=10}); $s.Add(@{Op='add';d=10;s=11;t=8})   # P_k + inc / 2, + inc
+    $s.Add(@{Op='add';d=15;s=8;t=8}); $s.Add(@{Op='vsplat';d=1;s=15}); $s.Add(@{Op='vmpyie-w-uh';d=2;s=1;t=0})  # 2 i inc
+    $s.Add(@{Op='vsplat';d=3;s=11}); $s.Add(@{Op='vadd-w';d=3;s=3;t=2}); $s.Add(@{Op='vsplat';d=4;s=10}); $s.Add(@{Op='vadd-w';d=4;s=4;t=2})
+    $s.Add(@{Op='asl-i';d=15;s=8;i=6}); $s.Add(@{Op='vsplat';d=5;s=15}); $s.Add(@{Op='vsplat';d=6;s=12})
+    for ($k = 0; $k -lt 5; $k++) {
+        $s.Add(@{Op='vstore-u';s=2;t=3;Offset=(128*$k)}); $s.Add(@{Op='vstore-u';s=3;t=4;Offset=(128*$k)}); $s.Add(@{Op='vstore-u';s=13;t=6;Offset=(128*$k)})
+        if ($k -lt 4) { $s.Add(@{Op='vadd-w';d=3;s=3;t=5}); $s.Add(@{Op='vadd-w';d=4;s=4;t=5}) }
+    }
+    foreach ($r in 2,3,13) { $s.Add(@{Op='addi';d=$r;s=$r;i=600}) }
+    $s.Add(@{Op='imm';d=11;i=300}); $s.Add(@{Op='mpy-d';d=10;s=8;t=11}); $s.Add(@{Op='add';d=9;s=9;t=10})      # P_(k+1)
+    $s.Add(@{Op='imm';d=15;i=0}); $s.Add(@{Op='addi';d=1;s=1;i=-1}); $s.Add(@{Op='gtu';d=0;s=1;t=15}); $s.Add(@{Op='jump-p';u=0;Label="${LabelPrefix}_segment"})
+    $s.Add(@{Op='return'})
+    $s.ToArray()
+}
+
 # Scalar: per frame m (300 samples) the uv and amp halfwords: uv word = (thr - f0) >> 31 (all ones when f0 > 10 Hz),
 # amp = uv ? ampV : ampU (a per-half select), each replicated in both halves of a word. r0 f0, r1 L, r4 halfword arrays, r5 bytes
 # per array, r6 constants record.
 function New-KokoroSourceVoicingSteps {
-    param([string]$LabelPrefix='sourcevoicing',[switch]$NoReturn)
+    # -Vector: the same words by five unaligned vector stores a frame (as New-KokoroSourcePhaseVectorSteps). Uses v0, v1.
+    param([string]$LabelPrefix='sourcevoicing',[switch]$NoReturn,[switch]$Vector)
     $s = [Collections.Generic.List[hashtable]]::new()
     $s.Add(@{Op='load';d=7;s=6;Offset=4}); $s.Add(@{Op='load';d=8;s=6;Offset=8}); $s.Add(@{Op='load';d=9;s=6;Offset=12})
     # amp = (uv & ampV) | (~uv & ampU), each amplitude replicated in both halfwords (a select: no carry between halves).
@@ -115,6 +142,11 @@ function New-KokoroSourceVoicingSteps {
     $s.Add(@{Op='label';Name="${LabelPrefix}_frame"})
     $s.Add(@{Op='load';d=10;s=0;Offset=0}); $s.Add(@{Op='sub';d=10;s=7;t=10}); $s.Add(@{Op='asr-i';d=10;s=10;i=31})   # r10 uv word
     $s.Add(@{Op='and';d=11;s=10;t=8}); $s.Add(@{Op='imm';d=12;i=-1}); $s.Add(@{Op='xor';d=12;s=10;t=12}); $s.Add(@{Op='and';d=12;s=12;t=9}); $s.Add(@{Op='or';d=11;s=11;t=12})   # r11 amp word
+    if ($Vector) {
+        $s.Add(@{Op='add';d=12;s=14;t=5}); $s.Add(@{Op='add';d=12;s=12;t=5}); $s.Add(@{Op='vsplat';d=0;s=10}); $s.Add(@{Op='vsplat';d=1;s=11})
+        for ($k = 0; $k -lt 5; $k++) { $s.Add(@{Op='vstore-u';s=14;t=0;Offset=(128*$k)}); $s.Add(@{Op='vstore-u';s=12;t=1;Offset=(128*$k)}) }
+        $s.Add(@{Op='addi';d=14;s=14;i=600})
+    } else {
     $s.Add(@{Op='imm';d=15;i=15})
     $s.Add(@{Op='add';d=12;s=14;t=5}); $s.Add(@{Op='add';d=12;s=12;t=5})
     $s.Add(@{Op='label';Name="${LabelPrefix}_pair"})
@@ -123,6 +155,7 @@ function New-KokoroSourceVoicingSteps {
         $s.Add(@{Op='store';s=12;t=11;Offset=(4*$word)})
     }
     $s.Add(@{Op='addi';d=14;s=14;i=40}); $s.Add(@{Op='addi';d=12;s=12;i=40}); $s.Add(@{Op='addi';d=15;s=15;i=-1}); $s.Add(@{Op='gtu';d=0;s=15;t=13}); $s.Add(@{Op='jump-p';u=0;Label="${LabelPrefix}_pair"})
+    }
     $s.Add(@{Op='addi';d=0;s=0;i=4}); $s.Add(@{Op='addi';d=1;s=1;i=-1}); $s.Add(@{Op='gtu';d=0;s=1;t=13}); $s.Add(@{Op='jump-p';u=0;Label="${LabelPrefix}_frame"})
     if (-not $NoReturn) { $s.Add(@{Op='return'}) }
     $s.ToArray()

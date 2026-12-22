@@ -22,7 +22,7 @@ function Get-KokoroGeneratorTail16Layout {
     $regions=[ordered]@{}; $at=0L
     # HMX activation sources first, none crossing a 4 MiB VTCM page.
     foreach($r in @(@('Window',(($BatchTiles+2)*8192)),@('WindowLow',(($BatchTiles+2)*8192)),@('Spectrum',(($BatchTiles+2)*4096)),@('SpectrumLow',(($BatchTiles+2)*4096)),
-        @('Planes',(6L*$BatchTiles*4096)),@('Weights',172032),@('Tables',16384),@('Logits',($BatchTiles*4096)),@('Pcm',($BatchTiles*4096)),@('Input',(($BatchTiles+2)*8192)))){
+        @('Planes',(6L*$BatchTiles*4096)),@('Weights',172032),@('Tables',16384),@('Logits',($BatchTiles*4096)),@('Pcm',($BatchTiles*4096)),@('Input',(($BatchTiles+2)*8192)))+$(if($RoundedKernels){ ,@('InputNext',(($BatchTiles+2)*8192)); ,@('Samples',($BatchTiles*320)) })){
         $regions[$r[0]]=[ordered]@{Offset=$at;Bytes=[long]$r[1]}; $at+=& $al $r[1]
     }
     $page=4194304
@@ -113,6 +113,16 @@ function Add-KokoroGeneratorTail16JobSteps {
     $lastFrame=$Frames-2; $lastTile=[int][math]::Floor($lastFrame/32)
     # Spectrum tiles [haveFrom, haveTo) are in the window at windowBase.
     $haveTo=[math]::Max(0,$FirstTile-1); $haveFrom=$haveTo; $windowBase=$FirstTile-1
+    # -RoundedKernels inside a job with a DMA queue: two input buffers. The next chunk's input is queued as this chunk's
+    # leaky ReLU starts, and waited for before the batch's PCM leaves. A chunk's input is a function of its place alone.
+    $queueInput=$RoundedKernels -and $EmitParallel -and $dmaQueued -and $DumpBase -lt 0
+    $chunks=[Collections.Generic.List[int[]]]::new(); $chunkIndex=0; $ready=-1
+    if($queueInput){
+        for($a=$FirstTile;$a -lt $EndTile;$a+=$batch){ $to=[math]::Min($tiles,[math]::Min($a+$batch,$EndTile)+1); $from=if($chunks.Count){$chunks[-1][0]+$chunks[-1][1]}else{$haveTo}
+            for($q=$from;$q -lt $to;$q+=$batch){ $chunks.Add([int[]]@($q,[math]::Min($batch,$to-$q))) } }
+    }
+    $loadChunk={param([int]$index) $q,$n=$chunks[$index]; $f=[math]::Max(0,$q-1); $l=[math]::Min($tiles,$q+$n+1)
+        & $dmaQueued 18 $(if($index%2){$reg.InputNext.Offset}else{$reg.Input.Offset}) $InputBase ($InputOffset+$f*8192L) (($l-$f)*8192L) }
     for($startTile=$FirstTile;$startTile -lt $EndTile;$startTile+=$batch){
         $count=[math]::Min($batch,$EndTile-$startTile); $base=$startTile-1
         if($BeforePcmBatch){ & $BeforePcmBatch $startTile ($startTile+$count) }
@@ -126,11 +136,17 @@ function Add-KokoroGeneratorTail16JobSteps {
         for($chunkAt=$haveTo;$chunkAt -lt $need;$chunkAt+=$batch){
             $chunk=[math]::Min($batch,$need-$chunkAt)
             $first=[math]::Max(0,$chunkAt-1);$last=[math]::Min($tiles,$chunkAt+$chunk+1)
-            & $dma 18 $reg.Input.Offset $InputBase ($InputOffset+$first*8192L) (($last-$first)*8192L)
+            $inputAt=$reg.Input.Offset
+            if($queueInput){
+                if($chunks[$chunkIndex][0] -ne $chunkAt -or $chunks[$chunkIndex][1] -ne $chunk){ throw 'The tail queued another chunk.' }
+                if($ready -lt $chunkIndex){ & $loadChunk $chunkIndex }; & $dmaWait
+                if($chunkIndex%2){ $inputAt=$reg.InputNext.Offset }; $chunkIndex++
+                if($chunkIndex -lt $chunks.Count){ & $loadChunk $chunkIndex; $ready=$chunkIndex }
+            } else { & $dma 18 $reg.Input.Offset $InputBase ($InputOffset+$first*8192L) (($last-$first)*8192L) }
             if($chunkAt -eq 0){ & $fill $reg.Window.Offset 64 0x80008000L; & $fill $reg.WindowLow.Offset 64 0 }
             if($chunkAt+$chunk -eq $tiles){ & $fill ($reg.Window.Offset+($chunk+1)*8192) 64 0x80008000L; & $fill ($reg.WindowLow.Offset+($chunk+1)*8192) 64 0 }
             if($EmitParallel){
-                & $EmitParallel 'body_leaky' @($reg.Input.Offset,($reg.Window.Offset+($first-$chunkAt+1)*8192),($reg.WindowLow.Offset+($first-$chunkAt+1)*8192)) @(128,128,128) (64*($last-$first))
+                & $EmitParallel 'body_leaky' @($inputAt,($reg.Window.Offset+($first-$chunkAt+1)*8192),($reg.WindowLow.Offset+($first-$chunkAt+1)*8192)) @(128,128,128) (64*($last-$first))
             } else {
                 & $ptr 0 18 $reg.Input.Offset; & $ptr 1 18 ($reg.Window.Offset+($first-$chunkAt+1)*8192); & $ptr 2 18 ($reg.WindowLow.Offset+($first-$chunkAt+1)*8192); & $imm 3 (64*($last-$first))
                 & $call 'body_leaky'
@@ -164,9 +180,10 @@ function Add-KokoroGeneratorTail16JobSteps {
         & $ptr 0 18 (& $spectrumAt 0 $startTile $base); & $ptr 1 18 (& $spectrumAt 1 $startTile $base); & $ptr 2 18 ($reg.Weights.Offset+114688); & $ptr 3 18 ($reg.Tables.Offset+4096); & $imm 4 $count; & $ptr 5 18 $reg.Planes.Offset
         & $call 'body_conv_istft'
         $s.Add(@{Op='syncht'})
-        $packHere=$RoundedKernels -and $EmitParallel  # each thread packs the samples it combined
+        $samplesAt=$reg.Input.Offset; $packHere=$RoundedKernels -and $EmitParallel  # each thread packs the samples it combined
         if($packHere){
-            & $EmitParallel 'body_pcm_combine_pack' @($reg.Planes.Offset,$reg.Pcm.Offset,$reg.Input.Offset) @(4096,4096,320) $count
+            $samplesAt=$reg.Samples.Offset
+            & $EmitParallel 'body_pcm_combine_pack' @($reg.Planes.Offset,$reg.Pcm.Offset,$samplesAt) @(4096,4096,320) $count
         } elseif($EmitParallel){
             & $EmitParallel 'body_pcm_combine' @($reg.Planes.Offset,$reg.Pcm.Offset,0) @(4096,4096,0) $count
         } else {
@@ -190,7 +207,7 @@ function Add-KokoroGeneratorTail16JobSteps {
         $s.Add(@{Op='addi';d=4;s=4;i=2048})
         $s.Add(@{Op='addi';d=6;s=6;i=-1}); $s.Add(@{Op='gtu';d=0;s=6;t=8}); $s.Add(@{Op='jump-p';u=0;Label=$tl})
         }
-        $s.Add(@{Op='syncht'}); $pcmStep=$s.Count; & $dma $PcmBase ($PcmOffset+320L*$startTile) 18 $reg.Input.Offset (320L*$count)
+        $s.Add(@{Op='syncht'}); if($queueInput){ & $dmaWait }; $pcmStep=$s.Count; & $dma $PcmBase ($PcmOffset+320L*$startTile) 18 $samplesAt (320L*$count)
         if($PcmTagger){ & $PcmTagger $pcmStep ($PcmOffset+320L*$startTile) }
         if($startTile -eq 0){ for($r=0;$r -lt 5;$r++){ & $edgeSample ($reg.Pcm.Offset+4*$r) $false $r $r } }
         if($lastTile -ge $startTile -and $lastTile -lt $startTile+$count){
@@ -222,6 +239,33 @@ function New-KokoroOutputPackSteps {
     $s.Add(@{Op='return'})
     $s.ToArray()
 }
+# The same samples by vectors: a row pair's five words deal into its two frames' halfwords, each frame's five stored
+# unaligned over what the store before spilled. The last six row pairs of a share go by words, so no store passes its end.
+# r0 combined tiles, r1 output, r2 tiles >= 1. Uses r3..r12, v0..v2.
+function New-KokoroVectorOutputPackSteps {
+    $s=[Collections.Generic.List[hashtable]]::new()
+    foreach($move in @(4,0),@(5,1),@(6,2)){ $s.Add(@{Op='addi';d=$move[0];s=$move[1];i=0}) }
+    $s.Add(@{Op='lo';x=12;i=32768}); $s.Add(@{Op='hi';x=12;i=32768}); $s.Add(@{Op='vsplat';d=0;s=12})
+    $s.Add(@{Op='imm';d=8;i=0}); $s.Add(@{Op='imm';d=3;i=64}); $s.Add(@{Op='imm';d=9;i=1})
+    $s.Add(@{Op='label';Name='vpack_tile'}); $s.Add(@{Op='imm';d=7;i=16})
+    $s.Add(@{Op='gtu';d=0;s=6;t=9}); $s.Add(@{Op='jump-p';u=0;Label='vpack_pair'}); $s.Add(@{Op='imm';d=7;i=10})
+    $s.Add(@{Op='label';Name='vpack_pair'})
+    $s.Add(@{Op='vload';d=1;s=4;Offset=0}); $s.Add(@{Op='vxor';d=1;s=1;t=0}); $s.Add(@{Op='vdeal-h';d=1;s=1})
+    $s.Add(@{Op='vstore-u';s=5;t=1;Offset=0}); $s.Add(@{Op='addi';d=5;s=5;i=10}); $s.Add(@{Op='valign';d=2;s=1;t=1;x=3})
+    $s.Add(@{Op='vstore-u';s=5;t=2;Offset=0}); $s.Add(@{Op='addi';d=5;s=5;i=10}); $s.Add(@{Op='addi';d=4;s=4;i=128})
+    $s.Add(@{Op='addi';d=7;s=7;i=-1}); $s.Add(@{Op='gtu';d=0;s=7;t=8}); $s.Add(@{Op='jump-p';u=0;Label='vpack_pair'})
+    $s.Add(@{Op='addi';d=4;s=4;i=2048}); $s.Add(@{Op='addi';d=6;s=6;i=-1}); $s.Add(@{Op='gtu';d=0;s=6;t=8}); $s.Add(@{Op='jump-p';u=0;Label='vpack_tile'})
+    # r4 stands 2048 past the last tile's eleventh row pair.
+    $s.Add(@{Op='addi';d=4;s=4;i=-2048}); $s.Add(@{Op='syncht'}); $s.Add(@{Op='imm';d=7;i=6}); $s.Add(@{Op='label';Name='vpack_last'})
+    for($r=0;$r -lt 5;$r++){
+        $s.Add(@{Op='load';d=0;s=4;Offset=(4*$r)}); $s.Add(@{Op='xor';d=0;s=0;t=12})
+        $s.Add(@{Op='store-h';s=5;t=0;Offset=(2*$r)}); $s.Add(@{Op='asr-i';d=1;s=0;i=16}); $s.Add(@{Op='store-h';s=5;t=1;Offset=(10+2*$r)})
+    }
+    $s.Add(@{Op='addi';d=4;s=4;i=128}); $s.Add(@{Op='addi';d=5;s=5;i=20})
+    $s.Add(@{Op='addi';d=7;s=7;i=-1}); $s.Add(@{Op='gtu';d=0;s=7;t=8}); $s.Add(@{Op='jump-p';u=0;Label='vpack_last'})
+    $s.Add(@{Op='return'})
+    $s.ToArray()
+}
 function New-KokoroCombinedOutputPackSteps {
     param([long]$PlaneStride)
     @{Op='allocframe';Bytes=16}
@@ -229,7 +273,7 @@ function New-KokoroCombinedOutputPackSteps {
     $combinePackets=Group-HexagonPackets @(New-KokoroPlaneCombineSteps -Mode Conv -Channels 64 -Groups 3 -PlaneStride $planeStride -LabelPrefix 't16pcm_pack' -FirstBlockOnly -NoReturn)
     foreach($packet in $combinePackets){$packet}
     foreach($r in 0,1,2){ @{Op='load';d=$r;s=29;Offset=(4*$r)} }
-    $pack=@(New-KokoroOutputPackSteps)
+    $pack=@(New-KokoroVectorOutputPackSteps)
     $pack[0..($pack.Count-2)]
     @{Op='dealloc-return'}
 }

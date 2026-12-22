@@ -83,6 +83,59 @@ function New-KokoroStftPolar16Steps {
             $s.Add(@{Op='vmin-w';d=$p[0];s=$p[0];t=25}); $s.Add(@{Op='vmax-w';d=$p[0];s=$p[0];t=24})
         }
     }
+    if($RoundedKernels){
+        # Two row pairs at once, value for value: their CORDICs share the registers' waiting time, and the sign of y is a
+        # condition (q0, q1) instead of a mask, so an iteration has two shifts a row pair, not three.
+        # Chain: x, y, z, two temporaries, condition, magnitude, phase. v14 zero.
+        $chains=@(,@(2,3,4,6,7,0,16,17))+@(,@(9,10,11,12,13,1,18,19))
+        $s.Add(@{Op='label';Name="${LabelPrefix}_tile"}); $s.Add(@{Op='imm';d=11;i=8}); $s.Add(@{Op='vxor';d=14;s=14;t=14})
+        $s.Add(@{Op='label';Name="${LabelPrefix}_pair"})
+        $s.Add(@{Op='addi';d=10;s=0;i=2048})
+        foreach($at in 0,1){
+            $x,$y,$z,$t0,$t1,$q,$mag,$phase=$chains[$at]
+            $s.Add(@{Op='vload';d=0;s=0;Offset=(128*$at)}); $s.Add(@{Op='vload';d=1;s=10;Offset=(128*$at)})
+            $s.Add(@{Op='vxor';d=0;s=0;t=31}); $s.Add(@{Op='vxor';d=1;s=1;t=31}); $s.Add(@{Op='imm';d=7;i=64})
+            foreach($pair in @(@(0,$x),@(1,$y))){
+                $s.Add(@{Op='vand';d=15;s=$pair[0];t=23}); $s.Add(@{Op='vasl-w';d=$pair[1];s=15;t=8}); $s.Add(@{Op='vand';d=15;s=15;t=30})
+                $s.Add(@{Op='valign';d=15;s=15;t=15;r=7}); $s.Add(@{Op='vor';d=$pair[1];s=$pair[1];t=15})
+            }
+            $s.Add(@{Op='vasr-w';d=$x;s=$x;t=5}); $s.Add(@{Op='vasr-w';d=$y;s=$y;t=5})
+            $s.Add(@{Op='vasr-w';d=5;s=$x;t=6}); $s.Add(@{Op='vasr-w';d=$t0;s=$y;t=6})
+            $s.Add(@{Op='vxor';d=$x;s=$x;t=5}); $s.Add(@{Op='vsub-w';d=$x;s=$x;t=5})
+            $s.Add(@{Op='vxor';d=$y;s=$y;t=5}); $s.Add(@{Op='vsub-w';d=$y;s=$y;t=5})
+            $s.Add(@{Op='vxor';d=$z;s=28;t=$t0}); $s.Add(@{Op='vsub-w';d=$z;s=$z;t=$t0}); $s.Add(@{Op='vand';d=$z;s=$z;t=5})
+        }
+        for ($i = 0; $i -lt $iterations; $i++) {
+            $s.Add(@{Op='imm';d=7;i=$i}); & $c 8 (11 + $i)
+            foreach($chain in $chains){
+                $x,$y,$z,$t0,$t1,$q,$null=$chain
+                $s.Add(@{Op='vcmp-gt-w';d=$q;s=14;t=$y}); $s.Add(@{Op='vasr-w';d=$t0;s=$x;t=7}); $s.Add(@{Op='vasr-w';d=$t1;s=$y;t=7}); $s.Add(@{Op='vabs-w';d=$t1;s=$t1})
+                $s.Add(@{Op='vadd-w';d=$x;s=$x;t=$t1})
+                $s.Add(@{Op='vadd-w-q';u=$q;x=$y;s=$t0}); $s.Add(@{Op='vsub-w-nq';u=$q;x=$y;s=$t0})
+                $s.Add(@{Op='vsub-w-q';u=$q;x=$z;s=8}); $s.Add(@{Op='vadd-w-nq';u=$q;x=$z;s=8})
+            }
+        }
+        foreach($chain in $chains){ foreach ($p in @(@($chain[6],$chain[0],27),@($chain[7],$chain[2],26))) {
+            $s.Add(@{Op='vmpye-w-uh';d=$p[0];s=$p[1];t=$p[2]}); $s.Add(@{Op='vmpyo-acc-w-h-rnd-sat-shift';d=$p[0];s=$p[1];t=$p[2]})
+            $s.Add(@{Op='vmin-w';d=$p[0];s=$p[0];t=25}); $s.Add(@{Op='vmax-w';d=$p[0];s=$p[0];t=24})
+        } }
+        foreach($at in 0,1){
+            $s.Add(@{Op='imm';d=7;i=64})
+            foreach($pair in @(@($chains[$at][6],11),@($chains[$at][7],12))){
+                $s.Add(@{Op='valign';d=15;s=$pair[0];t=$pair[0];r=7}); $s.Add(@{Op='vshuffe-h';d=$pair[1];s=15;t=$pair[0]})
+            }
+            $s.Add(@{Op='imm';d=7;i=84}); $s.Add(@{Op='valign';d=12;s=12;t=12;r=7})
+            $s.Add(@{Op='vand';d=11;s=11;t=23}); $s.Add(@{Op='vand';d=12;s=12;t=22}); $s.Add(@{Op='vor';d=11;s=11;t=12})
+            $s.Add(@{Op='vand';d=13;s=11;t=21}); $s.Add(@{Op='vxor';d=13;s=13;t=31}); $s.Add(@{Op='vasl-h';d=1;s=11;t=9})
+            $s.Add(@{Op='vstore';s=1;t=13;Offset=(128*$at)}); $s.Add(@{Op='vstore';s=2;t=1;Offset=(128*$at)})
+        }
+        foreach($r in 0,1,2){ $s.Add(@{Op='addi';d=$r;s=$r;i=256}) }
+        $s.Add(@{Op='addi';d=11;s=11;i=-1}); $s.Add(@{Op='gtu';d=0;s=11;t=15}); $s.Add(@{Op='jump-p';u=0;Label="${LabelPrefix}_pair"})
+        foreach($r in 0,1,2){ $s.Add(@{Op='addi';d=$r;s=$r;i=2048}) }
+        $s.Add(@{Op='addi';d=4;s=4;i=-1}); $s.Add(@{Op='gtu';d=0;s=4;t=15}); $s.Add(@{Op='jump-p';u=0;Label="${LabelPrefix}_tile"})
+        if (-not $NoReturn) { $s.Add(@{Op='return'}) }
+        return $s.ToArray()
+    }
     $s.Add(@{Op='label';Name="${LabelPrefix}_tile"})
     $s.Add(@{Op='imm';d=11;i=16})
     $s.Add(@{Op='label';Name="${LabelPrefix}_pair"})

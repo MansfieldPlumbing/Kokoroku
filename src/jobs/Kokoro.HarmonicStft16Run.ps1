@@ -105,6 +105,8 @@ function Add-KokoroHarmonicStft16JobSteps {
             & $ptr 0 18 $reg.Planes.Offset; & $ptr 1 18 $reg.Spectrum.Offset; & $ptr 2 18 ($reg.Tables.Offset+4096); & $imm 3 $count
             & $call 'body_combine_stft'
         }
+        # -RoundedKernels: a batch's har leaves while the next is windowed, convolved and combined.
+        $queueHar=$RoundedKernels -and $dmaQueued -and $EmitParallel; if($queueHar){ & $dmaWait }
         $s.Add(@{Op='syncht'})
         if($EmitParallel){
             & $EmitParallel 'body_stft_polar' @($reg.Spectrum.Offset,$reg.HarHigh.Offset,$reg.HarLow.Offset,($reg.Tables.Offset+8192)) @(4096,4096,4096,0) $count
@@ -115,9 +117,11 @@ function Add-KokoroHarmonicStft16JobSteps {
         if($startTile+$count -eq $tiles -and $endAt -eq $tiles){ & $padRows ($reg.HarHigh.Offset+($count-1)*4096L) 0x8000; & $padRows ($reg.HarLow.Offset+($count-1)*4096L) 0 }
         $s.Add(@{Op='syncht'})
         $harPlane=if($HarPlaneTiles -ge 0){[long]$HarPlaneTiles}else{[long]$tiles}
-        & $dma $HarBase ($HarOffset+4096L*($startTile-$HarOrigin)) 18 $reg.HarHigh.Offset (4096L*$count)
-        & $dma $HarBase ($HarOffset+4096L*$harPlane+4096L*($startTile-$HarOrigin)) 18 $reg.HarLow.Offset (4096L*$count)
+        $store=if($queueHar){$dmaQueued}else{$dma}
+        & $store $HarBase ($HarOffset+4096L*($startTile-$HarOrigin)) 18 $reg.HarHigh.Offset (4096L*$count)
+        & $store $HarBase ($HarOffset+4096L*$harPlane+4096L*($startTile-$HarOrigin)) 18 $reg.HarLow.Offset (4096L*$count)
     }
+    if($queueHar){ & $dmaWait }
 }
 
 function Get-KokoroHarmonicStft16Bodies {

@@ -58,6 +58,7 @@ $script:Instructions = @(
     @{ Op='vload-tmp';      Pattern='00101000000sssssPPiiiiii010ddddd'; Rule='VectorOffset'; Asm='v{d}.tmp = vmem(r{s}+#{VectorOffset})'; Source='HVX PRM' }
     @{ Op='vload-tmp-post'; Pattern='00101001000sssssPPiiiiii010ddddd'; Rule='VectorPost'; Asm='v{d}.tmp = vmem(r{s}++#{VectorPost})'; Source='HVX PRM' }
     @{ Op='vstore';         Pattern='00101000001sssssPPiiiiii---ttttt'; Rule='VectorOffset'; Asm='vmem(r{s}+#{VectorOffset}) = v{t}'; Source='HVX PRM' }
+    @{ Op='vstore-u';       Pattern='00101000001sssssPPiiiiii111ttttt'; Rule='VectorOffset'; Asm='vmemu(r{s}+#{VectorOffset}) = v{t}'; Source='LLVM 19.1.7 V6_vS32Ub_ai' }
     @{ Op='vstore-post';    Pattern='00101001001sssssPPiiiiii---ttttt'; Rule='VectorPost'; Asm='vmem(r{s}++#{VectorPost}) = v{t}'; Source='HVX PRM' }
     @{ Op='vadd-sf';        Pattern='00011111100tttttPP1sssss110ddddd'; Asm='v{d}.sf = vadd(v{s}.sf,v{t}.sf)'; Source='HVX PRM' }
     @{ Op='vsub-sf';        Pattern='00011111100tttttPP1sssss111ddddd'; Asm='v{d}.sf = vsub(v{s}.sf,v{t}.sf)'; Source='HVX PRM' }
@@ -120,6 +121,12 @@ $script:Instructions = @(
     @{ Op='vlut16-or';      Pattern='00011011vvvvvxxxPP1sssss111ddddd'; Rule='Lookup'; Asm='v{d1}:{d}.h |= vlut16(v{s}.b,v{v}.h,r{x})'; Source='HVX PRM pp.227-230' }
     @{ Op='valign';         Pattern='00011011tttttxxxPP0sssss000ddddd'; Rule='AlignRegister'; Asm='v{d} = valign(v{s},v{t},r{AlignRegister})'; Source='HVX PRM' }
     @{ Op='valign-imm';     Pattern='00011110001tttttPP1sssssiiiddddd'; Rule='Unsigned'; Min=0; Max=7; Message='Valign immediate out of range (0..7)'; Asm='v{d} = valign(v{s},v{t},#{i})'; Source='HVX PRM' }
+    @{ Op='vcmp-gt-w';      Pattern='00011111100tttttPP0sssss000110dd'; Asm='q{d} = vcmp.gt(v{s}.w,v{t}.w)'; Source='LLVM 19.1.7 V6_vgtw' }
+    @{ Op='vadd-w-q';       Pattern='00011110uu000001PP1sssss010xxxxx'; Asm='if (q{u}) v{x}.w += v{s}.w'; Source='LLVM 19.1.7 V6_vaddwq' }
+    @{ Op='vadd-w-nq';      Pattern='00011110uu000001PP1sssss101xxxxx'; Asm='if (!q{u}) v{x}.w += v{s}.w'; Source='LLVM 19.1.7 V6_vaddwnq' }
+    @{ Op='vsub-w-q';       Pattern='00011110uu000010PP1sssss000xxxxx'; Asm='if (q{u}) v{x}.w -= v{s}.w'; Source='LLVM 19.1.7 V6_vsubwq' }
+    @{ Op='vsub-w-nq';      Pattern='00011110uu000010PP1sssss011xxxxx'; Asm='if (!q{u}) v{x}.w -= v{s}.w'; Source='LLVM 19.1.7 V6_vsubwnq' }
+    @{ Op='vdeal-h';        Pattern='0001111000000000PP0sssss110ddddd'; Asm='v{d}.h = vdeal(v{s}.h)'; Source='LLVM 19.1.7 V6_vdealh' }
     @{ Op='vshuff';         Pattern='00011011tttttrrrPP1sssss011ddddd'; Rule='Shuffle'; Asm='v{d1}:{d} = vshuff(v{s},v{t},r{r})'; Source='HVX PRM' }
     @{ Op='trap0';          Pattern='0101010000000000PP0iiiii000iii00'; Rule='Unsigned'; Min=0; Max=255; Message='Trap0 immediate out of range (0..255)'; Asm='trap0(#{i})'; Source='PRM' }
     @{ Op='pause';          Pattern='0101010001000000PP0iiiii000iii00'; Rule='Unsigned'; Min=0; Max=255; Message='Pause immediate out of range (0..255)'; Asm='pause(#{i})'; Source='LLVM test/MC/Hexagon/instructions/system_user.s: pause(#255) = 0x5440DF1C' }
@@ -780,7 +787,7 @@ foreach ($op in 'addi','add','sub','imm','lo','hi') { $script:PacketClasses[$op]
 $script:RoundedClasses = @{}
 foreach ($op in 'vmpy-ww-h-h') { $script:RoundedClasses[$op] = @{ Kind='Mpy'; Slots=@(3,2) } }
 foreach ($op in 'vasr-w-acc','vasr-h','phase-pack') { $script:RoundedClasses[$op] = @{ Kind='Shift'; Slots=@(3,2,1,0) } }
-foreach ($op in 'vshuffe-b','vshuffe-h','vabs-w') { $script:RoundedClasses[$op] = @{ Kind='Alu'; Slots=@(3,2,1,0) } }
+foreach ($op in 'vshuffe-b','vshuffe-h','vabs-w','vcmp-gt-w','vadd-w-q','vadd-w-nq','vsub-w-q','vsub-w-nq') { $script:RoundedClasses[$op] = @{ Kind='Alu'; Slots=@(3,2,1,0) } }
 
 # Scalar control code (Group-HexagonPackets -Control). A lone load or store takes slot 0, two loads slots 1 and 0. A branch
 # takes slot 3, so it is its packet's first word: branch offsets count from the packet.
@@ -791,6 +798,7 @@ foreach ($op in 'jump-p') { $script:ControlClasses[$op] = @{ Kind='Jump'; Slots=
 foreach ($op in 'eq','gt','gtu','and','or') { $script:ControlClasses[$op] = @{ Kind='Scalar'; Slots=@(3,2,1,0) } }
 foreach ($op in 'min','max','asl-i','lsr-i') { $script:ControlClasses[$op] = @{ Kind='Scalar'; Slots=@(3,2) } }
 
+$script:RegisterPlans = @{}
 function Get-HexagonStepRegisters {
     # Registers a step reads and writes, from its record's assembly template ('v5', 'r3', 'p0').
     param([Parameter(Mandatory)][hashtable]$Step)
@@ -799,17 +807,29 @@ function Get-HexagonStepRegisters {
     if ($Step.Op -eq 'store') { return [pscustomobject]@{ Reads=@("r$($Step.s)","r$($Step.t)"); Writes=@() } }
     if ($Step.Op -eq 'jump-p') { return [pscustomobject]@{ Reads=@("p$($Step.u)"); Writes=@() } }
     if ($Step.Op -eq 'vload') { return [pscustomobject]@{ Reads=@("r$($Step.s)"); Writes=@("v$($Step.d)") } }
-    $asm = [string]$record.Asm; $split = $asm.IndexOf(' = '); $accumulate = $false
-    if ($asm.IndexOf(' += ') -ge 0) { $split = $asm.IndexOf(' += '); $accumulate = $true }
-    if ($split -lt 0) { throw "No assignment in the template of $($Step.Op)." }
+    # Each template is read once: its operands in order (letter, field, whether written, whether read).
+    $plan = $script:RegisterPlans[$Step.Op]
+    if (-not $plan) {
+        $asm = [string]$record.Asm; $split = $asm.IndexOf(' = '); $accumulate = $false
+        if ($asm.IndexOf(' += ') -ge 0) { $split = $asm.IndexOf(' += '); $accumulate = $true }
+        if ($asm.IndexOf(' -= ') -ge 0) { $split = $asm.IndexOf(' -= '); $accumulate = $true }
+        if ($split -lt 0) { throw "No assignment in the template of $($Step.Op)." }
+        $operands = @(foreach ($m in [regex]::Matches($asm, '([vrpq])\{([a-z])\}(?(?<=r\{[a-z]\})(\.[lh]\b)?)')) {
+            $write = $m.Index -lt $split -and -not $asm.Substring(0, $m.Index).EndsWith('(', [StringComparison]::Ordinal) -and -not $asm.Substring(0, $m.Index).EndsWith('(!', [StringComparison]::Ordinal)   # a condition is read
+            , @($m.Groups[1].Value, $m.Groups[2].Value, $write, (-not $write -or $accumulate -or $m.Groups[3].Success))
+        })
+        $plan = @{ Operands=$operands; Accumulate=$accumulate; EvenD=$record.ContainsKey('AsmEvenD')
+            Named=@(foreach ($m in [regex]::Matches($asm.Substring($split), '\br(\d+)\b')) { 'r' + $m.Groups[1].Value }) }
+        $script:RegisterPlans[$Step.Op] = $plan
+    }
     $reads = [Collections.Generic.List[string]]::new(); $writes = [Collections.Generic.List[string]]::new()
-    foreach ($m in [regex]::Matches($asm, '([vrpq])\{([a-z])\}(?(?<=r\{[a-z]\})(\.[lh]\b)?)')) {
-        $name = $m.Groups[1].Value + $Step[$m.Groups[2].Value]
-        if ($m.Index -lt $split) { $writes.Add($name); if ($accumulate -or $m.Groups[3].Success) { $reads.Add($name) } } else { $reads.Add($name) }
+    foreach ($operand in $plan.Operands) {
+        $name = $operand[0] + $Step[$operand[1]]
+        if ($operand[2]) { $writes.Add($name) }; if ($operand[3]) { $reads.Add($name) }
     }
     # A pair destination v{d1}:{d} writes both registers; a register named in the template itself (r7) is read.
-    if ($record.ContainsKey('AsmEvenD')) { $writes.Add("v$($Step.d + 1)"); $writes.Add("v$($Step.d)"); if ($accumulate) { $reads.Add("v$($Step.d + 1)"); $reads.Add("v$($Step.d)") } }
-    foreach ($m in [regex]::Matches($asm.Substring($split), '\br(\d+)\b')) { $reads.Add('r' + $m.Groups[1].Value) }
+    if ($plan.EvenD) { $writes.Add("v$($Step.d + 1)"); $writes.Add("v$($Step.d)"); if ($plan.Accumulate) { $reads.Add("v$($Step.d + 1)"); $reads.Add("v$($Step.d)") } }
+    foreach ($name in $plan.Named) { $reads.Add($name) }
     [pscustomobject]@{ Reads=$reads.ToArray(); Writes=$writes.ToArray() }
 }
 
@@ -826,63 +846,74 @@ function Group-HexagonPackets {
     $classes = $script:PacketClasses
     if ($RoundedKernels) { $classes = $classes.Clone(); foreach ($op in $script:RoundedClasses.Keys) { $classes[$op] = $script:RoundedClasses[$op] } }
     if ($Control) { $classes = $classes.Clone(); foreach ($op in $script:ControlClasses.Keys) { $classes[$op] = $script:ControlClasses[$op] } }
-    $out = [Collections.Generic.List[hashtable]]::new()
+    # Schedule search only: KOKORO_GAP_EARLY and KOKORO_GAP_LATE override the gaps (2 and 1).
+    [int]$gapEarly = if ($env:KOKORO_GAP_EARLY) { $env:KOKORO_GAP_EARLY } else { 2 }; [int]$gapLate = if ($env:KOKORO_GAP_LATE) { $env:KOKORO_GAP_LATE } else { 1 }
+    $out = [Collections.Generic.List[hashtable]]::new($Steps.Count)
     $run = [Collections.Generic.List[hashtable]]::new()
-    # Slots as the SDK assembler assigns them: most constrained first in program order, vector loads and stores the
-    # lowest free slot, the rest the highest. Returns slot and step per member, or nothing when the packet has no assignment.
-    $assign = {
-        param([object[]]$Members)
-        $free = [Collections.Generic.HashSet[int]]::new([int[]]@(0,1,2,3)); $ordered = [Collections.Generic.List[object]]::new()
-        foreach ($m in ($Members | Sort-Object -Stable { $_.Class.Slots.Count })) {
-            $memory = $m.Class.Kind -in 'VLoad','VStore','Load','Store'
-            $slot = @($m.Class.Slots | Where-Object { $free.Contains($_) } | Sort-Object -Descending:(-not $memory) | Select-Object -First 1)
-            if (-not $slot.Count) { return }
-            [void]$free.Remove($slot[0]); $ordered.Add(@{ Slot=$slot[0]; Step=$m.Step })
-        }
-        , $ordered.ToArray()
-    }
+    $kindCodes = @{ VLoad=0; VStore=1; Shift=2; Mpy=3; Alu=4; Load=5; Store=6; Jump=7; Scalar=8 }
+    # Per packet: its member count, kind counts and members' run indices (four at most).
     $flush = {
-        if (-not $run.Count) { return }
-        $packets = [Collections.Generic.List[object]]::new(); $lastWrite = @{}; $lastVector = @{}; $lastRead = @{}; $lastStore = -1; $lastLoad = -1
-        foreach ($step in $run) {
-            $class = $classes[$step.Op]; $regs = Get-HexagonStepRegisters $step
-            $at = 0
-            $early = $Latency -and $class.Kind -in 'Mpy','Shift'
-            # Schedule search only: KOKORO_GAP_EARLY and KOKORO_GAP_LATE override the gaps (2 and 1).
-            $gapEarly = if ($env:KOKORO_GAP_EARLY) { [int]$env:KOKORO_GAP_EARLY } else { 2 }; $gapLate = if ($env:KOKORO_GAP_LATE) { [int]$env:KOKORO_GAP_LATE } else { 1 }
-            foreach ($r in $regs.Reads) { if ($lastWrite.ContainsKey($r)) {
-                $gap = if ($early -and $r -like 'v*' -and $r -notin $regs.Writes -and $lastVector.ContainsKey($r)) { $gapEarly } elseif ($Latency -and $r -like 'v*' -and $lastVector.ContainsKey($r)) { $gapLate } else { 1 }
-                $at = [Math]::Max($at, $lastWrite[$r] + $gap) } }
+        [int]$n = $run.Count
+        if (-not $n) { return }
+        [int[]]$size = [int[]]::new(2 * $n + 2); [int[]]$tally = [int[]]::new(9 * (2 * $n + 2)); [int[]]$member = [int[]]::new(4 * (2 * $n + 2)); [int]$packets = 0
+        [int[]]$kindOf = [int[]]::new($n); [int[]]$mask = [int[]]::new($n); [int[]]$choices = [int[]]::new($n)
+        $lastWrite = [Collections.Generic.Dictionary[string,int]]::new(); $lastRead = [Collections.Generic.Dictionary[string,int]]::new(); $lastVector = [Collections.Generic.HashSet[string]]::new()
+        [int]$lastStore = -1; [int]$lastLoad = -1; [int]$value = 0
+        [int[]]$slotOf = [int[]]::new($n); [int[]]$trial = [int[]]::new(4)
+        for ([int]$x = 0; $x -lt $n; $x++) {
+            $step = $run[$x]; $class = $classes[$step.Op]; $regs = Get-HexagonStepRegisters $step; [int]$kind = $kindCodes[$class.Kind]
+            $kindOf[$x] = $kind; $choices[$x] = $class.Slots.Count; [int]$bits = 0; foreach ($slot in $class.Slots) { $bits = $bits -bor (1 -shl $slot) }; $mask[$x] = $bits
+            [int]$at = 0; [bool]$early = $Latency -and ($kind -eq 3 -or $kind -eq 2)
+            foreach ($r in $regs.Reads) { if ($lastWrite.TryGetValue($r, [ref]$value)) {
+                [int]$gap = 1
+                if ($Latency -and $r[0] -eq 'v' -and $lastVector.Contains($r)) { $gap = if ($early -and $r -notin $regs.Writes) { $gapEarly } else { $gapLate } }
+                if ($value + $gap -gt $at) { $at = $value + $gap } } }
             foreach ($r in $regs.Writes) {
-                if ($lastWrite.ContainsKey($r)) { $at = [Math]::Max($at, $lastWrite[$r] + 1) }
-                if ($lastRead.ContainsKey($r)) { $at = [Math]::Max($at, $lastRead[$r]) }
+                if ($lastWrite.TryGetValue($r, [ref]$value) -and $value + 1 -gt $at) { $at = $value + 1 }
+                if ($lastRead.TryGetValue($r, [ref]$value) -and $value -gt $at) { $at = $value }
             }
-            if ($class.Kind -in 'VLoad','Load') { $at = [Math]::Max($at, $lastStore + 1) }
-            if ($class.Kind -eq 'Jump') { $at = [Math]::Max($at, $packets.Count - 1) }
-            if ($class.Kind -in 'VStore','Store') { $at = [Math]::Max($at, [Math]::Max($lastStore, $lastLoad) + 1) }
+            if (($kind -eq 0 -or $kind -eq 5) -and $lastStore + 1 -gt $at) { $at = $lastStore + 1 }
+            if ($kind -eq 7 -and $packets - 1 -gt $at) { $at = $packets - 1 }
+            if ($kind -eq 1 -or $kind -eq 6) { if ($lastStore + 1 -gt $at) { $at = $lastStore + 1 }; if ($lastLoad + 1 -gt $at) { $at = $lastLoad + 1 } }
             while ($true) {
-                while ($at -ge $packets.Count) { $packets.Add([Collections.Generic.List[object]]::new()) }
-                $members = @($packets[$at]) + @(@{ Step=$step; Class=$class })
-                $kinds = @($members | ForEach-Object { $_.Class.Kind })
-                $count = { param($k) @($kinds | Where-Object { $_ -eq $k }).Count }
-                $fits = $members.Count -le $MaxInstructions -and (& $count 'VLoad') -le 1 -and (& $count 'VStore') -le 1 -and (& $count 'Shift') -le 1 -and (& $count 'Mpy') -le 1 -and
-                    ((& $count 'Alu') + (& $count 'Shift') + 2 * (& $count 'Mpy')) -le 4
-                if ($fits) { $fits = $null -ne (& $assign $members) }
-                if ($fits) { break }
+                if ($at -ge $packets) { $packets = $at + 1 }
+                [int]$have = $size[$at]; [int]$base = 9 * $at
+                [bool]$fits = $have -lt $MaxInstructions -and ($kind -gt 3 -or $tally[$base + $kind] -eq 0)
+                if ($fits) {
+                    [int]$pipes = $tally[$base + 4] + $tally[$base + 2] + 2 * $tally[$base + 3]
+                    if ($kind -eq 4 -or $kind -eq 2) { $pipes++ } elseif ($kind -eq 3) { $pipes += 2 }
+                    $fits = $pipes -le 4
+                }
+                if ($fits) {
+                    # Slots as the SDK assembler assigns them: most constrained first in program order, vector loads and stores the
+                    # lowest free slot, the rest the highest.
+                    [int]$free = 15; $member[4 * $at + $have] = $x
+                    for ([int]$c = 1; $c -le 4 -and $fits; $c++) {
+                        for ([int]$m = 0; $m -le $have; $m++) {
+                            [int]$y = $member[4 * $at + $m]; if ($choices[$y] -ne $c) { continue }
+                            [int]$open = $mask[$y] -band $free; if (-not $open) { $fits = $false; break }
+                            [int]$ky = $kindOf[$y]; [int]$slot = 0
+                            if ($ky -le 1 -or $ky -eq 5 -or $ky -eq 6) { while (-not ($open -band (1 -shl $slot))) { $slot++ } }
+                            else { $slot = 3; while (-not ($open -band (1 -shl $slot))) { $slot-- } }
+                            $free = $free -bxor (1 -shl $slot); $trial[$m] = $slot
+                        }
+                    }
+                    if ($fits) { for ([int]$m = 0; $m -le $have; $m++) { $slotOf[$member[4 * $at + $m]] = $trial[$m] }; break }
+                }
                 $at++
             }
-            $packets[$at].Add(@{ Step=$step; Class=$class })
-            foreach ($r in $regs.Reads) { $lastRead[$r] = [Math]::Max($(if ($lastRead.ContainsKey($r)) { $lastRead[$r] } else { -1 }), $at) }
-            foreach ($r in $regs.Writes) { $lastWrite[$r] = $at; if ($class.Kind -ne 'Scalar') { $lastVector[$r] = $true } else { [void]$lastVector.Remove($r) } }
-            if ($class.Kind -in 'VStore','Store') { $lastStore = [Math]::Max($lastStore, $at) }
-            if ($class.Kind -in 'VLoad','Load') { $lastLoad = [Math]::Max($lastLoad, $at) }
+            $size[$at]++; $tally[9 * $at + $kind]++
+            foreach ($r in $regs.Reads) { if (-not $lastRead.TryGetValue($r, [ref]$value) -or $at -gt $value) { $lastRead[$r] = $at } }
+            foreach ($r in $regs.Writes) { $lastWrite[$r] = $at; if ($kind -ne 8) { [void]$lastVector.Add($r) } else { [void]$lastVector.Remove($r) } }
+            if (($kind -eq 1 -or $kind -eq 6) -and $at -gt $lastStore) { $lastStore = $at }
+            if (($kind -eq 0 -or $kind -eq 5) -and $at -gt $lastLoad) { $lastLoad = $at }
         }
-        foreach ($packet in $packets) {
-            $slots = & $assign @($packet); $sorted = @($slots | Sort-Object { $_.Slot } -Descending)
-            for ($k = 0; $k -lt $sorted.Count; $k++) {
-                $copy = $sorted[$k].Step.Clone(); if ($k -lt $sorted.Count - 1) { $copy.Pack = 1 }
-                $out.Add($copy)
-            }
+        for ([int]$q = 0; $q -lt $packets; $q++) {
+            [int]$left = $size[$q]
+            for ([int]$slot = 3; $slot -ge 0; $slot--) { for ([int]$m = 0; $m -lt $size[$q]; $m++) {
+                [int]$y = $member[4 * $q + $m]; if ($slotOf[$y] -ne $slot) { continue }
+                $copy = $run[$y].Clone(); $left--; if ($left) { $copy.Pack = 1 }; $out.Add($copy)
+            } }
         }
         $run.Clear()
     }

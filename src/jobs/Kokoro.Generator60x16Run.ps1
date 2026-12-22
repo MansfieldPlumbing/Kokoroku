@@ -562,7 +562,7 @@ function New-KokoroGenerator60x16RunSteps {
             $n=$SpanTiles/10
             . $place Planes (6L*$frontStride); . $place Input (($n+2)*32768L); . $place High (($n+2)*32768L) -Hmx; . $place Low (($n+2)*32768L) -Hmx
             . $place PhaseA ($n*16384L); . $place PhaseB ($n*16384L); . $place Target ((10L*$n+1)*16384); . $place Sum (10L*$n*16384)
-            . $place Weights 786432; . $place Tables 163840
+            . $place Weights 786432; . $place Tables 163840; if($RoundedKernels){ . $place WeightsNext 786432 }
         } elseif($Front){
             # One piece of the span's mean tiles at a time; the three phase pairs' weights resident for the span.
             $n=[math]::Min((& $spanMax 'S0' 'S1'),$frontPieceTiles)
@@ -574,6 +574,7 @@ function New-KokoroGenerator60x16RunSteps {
             # noise_convs over a tile range in batches: har windows (a tile of halo each side), the sum, weights, tables.
             $harTile=if($Channels -eq 256){16384L}else{4096L}; $n=if($Channels -eq 256){& $spanMax 'C0' 'C1'}else{& $spanMax 'G0' 'G1'}
             . $place Planes (6L*$frontStride); . $place Window (($batch+2)*$harTile) -Hmx; . $place WindowLow (($batch+2)*$harTile) -Hmx
+            if($RoundedKernels){ . $place WindowNext (($batch+2)*$harTile) -Hmx; . $place WindowLowNext (($batch+2)*$harTile) -Hmx }
             . $place Sum ([long]$n*$tileBytes); . $place Weights $(if($Channels -eq 256){393216L}else{49152L}); . $place Tables $(if($Channels -eq 256){163840L}else{65536L})
         }
         if($Front -or $sec.Source){ if($frontRegions.Planes+6L*$frontStride -gt 1048576){throw 'Front planes must lie in the first 1 MiB of VTCM.'}; $vtcmBytes=[math]::Max($vtcmBytes,$at) }
@@ -2192,11 +2193,17 @@ function New-KokoroGenerator60x16RunSteps {
         if($d1 -eq $decTiles){ & $fill ($F.High+($n+1)*32768L) 2 0x80008000L; & $fill ($F.Low+($n+1)*32768L) 2 0 }
         & $sync
         $upBatch10=[int][math]::Floor($frontStride/16384)
+        # -RoundedKernels: two weight slots; the next phase's weights are queued as this phase starts, and waited for after it.
+        if($RoundedKernels){ & $dmaQueued 18 $F.Weights 21 ($frontWeightOffset+393216) 786432 }
         for($r=0;$r -lt 10;$r++){
-            & $dma 18 $F.Weights 21 ($frontWeightOffset+393216+$r*786432L) 786432
+            $phaseWeights=$F.Weights
+            if($RoundedKernels){
+                & $dmaWait; if($r%2){ $phaseWeights=$F.WeightsNext }
+                if($r -lt 9){ & $dmaQueued 18 $(if($r%2){$F.Weights}else{$F.WeightsNext}) 21 ($frontWeightOffset+393216+($r+1)*786432L) 786432 }
+            } else { & $dma 18 $F.Weights 21 ($frontWeightOffset+393216+$r*786432L) 786432 }
             for($start=0;$start -lt $n;$start+=$upBatch10){
                 $count=[math]::Min($upBatch10,$n-$start)
-                & $ptr 0 18 ($F.High+32768+$start*32768L); & $ptr 1 18 ($F.Low+32768+$start*32768L); & $ptr 2 18 $F.Weights; & $ptr 3 18 ($F.Tables+16384+12288*$r); & $imm 4 $count; & $ptr 5 18 $F.Planes
+                & $ptr 0 18 ($F.High+32768+$start*32768L); & $ptr 1 18 ($F.Low+32768+$start*32768L); & $ptr 2 18 $phaseWeights; & $ptr 3 18 ($F.Tables+16384+12288*$r); & $imm 4 $count; & $ptr 5 18 $F.Planes
                 & $call $(if($r -lt 5){'body_conv_front10_up_early'}else{'body_conv_front10_up_late'}); & $mark 'HmxConv'; & $sync
                 & $parallel $(if($WeightPlanes -eq 2){"body_combine_conv$sfx"}else{"body_combine_front$sfx"}) @($F.Planes,($(if($r%2){$F.PhaseB}else{$F.PhaseA})+$start*16384L),($F.Tables+139264+1024*$r-1024)) @($true,$true,$false) $count
                 & $mark 'Combine'
@@ -2224,22 +2231,33 @@ function New-KokoroGenerator60x16RunSteps {
         & $dma 18 $F.Tables 22 $frontParameterOffset 65536
         $slots=@($F.Weights,$F.Weights1,$F.Weights2)
         for($c=0;$c -lt 3;$c++){ & $dma 18 $slots[$c] 21 ($frontWeightOffset+49152+$c*393216L) 393216 }
-        $frontEnd=& $label
+        $frontEnd=& $label; $frontRangeStart=$s0
         for($p0=$s0;$p0 -lt $s1;$p0+=$frontPieceTiles){
             if($ValidPcmSpans -and $p0){ & $checkExtent $frontEnd (160*(6*$p0-8)) }
-            & $frontPiece1 $p0 ([math]::Min($s1,$p0+$frontPieceTiles)) $slots
+            & $frontPiece1 $p0 ([math]::Min($s1,$p0+$frontPieceTiles)) $slots $s1
         }
-        $s.Add(@{Op='label';Name=$frontEnd})
+        # Behind the label: a run that ends early waits for what it queued too.
+        $s.Add(@{Op='label';Name=$frontEnd}); & $dmaWait
     }
-    $frontPiece1={param([int]$s0,[int]$s1,[long[]]$slots)
+    # -RoundedKernels: transfers are queued in order. The next piece's input loads into the buffer the leaky ReLU has read, this
+    # piece's source sum loads behind the last piece's store from the same buffer, and one wait before the add covers them.
+    $frontPiece1={param([int]$s0,[int]$s1,[long[]]$slots,[int]$rangeEnd)
+        $queueAhead=$RoundedKernels
         $F=$spanFront; $n=$s1-$s0; $first=[math]::Max(0,$s0-1); $last=[math]::Min($upTiles,$s1+1)
         $t0=6*$s0; $t1=[math]::Min($tiles,6*$s1)
         $pairs=if($s1 -eq $upTiles){[int][math]::Ceiling(($upFrames-32*$s0)/2)}else{16*$n}
-        & $dma 18 ($F.Input+($first-$s0+1)*16384L) 25 ($chainOffset+$first*16384L) (($last-$first)*16384L)
+        if(-not $queueAhead -or $s0 -eq $frontRangeStart){ & $dma 18 ($F.Input+($first-$s0+1)*16384L) 25 ($chainOffset+$first*16384L) (($last-$first)*16384L) }
         & $parallel 'body_leaky_up' @(($F.Input+($first-$s0+1)*16384L),($F.High+($first-$s0+1)*16384L),($F.Low+($first-$s0+1)*16384L)) @($true,$true,$true) (($last-$first)*128) -Strides @(128,128,128)
         if($s0 -eq 0){ & $fillVectors $F.High 128 0x80008000L; & $fillVectors $F.Low 128 0 }
         if($s1 -eq $upTiles){ & $fillVectors ($F.High+($n+1)*16384L) 128 0x80008000L; & $fillVectors ($F.Low+($n+1)*16384L) 128 0 }
         & $sync
+        if($queueAhead){
+            & $dmaQueued 18 $F.Sum $sourceBase ($sourceAt+$t0*8192L) (($t1-$t0)*8192L)
+            if($s1 -lt $rangeEnd){
+                $nextEnd=[math]::Min($rangeEnd,$s1+$frontPieceTiles); $nextFirst=[math]::Max(0,$s1-1); $nextLast=[math]::Min($upTiles,$nextEnd+1)
+                & $dmaQueued 18 ($F.Input+($nextFirst-$s1+1)*16384L) 25 ($chainOffset+$nextFirst*16384L) (($nextLast-$nextFirst)*16384L)
+            }
+        }
         for($c=0;$c -lt 3;$c++){
             for($start=0;$start -lt $n;$start+=$upBatch){
                 $count=[math]::Min($upBatch,$n-$start)
@@ -2265,13 +2283,14 @@ function New-KokoroGenerator60x16RunSteps {
                 $s.Add(@{Op='vand';d=0;s=0;t=30}); $s.Add(@{Op='vand';d=1;s=1;t=31}); $s.Add(@{Op='vor';d=0;s=0;t=1}); $s.Add(@{Op='vstore';s=4;t=0;Offset=0})
             }
         }
+        if($queueAhead){ & $dmaWait }
         if($ExportFrontTensors){ & $sync; & $dma 25 ($upsSlot+$t0*8192L) 18 $F.Target (($t1-$t0)*8192L) }
-        & $dma 18 $F.Sum $sourceBase ($sourceAt+$t0*8192L) (($t1-$t0)*8192L); & $sync
+        if(-not $queueAhead){ & $dma 18 $F.Sum $sourceBase ($sourceAt+$t0*8192L) (($t1-$t0)*8192L) }; & $sync
         if(1 -notin $SuppliedSectionInputs){
             & $parallel 'body_front_add' @($F.Target,$F.Sum,($F.Tables+59392)) @($true,$true,$false) ($t1-$t0) -Strides @(8192,8192,0); & $mark 'Combine'
         }
         if($t1 -eq $tiles){ & $padRows ($F.Sum+($tiles-1-$t0)*8192L) 0x8000 }
-        & $sync; & $dma 25 ($r0Slot+$t0*8192L) 18 $F.Sum (($t1-$t0)*8192L)
+        & $sync; & $(if($queueAhead){$dmaQueued}else{$dma}) 25 ($r0Slot+$t0*8192L) 18 $F.Sum (($t1-$t0)*8192L)
     }
     # noise_convs of the bound source section over its tiles c0 .. c1 - 1, from har in the workspace with a tile of halo
     # each side (zero past either end), in batches; the sum goes to the section's input in the workspace.
@@ -2284,14 +2303,29 @@ function New-KokoroGenerator60x16RunSteps {
         # A windowed har is read at tile - origin, its low plane after the window.
         $harO=& $wsOrigin "Har$Channels" $span.Index; $harPlane=if($workspace["Har$Channels"].Windowed){[long]$workspace["Har$Channels"].WindowTiles}else{[long]$tiles}
         & $wsCheck "Source$Channels.Input" $span.Index 'Write' $c0 $c1
-        & $dma 18 $F.Weights 21 $sec.ConvWeights $(if($Channels -eq 256){393216L}else{49152L}); & $dma 18 $F.Tables 22 $sec.ConvTables $(if($Channels -eq 256){163840L}else{65536L})
+        # -RoundedKernels: two pairs of windows; the next batch's har is queued as this batch starts, and waited for after it.
+        $loadWindows={param([int]$start)
+            $count=[math]::Min($batch,$c1-$start); $first=[math]::Max(0,$start-1); $last=[math]::Min($tiles,$start+$count+1)
+            $pair=if((($start-$c0)/$batch)%2){@($F.WindowNext,$F.WindowLowNext)}else{@($F.Window,$F.WindowLow)}
+            & $dmaQueued 18 ($pair[0]+($first-$start+1)*$harTile) $sec.HarReg ($sec.HarAt+($first-$harO)*$harTile) (($last-$first)*$harTile)
+            & $dmaQueued 18 ($pair[1]+($first-$start+1)*$harTile) $sec.HarReg ($sec.HarAt+$harPlane*$harTile+($first-$harO)*$harTile) (($last-$first)*$harTile) }
+        $loadSource=if($RoundedKernels){$dmaQueued}else{$dma}
+        & $loadSource 18 $F.Weights 21 $sec.ConvWeights $(if($Channels -eq 256){393216L}else{49152L}); & $loadSource 18 $F.Tables 22 $sec.ConvTables $(if($Channels -eq 256){163840L}else{65536L})
+        if($RoundedKernels){ & $loadWindows $c0 }
         for($start=$c0;$start -lt $c1;$start+=$batch){
             $count=[math]::Min($batch,$c1-$start); $first=[math]::Max(0,$start-1); $last=[math]::Min($tiles,$start+$count+1)
-            if($start -eq 0){ & $fillVectors $F.Window ($harTile/128) 0x80008000L; & $fillVectors $F.WindowLow ($harTile/128) 0 }
-            if($start+$count -eq $tiles){ & $fillVectors ($F.Window+($count+1)*$harTile) ($harTile/128) 0x80008000L; & $fillVectors ($F.WindowLow+($count+1)*$harTile) ($harTile/128) 0 }
-            & $dma 18 ($F.Window+($first-$start+1)*$harTile) $sec.HarReg ($sec.HarAt+($first-$harO)*$harTile) (($last-$first)*$harTile)
-            & $dma 18 ($F.WindowLow+($first-$start+1)*$harTile) $sec.HarReg ($sec.HarAt+$harPlane*$harTile+($first-$harO)*$harTile) (($last-$first)*$harTile)
-            & $ptr 0 18 ($F.Window+$harTile); & $ptr 1 18 ($F.WindowLow+$harTile); & $ptr 2 18 $F.Weights; & $ptr 3 18 $F.Tables; & $imm 4 $count; & $ptr 5 18 $F.Planes
+            $windowAt=$F.Window; $windowLowAt=$F.WindowLow
+            if($RoundedKernels){
+                & $dmaWait; if((($start-$c0)/$batch)%2){ $windowAt=$F.WindowNext; $windowLowAt=$F.WindowLowNext }
+                if($start+$batch -lt $c1){ & $loadWindows ($start+$batch) }
+            }
+            if($start -eq 0){ & $fillVectors $windowAt ($harTile/128) 0x80008000L; & $fillVectors $windowLowAt ($harTile/128) 0 }
+            if($start+$count -eq $tiles){ & $fillVectors ($windowAt+($count+1)*$harTile) ($harTile/128) 0x80008000L; & $fillVectors ($windowLowAt+($count+1)*$harTile) ($harTile/128) 0 }
+            if(-not $RoundedKernels){
+            & $dma 18 ($windowAt+($first-$start+1)*$harTile) $sec.HarReg ($sec.HarAt+($first-$harO)*$harTile) (($last-$first)*$harTile)
+            & $dma 18 ($windowLowAt+($first-$start+1)*$harTile) $sec.HarReg ($sec.HarAt+$harPlane*$harTile+($first-$harO)*$harTile) (($last-$first)*$harTile)
+            }
+            & $ptr 0 18 ($windowAt+$harTile); & $ptr 1 18 ($windowLowAt+$harTile); & $ptr 2 18 $F.Weights; & $ptr 3 18 $F.Tables; & $imm 4 $count; & $ptr 5 18 $F.Planes
             & $call $(if($Channels -eq 256){'body_conv_front10_noise'}else{'body_conv_front_noise'}); & $mark 'HmxConv'; & $sync
             & $parallel "body_combine_noise$sfx" @($F.Planes,($F.Sum+($start-$c0)*[long]$tileBytes),($F.Tables+$(if($Channels -eq 256){12288}else{8192}))) @($true,$true,$false) $count
             & $mark 'Combine'
