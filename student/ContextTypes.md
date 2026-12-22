@@ -43,6 +43,32 @@ The pause before who said it, in the middle of 2,782 places: 30 to 90 ms after a
 or ?. It now takes 150 ms, and 100 to 125 ms after a comma. In six novels the rule was not made from, 98 % of what it marks is right and it marks 96 % of what
 is there (Project Dialogism Novel Corpus, marked by hand). That was counted on the rule as first written in Python, not on the port here.
 
+## Commas
+
+A comma is a hint about the phrasing and not an order to stop. What 1,106 readers do at 177,856 commas became the lines of `comma-rules.txt`,
+each with its counts and those of 78 readers left out. The first that fits decides:
+
+| Choice | Rest | What happens |
+| --- | --- | --- |
+| Ignore | none | the comma is taken out before anything is timed: one phrase |
+| Lean | under 40 ms | no stop, and the word before it is held 17 % longer instead of the tables' 80 % |
+| Touch | under 150 ms | |
+| Breathe | 190 to 410 ms | |
+
+Mostly it is how much is said on each side. With 3 words or fewer on both sides half of the commas are skipped, with 4 or more on both 12 %. The
+lone comma in the middle of a sentence is asked about, not the one beside a quotation mark.
+
+**Says how it was said** is the first type that earned its place: *he said, irritably*. After 7 words or more, readers skip the comma before it 69 % of
+the time (278 commas), against 34 % for other short additions. It holds in both halves of the readers, 71 % and 66 %. Readers who skip an ordinary comma still
+hold the word before it by 13 to 20 %, but only by 2 % before this type. The 78 readers left out have 37 such commas, too few to tell.
+
+A partner comma that closes an aside says less than length does. The next word (and, a preposition, a verb) helps a little: how well unheard readers are foretold goes from
+a log loss of 0.480 by length to 0.466, of 0.564 with no rule at all. The rules use it only for *and, or, but*. How much readers differ among themselves is large: the rules explain 0.22 of
+the length of a pause. The readers read old books. On 25 modern stories the rules gave a like mix, but no reader was there to check them.
+
+`Commas` on what the stages return has one `StudentCommaChoice` for each: the choice, the second, by how much, the rule, and the digest of the rules in force.
+Deciding takes 4 to 7 ms a sentence as a script. What a word means (animal, person, thing) could tell an aside from a list. WordNet would be the first source. That is not built.
+
 ## The learned melody
 
 `StudentMelody` is 420 small decision trees for pitch and as many for energy. They ask 30 things about each sound: the contexts of its word and

@@ -3271,6 +3271,8 @@ function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
             for ($i = 0; $i -lt $said.Count; $i++) { if ($said[$i].Value -ceq 'ɾ' -and ($low.IndexOf('t') -lt 0 -or ($written.Count -eq $said.Count -and $written[$i].Value[0] -ceq [char]'d'))) { $chars[$said[$i].Index] = 'd' } }
             [string]::new($chars) }),
         @('-ing, -ed and -es take no stress', { param($w, $p) ($w -cmatch '^[^aeiouAEIOU]*[uU][^aeiou]+(ing|ed|es)$') ? [regex]::Replace($p, '^([^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]*)[əu]([^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]+)ˈ[ɪA]([ŋdz])$', '$1ˈʌ$2ɪ$3') : $p }),
+        @('-ity and -itable are said with uh: charity, irritably', { param($w, $p) ($w -cmatch 'it(y|ies|ive|ively|able|ably|ability|abilities)$' -and $w -cnotmatch '(ev|vis)itable$') ? [regex]::Replace($p, '(?<![ˈˌ])ɪ([ɾt])(?=(i(z)?|ɪv(li)?|ə(bəl|bli))$|əbˈɪl)', 'ə$1') : $p }),
+        @('-able and -ably have no a in them, and a soft t after a vowel: suitable', { param($w, $p) ($w -cmatch '[a-z]{2}ab(le|ly)$') ? [regex]::Replace([regex]::Replace($p, '(?<![ˈˌ])æ(?=b(əl|li)$)', 'ə'), '(?<=[AIOWYiuæɑɔəɛɜɪʊʌᵻ])t(?=əb(əl|li)$)', 'ɾ') : $p }),
         @('a name keeps th and r apart: Kath-er-in', { param($w, $p) ($w -cmatch '^[A-Z].*th[ae]?r') ? [regex]::Replace($p, '(ˈ[æɛɪɑʌ]θ)(ɹ[ɪəi]n)', '$1ə$2') : $p }),
         @('no double l', { param($w, $p) $p.Replace('ll', 'l') }),
         @('no flap before -en', { param($w, $p) ($w -cmatch 'ten') ? $p.Replace('ɾən', 'tən') : $p }),
@@ -4704,6 +4706,10 @@ function Open-StudentContexts([string] $Text) {
 }
 # The contexts of what the front end read: its words as they were written, where each one's sounds are, and its types.
 function Find-StudentContexts([StudentContexts] $Contexts, $Read) {
+    $spoken = Get-StudentWords $Read
+    [pscustomobject]@{ Words = $spoken.Words; From = $spoken.From; To = $spoken.To; Types = $Contexts.Find($spoken.Words, $spoken.Gaps) }
+}
+function Get-StudentWords($Read) {
     $phones = [string]$Read.KokoroPhones; $text = [string]$Read.Written; $words = [Collections.Generic.List[string]]::new(); $gaps = [Collections.Generic.List[string]]::new(); $from = [Collections.Generic.List[int]]::new(); $to = [Collections.Generic.List[int]]::new(); $at = 0
     foreach ($t in $Read.Tokens) {
         if (!$t.Pron -or [string]$t.Word -cnotmatch '[\p{L}\p{N}]') { continue }
@@ -4711,7 +4717,112 @@ function Find-StudentContexts([StudentContexts] $Contexts, $Read) {
         $words.Add($t.SourceStart -ge 0 -and $t.SourceEnd -gt $t.SourceStart -and $t.SourceEnd -le $text.Length ? $text.Substring($t.SourceStart, $t.SourceEnd - $t.SourceStart) : [string]$t.Word)
     }
     $gaps.Add($phones.Substring([Math]::Min($at, $phones.Length)))
-    [pscustomobject]@{ Words = $words.ToArray(); From = $from.ToArray(); To = $to.ToArray(); Types = $Contexts.Find($words.ToArray(), $gaps.ToArray()) }
+    [pscustomobject]@{ Words = $words.ToArray(); Gaps = $gaps.ToArray(); From = $from.ToArray(); To = $to.ToArray() }
+}
+
+# A comma is a hint about the phrasing and not an order to stop. What a reader does at one depends on how much is said on each side
+# of it, how far into the sentence it stands, and what the words after it do. The rules are lines of student/comma-rules.txt, learned
+# from real readers, and the first that fits decides, so there is always a choice. What a word means can be asked about later:
+# another fact is another word in a rule and another line in Facts.
+class StudentCommaRule {
+    [string] $Id
+    [string] $When
+    [int[]] $Least        # before, after, so far
+    [int[]] $Most
+    [string] $Next        # joins: and, or, but and their kind; or empty
+    [bool] $Not
+    [bool] $How
+    [int] $Rest           # ms
+    [bool] $Join          # not even a lean: the words on both sides are one phrase
+    [int[]] $Shares       # of readers, in %: skip it, touch it, breathe
+    [int] $Seen
+}
+# What was decided at one comma, kept as it was decided. Rules is the digest of the rules in force, so that a later change of them does
+# not change what this says.
+class StudentCommaChoice {
+    [int] $Word           # it follows this word
+    [int] $At             # its place in the phones, before any were taken out
+    [string] $Choice      # Ignore, Lean, Touch or Breathe
+    [string] $Second
+    [int] $Margin         # % of readers between the two; below 0 when more of them did the second
+    [int] $Rest
+    [string] $Rule
+    [string] $Rules
+    [string] ToString() { return "$($this.Choice) after word $($this.Word): $($this.Rule), over $($this.Second) by $($this.Margin)%" }
+}
+class StudentCommas {
+    [StudentCommaRule[]] $Rules
+    [string] $Digest
+    [StudentContexts] $Words
+    static [System.Collections.Generic.HashSet[string]] Set([string] $words) { return [System.Collections.Generic.HashSet[string]]::new([string[]]$words.Split(' '), [System.StringComparer]::Ordinal) }
+    [System.Collections.Generic.HashSet[string]] $Joins = [StudentCommas]::Set('and or nor but yet so')
+    [System.Collections.Generic.HashSet[string]] $Persons = [StudentCommas]::Set('he she i they we you it')
+    [System.Collections.Generic.HashSet[string]] $Degrees = [StudentCommas]::Set('more most very rather quite so too somewhat almost half')
+    StudentCommas([string] $text, [string] $digest, [StudentContexts] $words) {
+        $this.Digest = $digest; $this.Words = $words; $found = [System.Collections.Generic.List[StudentCommaRule]]::new()
+        foreach ($line in $text.Split([char]10)) {
+            $part = $line.Trim().Split(' | '); if ($part.Length -lt 7 -or $line.StartsWith('#')) { continue }
+            $rule = [StudentCommaRule]::new(); $rule.Id = $part[0]; $rule.When = $part[1]; $rule.Join = $part[2] -ceq 'join'; $rule.Rest = $rule.Join ? 0 : [int]$part[2]; $rule.Shares = [int[]]$part[3].Split(' '); $rule.Seen = [int]$part[4]; $rule.Least = [int[]]::new(3); $rule.Most = [int[]](99, 99, 99)
+            foreach ($fact in $part[1].Split('; ')) {
+                if ($fact -ceq 'how') { $rule.How = $true; continue }
+                if ($fact.StartsWith('next ')) { $rule.Not = $fact.StartsWith('next not '); $rule.Next = $fact.Substring($rule.Not ? 9 : 5); if ($rule.Next -cne 'and/or/but') { throw "FAIL_COMMA_RULE $line" }; continue }
+                $cut = $fact.LastIndexOf(' '); $which = [Array]::IndexOf([string[]]('before', 'after', 'so far'), $fact.Substring(0, $cut)); if ($which -lt 0) { throw "FAIL_COMMA_RULE $line" }; $ends = $fact.Substring($cut + 1).Split('-'); $rule.Least[$which] = [int]$ends[0]; $rule.Most[$which] = [int]$ends[1]
+            }
+            $found.Add($rule)
+        }
+        $this.Rules = $found.ToArray()
+    }
+    static [bool] Marked([string] $gap) { return $gap.IndexOfAny([char[]]',.;:!?') -ge 0 -or $gap.IndexOf([char]0x2014) -ge 0 -or $gap.IndexOf([char]0x2026) -ge 0 }
+    # Whether the words from here up to the next mark say how something was said: irritably; more composedly.
+    [bool] SaysHow([string[]] $words, [int] $from, [int] $comma, [int] $to) {
+        if ($comma - $from -gt 5) { return $false }; $said = $false; $opens = $false
+        for ($k = $from; $k -lt $comma; $k++) { $w = $words[$k].ToLowerInvariant(); $verb = $this.Words.Verbs.Contains($w); if ($verb) { $said = $true }; if ($k -lt $from + 2 -and ($verb -or $this.Persons.Contains($w))) { $opens = $true } }
+        if (!$said -or !$opens) { return $false }
+        $first = $words[$comma].ToLowerInvariant(); if ($first.Length -gt 4 -and $first.EndsWith('ly')) { return $true }
+        return $this.Degrees.Contains($first) -and $comma + 1 -lt $to -and $words[$comma + 1].Length -gt 4 -and $words[$comma + 1].ToLowerInvariant().EndsWith('ly')
+    }
+    # Gaps[i] is what stands between word i - 1 and word i. Only a comma alone is asked about: one beside a quotation mark is not.
+    [StudentCommaChoice[]] Decide([string[]] $words, [string[]] $gaps) {
+        $made = [System.Collections.Generic.List[StudentCommaChoice]]::new(); $phrase = 0; $sentence = 0
+        for ($i = 1; $i -lt $words.Length; $i++) {
+            if (![StudentCommas]::Marked($gaps[$i])) { continue }
+            if ($gaps[$i].Trim() -ceq ',') {
+                $to = $i + 1; while ($to -lt $words.Length -and ![StudentCommas]::Marked($gaps[$to])) { $to++ }
+                $facts = [int[]](($i - $phrase), ($to - $i), ($i - $sentence)); $links = $this.Joins.Contains($words[$i].ToLowerInvariant()); $how = $this.SaysHow($words, $phrase, $i, $to)
+                foreach ($rule in $this.Rules) {
+                    $fits = (!$rule.How -or $how) -and (!$rule.Next -or $links -ne $rule.Not)
+                    for ($f = 0; $f -lt 3 -and $fits; $f++) { $fits = $facts[$f] -ge $rule.Least[$f] -and $facts[$f] -le $rule.Most[$f] }
+                    if (!$fits) { continue }
+                    $c = [StudentCommaChoice]::new(); $c.Word = $i - 1; $c.Rest = $rule.Rest; $c.Rule = $rule.Id; $c.Rules = $this.Digest; $names = [string[]](($rule.Join ? 'Ignore' : 'Lean'), 'Touch', 'Breathe'); $took = $rule.Rest -le 40 ? 0 : $rule.Rest -lt 150 ? 1 : 2
+                    $c.Choice = $names[$took]; $other = -1; for ($n = 0; $n -lt 3; $n++) { if ($n -ne $took -and ($other -lt 0 -or $rule.Shares[$n] -gt $rule.Shares[$other])) { $other = $n } }
+                    $c.Second = $names[$other]; $c.Margin = $rule.Shares[$took] - $rule.Shares[$other]; $made.Add($c); break
+                }
+            }
+            $phrase = $i; if ($gaps[$i].IndexOfAny([char[]]'.!?') -ge 0) { $sentence = $i }
+        }
+        return $made.ToArray()
+    }
+}
+# Decides the commas of what was read. An ignored one is taken out of the phones before anything is timed, so the word before it does
+# not end a phrase either. The others keep their places, and Set-StudentCommaRests gives them their rest.
+function Read-StudentCommas([StudentCommas] $Commas, $Read) {
+    if (([string]$Read.KokoroPhones).IndexOf([char]44) -lt 0) { return }
+    $spoken = Get-StudentWords $Read; $choices = $Commas.Decide($spoken.Words, $spoken.Gaps); $edits = [Collections.Generic.List[object]]::new(); $phones = [string]$Read.KokoroPhones
+    foreach ($c in $choices) { $c.At = $phones.IndexOf([char]44, $spoken.To[$c.Word] + 1); if ($c.Choice -ceq 'Ignore' -and $phones[$c.At - 1] -ceq [char]32 -and $phones[$c.At + 1] -ceq [char]32) { $edits.Add(@($c.At, 2, '')) } }
+    if ($edits.Count) { Edit-StudentPhones $Read $edits }; $choices
+}
+# Readers who do not stop at a comma still hold the word before it, by 17%. The tables hold it by 80%, as if a phrase ended there. What
+# is too much comes off the longest sounds, the last one first.
+function Set-StudentLean([int[]] $Durations, [int] $From, [int] $To, [double] $Share = 0.65) {
+    $have = 0; for ($i = $From; $i -le $To; $i++) { $have += $Durations[$i] }; $want = [Math]::Max($To - $From + 1, [int][Math]::Round($have * $Share))
+    while ($have -gt $want) { $big = $To; for ($i = $To; $i -ge $From; $i--) { if ($Durations[$i] -gt $Durations[$big]) { $big = $i } }; if ($Durations[$big] -le 1) { break }; $Durations[$big]--; $have-- }
+}
+function Set-StudentCommaRests([object[]] $Choices, [string] $Phones, [int[]] $Durations, $Contexts) {
+    foreach ($c in $Choices) {
+        if ($c.Choice -ceq 'Ignore') { continue }; if ($c.Choice -ceq 'Lean') { Set-StudentLean $Durations ($Contexts.From[$c.Word] + 1) ($Contexts.To[$c.Word] + 1) }; $at = $Phones.IndexOf([char]44, $Contexts.To[$c.Word] + 1)
+        # The spaces beside it hold the ends of the words, so the rest itself is all on the mark.
+        if ($at -ge 0) { $Durations[$at + 1] = [Math]::Max(1, [int][Math]::Round($c.Rest / 25.0)) }
+    }
 }
 
 # LEARNED MELODY
@@ -5875,7 +5986,10 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $decoder = if ($choose.Field -cnotin 'Shipping', 'Split', 'Stock') { Use-KokorokuPart $System "Field:$($choose.Field)" { $d = Open-StudentSmallDecoder (Open-KokorokuKernel $System 'SmallDecoderKernel' 'StudentSmallDecoder') (Open-KokorokuKernel $System 'TextKernel' 'StudentTextOperation') (Read-KokorokuResource $System "Decoder$($choose.Field -ceq 'Streaming' ? 'Balanced' : $choose.Field)"); if ($choose.Field -ceq 'Streaming') { Set-StudentSteadyLevels $d (Read-KokorokuResource $System 'DecoderLevels') }; $d } }
     $styles = Open-KokorokuVoice $System $choose.Voice; & $lap 'Opening'
 
-    $read = $front.Pronounce.Invoke($Text); $phones = [string]$read.KokoroPhones; if (!$read.Complete -or !$phones -or $phones.Length -gt 510) { throw 'FAIL_PHONEMIZER' }; & $lap 'Pronunciation'
+    $read = $front.Pronounce.Invoke($Text)
+    $lists = $choose.Pronunciation -ceq 'Objects' ? (Use-KokorokuPart $System 'Contexts' { Open-StudentContexts ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'ContextTypes'))) }) : $null
+    $commas = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { Read-StudentCommas (Use-KokorokuPart $System 'Commas' { [StudentCommas]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'CommaRules')), $System.Manifest.Resources.CommaRules.SHA256.Substring(0, 12), $lists) }) $read })
+    $phones = [string]$read.KokoroPhones; if (!$read.Complete -or !$phones -or $phones.Length -gt 510) { throw 'FAIL_PHONEMIZER' }; & $lap 'Pronunciation'
     $ours = $choose.Timing -cnotin 'Shipping', 'Stock'; $asks = $choose.Timing -ceq 'Shipping' -or $choose.Pitch -cne 'Stock' -or $choose.Field -cin 'Shipping', 'Split'
     # What this voice's tables can take. Curly quotes are read as straight ones. A dash, a bracket or a trailing off is said as a
     # comma, and a trailing off at the end as a full stop. Read keeps what the front end asked for.
@@ -5898,10 +6012,10 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
     $contexts = $null
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
-    elseif ($ours) { $table = Use-KokorokuPart $System "Timing:$($choose.Timing)" { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts (Use-KokorokuPart $System 'Contexts' { Open-StudentContexts ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'ContextTypes'))) }) $read; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    elseif ($ours) { $table = Use-KokorokuPart $System "Timing:$($choose.Timing)" { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts; if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { Set-StudentTurnTime $questions $phones $durations }
     if ($Hesitations) { Set-StudentHesitations $Hesitations.Asked $Hesitations.Kinds $read $durations $Hesitations.Seen }; & $lap 'Timing'
-    if ($Measure) { return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; Contexts = $contexts } }
+    if ($Measure) { return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; Contexts = $contexts; Commas = $commas } }
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
     else {
         $curves = $kernel::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }
@@ -5916,7 +6030,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
         elseif ($choose.Field -ceq 'Split') { $field = $split.Kernel::Play($tokens, $durations, $split.Kernel::Add($rows, $factors, $split.Rows), $pitch, $energy, $split.Steady, $split.Columns) }
         else { $field = $kernel::Predict($tokens, $durations, $kernel::Encode($rows, $factors, $model.Coefficients), $pitch, $energy, $model.Mean, $model.Scale, $model.Bias, $model.Indices, $model.Weights) }
     & $lap 'Field'
-    [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; F0 = $pitch; N = $energy; Field = $field; Style = $style; Unsupported = $unsupported; Questions = $questions; Contexts = $contexts }
+    [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; F0 = $pitch; N = $energy; Field = $field; Style = $style; Unsupported = $unsupported; Questions = $questions; Contexts = $contexts; Commas = $commas }
 }
 
 # Text to speech with everything that was decided on the way. Without Sound it stops before the generator.

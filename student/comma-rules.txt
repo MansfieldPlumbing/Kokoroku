@@ -1,0 +1,28 @@
+# When a comma is a breath, a touch or nothing, as 1,106 readers of LibriTTS-R do it at 177,856 commas (Helsinki Prosody Corpus text and
+# LibriTTS-R alignments, both CC BY 4.0). The first line that fits decides. See student/ContextTypes.md.
+# before, after: words since the last mark and until the next. so far: words of the sentence before the comma. next: the word after it.
+# id | when | rest in ms | % that skip it, touch it (20 to 150 ms), breathe | commas | the same for readers held back | commas
+# A rest of 40 ms or less is a lean: no stop, but the word before is held a little (17% longer over 13,000 commas readers skipped).
+# join: not even that. Before what says how it was said, readers who skip the comma hold the word 2% longer (327 commas).
+# how: a speaker phrase stands before the comma and what follows says how it was said (he said, irritably). Learned on half of the readers, held back the other half.
+how | how; after 0-4 | join | 72 20 8 | 392 | 71 20 9 | 301
+c01 | after 0-1; so far 0-6 | 0 | 72 15 13 | 9157 | 73 16 11 | 695
+c02 | after 2-2; so far 0-6 | 0 | 55 23 23 | 7367 | 60 22 19 | 474
+c03 | after 3-4; so far 0-3 | 30 | 45 25 30 | 6285 | 44 26 30 | 414
+c04 | before 0-3; after 0-3; so far 7-99 | 50 | 40 26 34 | 9135 | 39 25 36 | 721
+c05 | before 4-99; after 0-2; so far 7-99; next not and/or/but | 60 | 39 22 39 | 8664 | 41 22 38 | 626
+c06 | before 0-7; after 5-99; so far 0-2 | 70 | 38 22 40 | 7420 | 37 23 40 | 573
+c07 | after 3-4; so far 4-6 | 90 | 33 25 43 | 6358 | 37 27 36 | 416
+c08 | before 0-1; after 5-99; so far 6-99 | 90 | 37 19 44 | 3404 | 38 17 44 | 237
+c09 | before 0-3; after 4-4; so far 7-99 | 120 | 31 22 47 | 2763 | 34 23 42 | 198
+c10 | before 4-9; after 3-4; so far 7-99 | 190 | 21 22 56 | 10693 | 21 23 57 | 794
+c11 | before 0-7; after 5-99; so far 3-5 | 190 | 24 20 56 | 16238 | 27 21 52 | 1181
+c12 | before 2-7; after 5-7; so far 6-99 | 250 | 17 17 66 | 19683 | 16 17 67 | 1461
+c13 | before 4-99; after 0-2; so far 7-99; next and/or/but | 260 | 19 17 64 | 1617 | 20 25 56 | 117
+c14 | before 10-99; after 3-4; so far 7-99 | 270 | 15 18 68 | 4613 | 16 16 68 | 361
+c15 | before 8-99; after 5-7; so far 0-11 | 280 | 13 16 72 | 4683 | 15 19 67 | 356
+c16 | before 2-7; after 8-99; so far 6-99 | 300 | 13 12 75 | 24223 | 12 14 74 | 1772
+c17 | before 8-99; after 8-99; so far 0-11 | 330 | 9 10 81 | 7943 | 11 13 76 | 588
+c18 | before 8-99; after 5-8; so far 12-99 | 340 | 7 10 82 | 12929 | 7 10 82 | 934
+c19 | before 8-12; after 9-99; so far 12-99 | 370 | 5 7 88 | 7620 | 4 9 86 | 559
+c20 | before 13-99; after 9-99; so far 12-99 | 410 | 3 5 92 | 7061 | 5 6 89 | 555

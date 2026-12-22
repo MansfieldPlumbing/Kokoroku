@@ -211,6 +211,8 @@
             Source = 'Decision trees fitted to the original Heart reading stretches of 14 novels. See student/ContextTypes.md' }
         ContextTypes = @{ Pack = $true; In = 'Repository'; File = 'student/context-types.txt'; Kind = 'Relationship'; SHA256 = 'CCAE398B0147B616957F2901ED3B4CB5E1620DD5C10BC6CE129BC336BDA7157D'
             Source = 'Small words from the Helsinki Prosody Corpus (CC BY 4.0), reporting verbs counted in the Project Dialogism Novel Corpus' }
+        CommaRules = @{ Pack = $true; In = 'Repository'; File = 'student/comma-rules.txt'; Kind = 'Relationship'; SHA256 = '6C66E585096122105503FE69B876DC3EF9FF1696316E979001AF92FB7F07FD53'
+            Source = 'What readers of LibriTTS-R do at commas (Helsinki Prosody Corpus and LibriTTS-R alignments, CC BY 4.0). See student/ContextTypes.md' }
         PassageClues = @{ Pack = $true; In = 'Repository'; File = 'student/passage-clues.txt'; Kind = 'Relationship'; SHA256 = 'CFCA0192E7578034997DE0E9394F43ADA1DBA22EE8234DCD9B6AA464D57F851A'
             Source = 'Words that point to one meaning of bass, bow and lead'
             Producer = 'student/Learn-PassageClues.ps1' }
