@@ -3271,6 +3271,7 @@ function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
             for ($i = 0; $i -lt $said.Count; $i++) { if ($said[$i].Value -ceq 'ɾ' -and ($low.IndexOf('t') -lt 0 -or ($written.Count -eq $said.Count -and $written[$i].Value[0] -ceq [char]'d'))) { $chars[$said[$i].Index] = 'd' } }
             [string]::new($chars) }),
         @('-ing, -ed and -es take no stress', { param($w, $p) ($w -cmatch '^[^aeiouAEIOU]*[uU][^aeiou]+(ing|ed|es)$') ? [regex]::Replace($p, '^([^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]*)[əu]([^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]+)ˈ[ɪA]([ŋdz])$', '$1ˈʌ$2ɪ$3') : $p }),
+        @('a name keeps th and r apart: Kath-er-in', { param($w, $p) ($w -cmatch '^[A-Z].*th[ae]?r') ? [regex]::Replace($p, '(ˈ[æɛɪɑʌ]θ)(ɹ[ɪəi]n)', '$1ə$2') : $p }),
         @('no double l', { param($w, $p) $p.Replace('ll', 'l') }),
         @('no flap before -en', { param($w, $p) ($w -cmatch 'ten') ? $p.Replace('ɾən', 'tən') : $p }),
         @('un- keeps its vowel', { param($w, $p) $low = $w.ToLowerInvariant(); ($low -cmatch '^un[a-z]{3,}$' -and $low -cnotin 'unless', 'until' -and $p.StartsWith('ən') -and $Lexicon::Find($low.Substring(2)) -ge 0) ? 'ʌ' + $p.Substring(1) : $p }.GetNewClosure()))
@@ -4601,7 +4602,7 @@ function Open-StudentPhrases($Frontend, [type] $Lexicon) {
 
 # What stands around a word, and what that makes of it. The same word is said another way when it ends a phrase, reports who spoke,
 # or was said a moment ago. A word carries any number of these, one bit each, so a text is a column of numbers that can be counted,
-# compared and turned. How each is said is not here: it was learned, and is in student/context-types.csv with its evidence.
+# compared and turned. How each is said is not here: it was learned, and is in student/ContextTypes.md with its evidence.
 [Flags()] enum StudentContext {
     None = 0
     Opens = 1             # first word of a sentence
@@ -4711,6 +4712,250 @@ function Find-StudentContexts([StudentContexts] $Contexts, $Read) {
     }
     $gaps.Add($phones.Substring([Math]::Min($at, $phones.Length)))
     [pscustomobject]@{ Words = $words.ToArray(); From = $from.ToArray(); To = $to.ToArray(); Types = $Contexts.Find($words.ToArray(), $gaps.ToArray()) }
+}
+
+# LEARNED MELODY
+# How the voice moves, from what stands around each sound. Small decision trees, learned from how Heart herself says thousands of
+# lines of novels, ask about the contexts of the word (StudentContext), where the sound is in its phrase and sentence, and which
+# sounds are next to it. The answers add up to pitch in semitones from her own middle, and to energy. Nothing is averaged
+# over a passage, so what is asked about is known as soon as the sentence is.
+class StudentMelody {
+    [int] $Trees
+    [int] $Nodes
+    [byte[]] $Feature      # 255 where a tree ends
+    [byte[]] $Most         # go left up to this value, right above it
+    [int] $Answers         # values a leaf holds: one for each quarter of a sound
+    [float[]] $Value
+    [float[]] $Middle
+
+    # Each sound's class by symbol: its number, its kind, and whether it is a vowel or has no voice.
+    static [string] Symbols() { return 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻbdfhjklmnpstvwzðɡŋɹɾʃʒʤʧθ' }
+    static [int] Vowels() { return 23 }
+    static [int] Kind([int] $c) {
+        if ('AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf([char]$c) -ge 0) { return 1 }
+        if ('mnŋ'.IndexOf([char]$c) -ge 0) { return 2 }
+        if ('lɹwj'.IndexOf([char]$c) -ge 0) { return 3 }
+        if ('bdɡɾ'.IndexOf([char]$c) -ge 0) { return 4 }
+        if ('vzðʒʤ'.IndexOf([char]$c) -ge 0) { return 5 }
+        if ('ptk'.IndexOf([char]$c) -ge 0) { return 6 }
+        if ('fθsʃʧh'.IndexOf([char]$c) -ge 0) { return 7 }
+        return 0
+    }
+    static [bool] IsStress([int] $c) { return $c -eq 0x2C8 -or $c -eq 0x2CC }
+    static [int] Role([int] $types) {
+        if (($types -band 1024) -ne 0) { return 1 }
+        if (($types -band 256) -ne 0) { return 2 }
+        if (($types -band 512) -ne 0) { return 3 }
+        return 4
+    }
+    static [int] Width() { return 30 }
+    # A row for each sound: 29 answers, then room for the sound's length. Where a sound is not one of the voice's, -1.
+    static [int[]] Ask([string] $phones, [int[]] $from, [int[]] $to, [int[]] $types) {
+        [int] $n = $phones.Length
+        [int] $words = $from.Length
+        [int] $width = [StudentMelody]::Width()
+        [int[]] $rows = [int[]]::new($n * $width)
+        [Array]::Fill[int]($rows, -1)
+        [int[]] $syllables = [int[]]::new($n + 1)
+        [int[]] $beats = [int[]]::new($n + 1)
+        [int[]] $stress = [int[]]::new($n)
+        [string] $symbols = [StudentMelody]::Symbols()
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            if ($i -gt 0) { if ([int]$phones[$i - 1] -eq 0x2C8) { $stress[$i] = 2 } elseif ([int]$phones[$i - 1] -eq 0x2CC) { $stress[$i] = 1 } }
+            [int] $number = $symbols.IndexOf($phones[$i])
+            $syllables[$i + 1] = $syllables[$i]
+            if ($number -ge 0 -and $number -lt [StudentMelody]::Vowels()) { $syllables[$i + 1]++ }
+            $beats[$i + 1] = $beats[$i]
+            if ($stress[$i] -eq 2) { $beats[$i + 1]++ }
+        }
+        [int[]] $marks = [int[]]::new($words + 1)
+        for ([int] $w = 0; $w -le $words; $w++) {
+            [int] $a = 0
+            if ($w -gt 0) { $a = $to[$w - 1] + 1 }
+            [int] $b = $n
+            if ($w -lt $words) { $b = $from[$w] }
+            for ([int] $i = $a; $i -lt $b; $i++) {
+                [int] $c = [int]$phones[$i]
+                [int] $m = 0
+                if ($c -eq 44) { $m = 1 } elseif ($c -eq 59 -or $c -eq 58) { $m = 2 } elseif ($c -eq 46) { $m = 3 } elseif ($c -eq 33) { $m = 4 } elseif ($c -eq 63) { $m = 5 }
+                if ($m -gt $marks[$w]) { $marks[$w] = $m }
+            }
+        }
+        $marks[0] = 6
+        if ($marks[$words] -eq 0) { $marks[$words] = 3 }
+        [int[]] $phraseFrom = [int[]]::new($words)
+        [int[]] $phraseTo = [int[]]::new($words)
+        [int[]] $sentenceFrom = [int[]]::new($words)
+        [int[]] $sentenceTo = [int[]]::new($words)
+        [int[]] $sentence = [int[]]::new($words)
+        for ([int] $w = 0; $w -lt $words; $w++) {
+            if ($w -eq 0) { $sentence[0] = 1; continue }
+            [bool] $new = $marks[$w] -ge 3 -and ($types[$w - 1] -band 128) -eq 0
+            $sentenceFrom[$w] = $sentenceFrom[$w - 1]
+            $sentence[$w] = $sentence[$w - 1]
+            if ($new) { $sentenceFrom[$w] = $w; $sentence[$w]++ }
+            $phraseFrom[$w] = $phraseFrom[$w - 1]
+            if ($marks[$w] -ne 0 -or (($types[$w] -bxor $types[$w - 1]) -band 8192) -ne 0) { $phraseFrom[$w] = $w }
+        }
+        for ([int] $w = $words - 1; $w -ge 0; $w--) {
+            $phraseTo[$w] = $w
+            $sentenceTo[$w] = $w
+            if ($w + 1 -lt $words) {
+                if ($phraseFrom[$w + 1] -ne $w + 1) { $phraseTo[$w] = $phraseTo[$w + 1] }
+                if ($sentenceFrom[$w + 1] -ne $w + 1) { $sentenceTo[$w] = $sentenceTo[$w + 1] }
+            }
+        }
+        for ([int] $w = 0; $w -lt $words; $w++) {
+            [int] $a = $from[$w]
+            [int] $b = $to[$w] + 1
+            [int] $type = $types[$w]
+            [int] $pa = $from[$phraseFrom[$w]]
+            [int] $pb = $to[$phraseTo[$w]] + 1
+            [int] $leads = 0
+            for ([int] $z = $w; $z -le $phraseTo[$w]; $z++) { if (($types[$z] -band 128) -ne 0) { $leads = 1 } }
+            for ([int] $i = $a; $i -lt $b; $i++) {
+                [int] $number = $symbols.IndexOf($phones[$i])
+                if ($number -lt 0) { continue }
+                [int] $o = $i * $width
+                $rows[$o] = $number + 1
+                [int] $before = 32
+                if ($i -gt 0 -and ![StudentMelody]::IsStress([int]$phones[$i - 1])) { $before = [int]$phones[$i - 1] } elseif ($i -gt 1) { $before = [int]$phones[$i - 2] }
+                [int] $after = 32
+                for ([int] $z = $i + 1; $z -lt $n -and $z -lt $i + 4; $z++) { if (![StudentMelody]::IsStress([int]$phones[$z])) { $after = [int]$phones[$z]; break } }
+                $rows[$o + 1] = [StudentMelody]::Kind($before)
+                $rows[$o + 2] = [StudentMelody]::Kind($after)
+                $rows[$o + 3] = $stress[$i]
+                $rows[$o + 4] = [StudentMelody]::Role($type)
+                $rows[$o + 5] = 0
+                if ($phraseTo[$w] -ne $w) { $rows[$o + 5] = [StudentMelody]::Role($types[$w + 1]) }
+                $rows[$o + 6] = 0
+                if ($phraseFrom[$w] -ne $w) { $rows[$o + 6] = [StudentMelody]::Role($types[$w - 1]) }
+                $rows[$o + 7] = [Math]::Min(15, $syllables[$i + 1] - $syllables[$pa])
+                $rows[$o + 8] = [Math]::Min(15, $syllables[$pb] - $syllables[$i])
+                $rows[$o + 9] = $marks[$phraseTo[$w] + 1]
+                $rows[$o + 10] = $marks[$phraseFrom[$w]]
+                $rows[$o + 11] = [Math]::Min(5, $syllables[$i + 1] - $syllables[$a])
+                $rows[$o + 12] = [Math]::Min(5, $syllables[$b] - $syllables[$i])
+                $rows[$o + 13] = [Math]::Min(6, $syllables[$b] - $syllables[$a])
+                $rows[$o + 14] = [Math]::Min(15, ($syllables[$pb] - $syllables[$pa]) -shr 1)
+                $rows[$o + 15] = [Math]::Min(15, ($syllables[$to[$sentenceTo[$w]] + 1] - $syllables[$i]) -shr 1)
+                $rows[$o + 16] = [Math]::Min(7, $beats[$pb] - $beats[$i + 1])
+                $rows[$o + 17] = ($type -shr 13) -band 1
+                $rows[$o + 18] = 0
+                if (($type -band 256) -ne 0) { $rows[$o + 18] = 1 } elseif (($type -band 512) -ne 0) { $rows[$o + 18] = 2 }
+                $rows[$o + 19] = ($type -shr 11) -band 1
+                $rows[$o + 20] = [Math]::Min(4, $sentence[$w])
+                $rows[$o + 21] = ($type -shr 14) -band 1
+                $rows[$o + 22] = ($type -shr 12) -band 1
+                $rows[$o + 23] = $leads
+                $rows[$o + 24] = ($type -shr 10) -band 1
+                $rows[$o + 25] = 0
+                if ($w + 1 -lt $words) { $rows[$o + 25] = ($types[$w + 1] -shr 10) -band 1 }
+                $rows[$o + 26] = 0
+                if ($i -eq $a) { $rows[$o + 26]++ }
+                if ($i -eq $b - 1) { $rows[$o + 26] += 2 }
+                $rows[$o + 27] = [Math]::Min(15, ($syllables[$i + 1] - $syllables[$from[$sentenceFrom[$w]]]) -shr 1)
+                $rows[$o + 28] = [Math]::Min(7, $beats[$i + 1] - $beats[$pa])
+                $rows[$o + 29] = 0
+            }
+        }
+        return $rows
+    }
+    [int] Read([byte[]] $bytes, [int] $at) {
+        $this.Trees = [BitConverter]::ToInt32($bytes, $at)
+        $this.Nodes = [BitConverter]::ToInt32($bytes, $at + 4)
+        $this.Answers = [BitConverter]::ToInt32($bytes, $at + 8)
+        [float] $step = [BitConverter]::ToSingle($bytes, $at + 12)
+        [int] $count = $this.Trees * $this.Nodes
+        [int] $from = $at + 16
+        $this.Middle = [float[]]::new($this.Answers)
+        for ([int] $i = 0; $i -lt $this.Answers; $i++) { $this.Middle[$i] = [BitConverter]::ToSingle($bytes, $from + 4 * $i) }
+        $from += 4 * $this.Answers
+        $this.Feature = [byte[]]::new($count)
+        $this.Most = [byte[]]::new($count)
+        $this.Value = [float[]]::new($count * $this.Answers)
+        [Array]::Copy($bytes, $from, $this.Feature, 0, $count)
+        [Array]::Copy($bytes, $from + $count, $this.Most, 0, $count)
+        $from += 2 * $count
+        for ([int] $i = 0; $i -lt $this.Value.Length; $i++) { $this.Value[$i] = $step * [BitConverter]::ToInt16($bytes, $from + 2 * $i) }
+        return $from + 2 * $this.Value.Length
+    }
+    [void] Say([int[]] $rows, [int] $row, [float[]] $out, [int] $to) {
+        [int] $many = $this.Answers
+        for ([int] $k = 0; $k -lt $many; $k++) { $out[$to + $k] = $this.Middle[$k] }
+        [int] $base = 0
+        for ([int] $t = 0; $t -lt $this.Trees; $t++) {
+            [int] $p = 0
+            [int] $f = $this.Feature[$base]
+            while ($f -ne 255) {
+                if ($rows[$row + $f] -gt $this.Most[$base + $p]) { $p = 2 * $p + 2 } else { $p = 2 * $p + 1 }
+                $f = $this.Feature[$base + $p]
+            }
+            [int] $leaf = ($base + $p) * $many
+            for ([int] $k = 0; $k -lt $many; $k++) { $out[$to + $k] += $this.Value[$leaf + $k] }
+            $base += $this.Nodes
+        }
+    }
+    # Four values to a sound, one for each quarter. Voiced sounds only when voiced is true; the rest are NaN.
+    [float[]] Quarters([int[]] $rows, [int[]] $durations, [bool] $voiced) {
+        [int] $width = [StudentMelody]::Width()
+        [int] $n = [int]($rows.Length / $width)
+        [float[]] $out = [float[]]::new(4 * $n)
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            [int] $o = $i * $width
+            [int] $kind = 0
+            if ($rows[$o] -gt 0) { $kind = [StudentMelody]::Kind([int][StudentMelody]::Symbols()[$rows[$o] - 1]) }
+            if ($rows[$o] -lt 0 -or ($voiced -and $kind -ge 6)) { for ([int] $q = 0; $q -lt 4; $q++) { $out[4 * $i + $q] = [float]::NaN }; continue }
+            $rows[$o + 29] = [Math]::Min(15, $durations[$i + 1])
+            $this.Say($rows, $o, $out, 4 * $i)
+        }
+        return $out
+    }
+    # A curve through the quarters, a value a tick of 1/80 s. Between them it is straight, before the first and after the last level.
+    static [float[]] Curve([float[]] $quarters, [int[]] $durations, [int] $ticks) {
+        [float[]] $out = [float[]]::new($ticks)
+        [Array]::Fill[float]($out, [float]::NaN)
+        [double] $lastAt = -1
+        [double] $last = 0
+        [int] $at = 2 * $durations[0]
+        [int] $n = [int]($quarters.Length / 4)
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            [int] $long = 2 * $durations[$i + 1]
+            for ([int] $q = 0; $q -lt 4; $q++) {
+                [float] $v = $quarters[4 * $i + $q]
+                if ([float]::IsNaN($v)) { continue }
+                [double] $here = $at + ($q + 0.5) * $long / 4.0 - 0.5
+                [int] $a = [Math]::Max(0, [int][Math]::Ceiling($lastAt))
+                for ([int] $t = $a; $t -le $here -and $t -lt $ticks; $t++) {
+                    if ($lastAt -lt 0) { $out[$t] = $v } else { $out[$t] = [float]($last + ($v - $last) * ($t - $lastAt) / ($here - $lastAt)) }
+                }
+                $lastAt = $here
+                $last = $v
+            }
+            $at += $long
+        }
+        if ($lastAt -ge 0) { for ([int] $t = [Math]::Max(0, [int][Math]::Ceiling($lastAt)); $t -lt $ticks; $t++) { $out[$t] = [float]$last } }
+        return $out
+    }
+}
+# END LEARNED MELODY
+
+function Open-StudentMelody($System) {
+    $type = Open-KokorokuKernel $System 'MelodyKernel' 'StudentMelody'; $bytes = Read-KokorokuResource $System 'Melody'
+    if ([Text.Encoding]::ASCII.GetString($bytes, 0, 4) -cne 'MEL1') { throw 'FAIL_MELODY' }
+    $pitch = $type::new(); $at = $pitch.Read($bytes, 8); $energy = $type::new(); $null = $energy.Read($bytes, $at)
+    [pscustomobject]@{ Kernel = $type; Middle = [BitConverter]::ToSingle($bytes, 4); Pitch = $pitch; Energy = $energy }
+}
+# Puts the learned melody where the voice is on, and its energy on the sounds. Which ticks are voiced, and the marks between
+# words, stay as they were. What was learned is what she does on average, so it moves less than she does; Range widens it.
+function Set-StudentMelody($Melody, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy, [double] $Range = 1) {
+    if (!$Contexts.From.Count) { return }
+    $rows = $Melody.Kernel::Ask($Phones, $Contexts.From, $Contexts.To, $Contexts.Types)
+    $semitones = $Melody.Kernel::Curve($Melody.Pitch.Quarters($rows, $Durations, $true), $Durations, $Pitch.Length)
+    $level = $Melody.Kernel::Curve($Melody.Energy.Quarters($rows, $Durations, $false), $Durations, $Pitch.Length)
+    for ($t = 0; $t -lt $Pitch.Length; $t++) { if ($Pitch[$t] -ge 40 -and ![float]::IsNaN($semitones[$t])) { $Pitch[$t] = $Melody.Middle * [Math]::Pow(2, $Range * $semitones[$t] / 12) } }
+    $width = $Melody.Kernel::Width(); $at = 2 * $Durations[0]
+    for ($i = 0; $i -lt $Phones.Length; $i++) { $end = $at + 2 * $Durations[$i + 1]; if ($rows[$i * $width] -gt 0) { for ($t = $at; $t -lt $end; $t++) { $Energy[$t] = $level[$t] } }; $at = $end }
 }
 
 # How long the voice rests between words, in ticks of 25 ms, where its timing tables are too short. They were learned from single
@@ -5663,6 +5908,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
         $ticks = [int]($curves.Length / 2); $pitch = [float[]]::new($ticks); $energy = [float[]]::new($ticks); [Array]::Copy($curves, 0, $pitch, 0, $ticks); [Array]::Copy($curves, $ticks, $energy, 0, $ticks)
     }
     if ($choose.Pitch -ceq 'Steady') { $pitch = $split.Kernel::Smooth($pitch) }
+    if ($choose.Pitch -cin 'Learned', 'Lively' -and $contexts) { Set-StudentMelody (Use-KokorokuPart $System 'OpenMelody' { Open-StudentMelody $System }) $contexts $phones $durations $pitch $energy $System.Manifest.Stages.Pitch[$choose.Pitch].Range }
     if ($questions) { Set-StudentRises $questions $phones $durations $pitch $energy }
     if ($Hesitations) { Set-StudentClimbs $Hesitations.Asked.Where({ $_.At -ge 0 -and !$Hesitations.Done.Contains($_) }) $durations $pitch $energy; foreach ($h in $Hesitations.Asked) { if ($h.At -ge 0) { $null = $Hesitations.Done.Add($h) } } }; & $lap 'Pitch'
     if ($decoder) { $field = Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy }

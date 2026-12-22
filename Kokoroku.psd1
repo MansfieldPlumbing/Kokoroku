@@ -50,6 +50,12 @@
             Steady = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'The same curve without its tick-to-tick jitter. The ear heard no flutter in two blind clips.'
                 Open = '3 to 6 semitones from stock on six sentences' }
+            Learned = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody'); Range = 1.0
+                About = 'Pitch and energy from the contexts of each word, learned from how the original Heart reads. Needs Pronunciation Objects.'
+                Open = 'Not judged by ear yet' }
+            Lively = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody'); Range = 1.3
+                About = 'As Learned, with as wide a range as hers.'
+                Open = 'Not judged by ear yet' }
             Stock = @{ Status = 'Reference'; Needs = @('StockCheckpoint', 'StockConfig', 'StockList', 'StockKernel')
                 About = 'Pitch and energy of the original model for whatever timing it is given.'
                 Open = 'As Timing Stock' }
@@ -198,6 +204,11 @@
         NameBook = @{ Pack = $true; In = 'Repository'; File = 'student/names.txt'; Kind = 'Relationship'; SHA256 = 'ECA500BBC3828EE2B1A8654B391A7B7EEE7482E5E40FF07625B404FA7173A70A'
             Source = 'Moby word lists, public domain. A star marks a name that is also an ordinary word'
             Producer = 'student/Read-NameBook.ps1' }
+        MelodyKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentMelody.dll'; Kind = 'Realization'; SHA256 = '9B7F609F8FB11F17A829C1E961F444B136F5C2C5BF15AEDEF23F8A6DEE35E24E'
+            Source = 'StudentMelody in Kokoroku.ps1, compiled by PSC'
+            Producer = 'student/Build-StudentAcousticField.ps1' }
+        Melody = @{ Pack = $true; In = 'Repository'; File = 'student/melody/heart.bin'; Kind = 'Relationship'; SHA256 = 'B1F87FD5C65C27EA33408E429101FACA57B47A897DD1E6AA57FB97F7C82C9473'
+            Source = 'Decision trees fitted to the original Heart reading stretches of 14 novels. See student/ContextTypes.md' }
         ContextTypes = @{ Pack = $true; In = 'Repository'; File = 'student/context-types.txt'; Kind = 'Relationship'; SHA256 = 'CCAE398B0147B616957F2901ED3B4CB5E1620DD5C10BC6CE129BC336BDA7157D'
             Source = 'Small words from the Helsinki Prosody Corpus (CC BY 4.0), reporting verbs counted in the Project Dialogism Novel Corpus' }
         PassageClues = @{ Pack = $true; In = 'Repository'; File = 'student/passage-clues.txt'; Kind = 'Relationship'; SHA256 = 'CFCA0192E7578034997DE0E9394F43ADA1DBA22EE8234DCD9B6AA464D57F851A'

@@ -32,3 +32,4 @@
 /assets/** binary
 /student/heart-generator-sites.txt text eol=lf
 /student/context-types.* text eol=lf
+/student/melody/*.bin binary
