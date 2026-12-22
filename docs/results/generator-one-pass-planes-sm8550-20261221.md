@@ -239,6 +239,26 @@ the phone did.
 
 It stays off the phone until the hang is explained. Then the fill runs alone first, before any generator.
 
+## Two halfword multiplies fit in one packet, 2026-12-21
+
+`vmpy(Vu.h,Vv.h):<<1:rnd:sat` takes one multiply unit on this phone, not two. The V73 HVX manual disagrees with itself:
+Table 5-1 lists halfword multiplies under both units, and the instruction's own page (178) says one. The phone settles it.
+Two of them ran in one packet with a shift and an add, with an add and a load, and with an add and a store: 24 inputs
+each, extremes included, **every byte exact** against the manual's formula. One thread, nothing else on the DSP. This also
+explains the 180 production packets thought to ask for five units: counted this way, they are legal.
+
+**The fill's floor falls from 13 packets a row pair to 11.** Six of its thirteen multiplies are this form. PSC's scheduler
+finds 12, or **12.6 over a tile's 64 row pairs**, against 14.7 with the old rule and about 17 in the generator. The search
+needed about 1,500 attempts per interval; 40 stopped at 14. Not run on the phone.
+
+## A limit on the wait loops, 2026-12-21
+
+`-SpinLimitMs` (off by default) stops a thread that waits too long for the matrix lock or its neighbor. Every thread
+then leaves its program and the job returns `0x5350cccc` instead of 1. On the 8-tile build with a 1-second limit: 9 runs,
+PCM `44064819`, 81.02 ms, in one session (79.55 and 79.59 ms without it, in earlier sessions). The give-up path is tested
+in simulation only: the emitted wait code with lost progress updates, 144 of 144 cases left cleanly. A thread stuck
+inside a kernel is not covered.
+
 ## Next
 
 - **256-channel section:** the 8-tile blocks in the document stream, then the story chapter end to end.
