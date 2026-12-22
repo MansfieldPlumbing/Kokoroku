@@ -34,3 +34,4 @@
 /student/context-types.* text eol=lf
 /student/melody/*.bin binary
 /student/comma-rules.txt text eol=lf
+/student/breath-rules.txt text eol=lf

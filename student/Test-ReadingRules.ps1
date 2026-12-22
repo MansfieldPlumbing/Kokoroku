@@ -47,9 +47,14 @@ foreach ($case in @(
         @('The dog, a Labrador, barked.', 'dog:Lean Labrador:Lean'), @('The dog, frightened by thunder, barked.', 'dog:Lean thunder:Lean'), @('He bought carrots, potatoes and onions.', 'carrots:Lean'), @('He left, but she stayed.', 'left:Lean'),
         @('When the rain finally stopped, we walked home along the river, and nobody said anything until we reached the gate.', 'stopped:Breathe river:Breathe'))) { $got = & $comma $case[0]; Assert-Case "commas of '$($case[0])'" ($got.Contains($case[1])) $got }
 $null = & $comma 'When the rain finally stopped, we walked home along the river, and nobody said anything until we reached the gate.'; $c = $heard.Commas[1]
-Assert-Case 'a breath is as long as its rule says, and the choice names the rule' ($heard.Durations[$heard.Phones.IndexOf(',', $heard.Contexts.To[$c.Word]) + 1] -eq 12 -and $c.Rest -eq 300 -and $c.Second -ceq 'Lean' -and $c.Rule -ceq 'c16' -and $system.Manifest.Resources.CommaRules.SHA256.StartsWith($c.Rules)) "$c"
+Assert-Case 'a breath is as long as its rule says, and the choice names the rule' (($heard.Durations[($at = $heard.Phones.IndexOf(',', $heard.Contexts.To[$c.Word]))..($at + 2)] | Measure-Object -Sum).Sum -eq 12 -and $c.Rest -eq 300 -and $c.Second -ceq 'Lean' -and $c.Rule -ceq 'c16' -and $system.Manifest.Resources.CommaRules.SHA256.StartsWith($c.Rules)) "$c"
 $null = & $comma 'He said, irritably.'; Assert-Case 'an ignored comma leaves the phones' (!$heard.Phones.Contains(',')) $heard.Phones
 $null = & $comma "${o}I'm ready,$q said Tom."; Assert-Case 'a comma beside a quotation mark is not asked about' (!$heard.Commas) $heard.Phones
+# Breaths where nothing is written, also learned from readers. A short run has none, and what was written stays.
+foreach ($case in @(@('It was a theory that nobody questioned until the war was over and the men came home.', 'questioned over'), @('The gas you need to survive is a byproduct.', ''), @("Why don't you come in?", ''), @('You will take cold out there.', ''))) {
+    $null = & $comma $case[0]; $got = @($heard.Commas.ForEach({ $heard.Contexts.Words[$_.Word] })) -join ' '; Assert-Case "breaths of '$($case[0])'" ($got -ceq $case[1]) $got }
+$null = & $comma 'It was a theory that nobody questioned until the war was over and the men came home.'; $c = $heard.Commas[0]
+Assert-Case 'a breath says what it was chosen over, and why' ($c.Choice -ceq 'Breathe' -and $c.Second -ceq 'Run on' -and $c.Rule -ceq 'before until' -and $c.Rest -eq 270 -and $system.Manifest.Resources.BreathRules.SHA256.StartsWith($c.Rules)) "$c"
 # The learned melody moves pitch and energy and nothing else, and says the same from this script as from its compiled kernel.
 $line = "${o}Will you wait?$q said Anna. ${o}I can.$q They walked along the river, past the old mill, and said no more."
 $steady = Invoke-KokorokuStages $system $line; $learned = Invoke-KokorokuStages ($system.With(@{ Pitch = 'Learned' })) $line; $lively = Invoke-KokorokuStages ($system.With(@{ Pitch = 'Lively' })) $line

@@ -1,0 +1,35 @@
+# Where a reader breathes with no mark on the page, as 1,126 readers of LibriTTS-R do it in 330,132 runs of words without one (Helsinki Prosody
+# Corpus text and LibriTTS-R alignments, both CC BY 4.0; a breath is a rest of 100 ms or more). See student/ContextTypes.md.
+# Points say how likely a breath is between two words: they add up, and 0 is even odds. A run breathes at its best place when the odds
+# of all its places add up to enough breaths, and then each half is a run of its own.
+# start: the points everywhere. small: the word before is one readers pass over (Small in context-types.txt).
+# before, after: words of the run on each side, 1 to 12 and more. next: the word after the breath.
+# rest: ms, by words on the shorter side, 1 to 8 and more: the middle reader. hold: the word before, in % of what the tables give it at a comma.
+start | -2.4
+small | -1.4
+before | -1.3 -1.1 -1 -0.8 -0.6 -0.4 -0.3 -0.2 -0.2 -0.1 -0.1 0
+after | -1.1 -1 -0.7 -0.4 -0.3 -0.2 -0.1 -0.1 -0.1 -0.1 0 0
+enough | 0.4
+rest | 230 230 240 260 270 280 300 320
+hold | 74
+next | 2.8 | but
+next | 2.1 | and
+next | 1.7 | or when if until
+next | 1.6 | i which there who
+next | 1.5 | that
+next | 1.4 | they than where even while
+next | 1.3 | she how without
+next | 1.2 | as what just
+next | 1.1 | is are we has then let rather
+next | 1 | he
+next | 0.9 | after
+next | 0.8 | with by would no may under quite
+next | 0.7 | were must took seemed
+next | 0.6 | was so like well might too nothing
+next | 0.5 | in it had for will should never
+next | 0.4 | at some now can came before come these through those between
+next | 0.3 | a not on an could into did made such being
+next | -0.3 | of its
+next | -0.5 | their
+next | -0.6 | his
+next | -0.7 | her

@@ -4748,6 +4748,7 @@ class StudentCommaChoice {
     [int] $Rest
     [string] $Rule
     [string] $Rules
+    [int] $Hold           # the word before, in % of its length at a comma; 0 as the choice has it
     [string] ToString() { return "$($this.Choice) after word $($this.Word): $($this.Rule), over $($this.Second) by $($this.Margin)%" }
 }
 class StudentCommas {
@@ -4803,6 +4804,64 @@ class StudentCommas {
         return $made.ToArray()
     }
 }
+# Readers also breathe where nothing is written: "the gas | you need", "a theory | that". Which place it is depends on the word that
+# follows and on how much is said on each side, and a long run needs more than one. The numbers are in student/breath-rules.txt. A run
+# that needs a breath always gets it at its best place, and the choice keeps how many readers would do the same.
+class StudentBreaths {
+    [string] $Digest
+    [StudentContexts] $Words
+    [double] $Start
+    [double] $Little
+    [double] $Enough
+    [int] $Hold
+    [double[]] $Before
+    [double[]] $After
+    [int[]] $Rests
+    [System.Collections.Generic.Dictionary[string, double]] $Next = [System.Collections.Generic.Dictionary[string, double]]::new([System.StringComparer]::Ordinal)
+    StudentBreaths([string] $text, [string] $digest, [StudentContexts] $words) {
+        $this.Digest = $digest; $this.Words = $words; $point = [cultureinfo]::InvariantCulture
+        foreach ($line in $text.Split([char]10)) {
+            if (!$line -or $line.StartsWith('#')) { continue }; $part = $line.Trim().Split(' | '); $numbers = [double[]]@(foreach ($n in $part[1].Split(' ')) { [double]::Parse($n, $point) })
+            switch -CaseSensitive ($part[0]) {
+                'start' { $this.Start = $numbers[0] }
+                'small' { $this.Little = $numbers[0] }
+                'enough' { $this.Enough = $numbers[0] }
+                'hold' { $this.Hold = [int]$numbers[0] }
+                'before' { $this.Before = $numbers }
+                'after' { $this.After = $numbers }
+                'rest' { $this.Rests = [int[]]$numbers }
+                'next' { foreach ($word in $part[2].Split(' ')) { $this.Next[$word] = $numbers[0] } }
+                default { throw "FAIL_BREATH_RULE $line" }
+            }
+        }
+    }
+    # The odds, 0 to 1, that a reader breathes before word i of a run.
+    [double] Odds([string[]] $plain, [int] $from, [int] $i, [int] $to) {
+        $points = $this.Start + $this.Before[[Math]::Min($i - $from, $this.Before.Length) - 1] + $this.After[[Math]::Min($to - $i, $this.After.Length) - 1]; $more = 0.0
+        if ($this.Next.TryGetValue($plain[$i], [ref]$more)) { $points += $more }; if ($this.Words.Small.Contains($plain[$i - 1])) { $points += $this.Little }
+        return 1 / (1 + [Math]::Exp(-$points))
+    }
+    [void] Run([string[]] $plain, [int] $from, [int] $to, [System.Collections.Generic.List[StudentCommaChoice]] $made) {
+        if ($to - $from -lt 4) { return }; $sum = 0.0; $best = -1.0; $place = 0
+        for ($i = $from + 1; $i -lt $to; $i++) { $odds = $this.Odds($plain, $from, $i, $to); $sum += $odds; if ($odds -gt $best) { $best = $odds; $place = $i } }
+        if ($sum -lt $this.Enough) { return }
+        $this.Run($plain, $from, $place, $made)
+        $c = [StudentCommaChoice]::new(); $c.Word = $place - 1; $c.Choice = 'Breathe'; $c.Second = 'Run on'; $c.Margin = [int][Math]::Round(200 * $best - 100); $c.Rules = $this.Digest
+        $c.Rest = $this.Rests[[Math]::Min([Math]::Min($place - $from, $to - $place), $this.Rests.Length) - 1]; $c.Hold = $this.Hold; $c.Rule = $this.Next.ContainsKey($plain[$place]) ? "before $($plain[$place])" : 'length'; $made.Add($c)
+        $this.Run($plain, $place, $to, $made)
+    }
+    [StudentCommaChoice[]] Decide([string[]] $words, [string[]] $gaps) {
+        $made = [System.Collections.Generic.List[StudentCommaChoice]]::new(); $plain = [string[]]@(foreach ($w in $words) { $w.Replace([char]0x2019, [char]39).ToLowerInvariant() }); $from = 0
+        for ($i = 1; $i -le $words.Length; $i++) { if ($i -eq $words.Length -or $gaps[$i].Trim()) { $this.Run($plain, $from, $i, $made); $from = $i } }
+        return $made.ToArray()
+    }
+}
+# A breath goes into the phones as a comma does, before anything is timed. What was written stays as it was.
+function Read-StudentBreaths([StudentBreaths] $Breaths, $Read) {
+    $spoken = Get-StudentWords $Read; if ($spoken.Words.Length -lt 4) { return }; $edits = [Collections.Generic.List[object]]::new()
+    foreach ($c in $Breaths.Decide($spoken.Words, $spoken.Gaps)) { $c.At = $spoken.To[$c.Word] + 1; if (([string]$Read.KokoroPhones)[$c.At] -ceq [char]32) { $edits.Add(@($c.At, 0, ' ,')); $c } }
+    if ($edits.Count) { Edit-StudentPhones $Read $edits }
+}
 # Decides the commas of what was read. An ignored one is taken out of the phones before anything is timed, so the word before it does
 # not end a phrase either. The others keep their places, and Set-StudentCommaRests gives them their rest.
 function Read-StudentCommas([StudentCommas] $Commas, $Read) {
@@ -4819,9 +4878,9 @@ function Set-StudentLean([int[]] $Durations, [int] $From, [int] $To, [double] $S
 }
 function Set-StudentCommaRests([object[]] $Choices, [string] $Phones, [int[]] $Durations, $Contexts) {
     foreach ($c in $Choices) {
-        if ($c.Choice -ceq 'Ignore') { continue }; if ($c.Choice -ceq 'Lean') { Set-StudentLean $Durations ($Contexts.From[$c.Word] + 1) ($Contexts.To[$c.Word] + 1) }; $at = $Phones.IndexOf([char]44, $Contexts.To[$c.Word] + 1)
-        # The spaces beside it hold the ends of the words, so the rest itself is all on the mark.
-        if ($at -ge 0) { $Durations[$at + 1] = [Math]::Max(1, [int][Math]::Round($c.Rest / 25.0)) }
+        if ($c.Choice -ceq 'Ignore') { continue }; if ($c.Hold -or $c.Choice -ceq 'Lean') { Set-StudentLean $Durations ($Contexts.From[$c.Word] + 1) ($Contexts.To[$c.Word] + 1) ($c.Hold ? $c.Hold / 100.0 : 0.65) }; $at = $Phones.IndexOf([char]44, $Contexts.To[$c.Word] + 1)
+        # At a rest the spaces beside the mark are quiet too, so what is heard is all three together, and that is what readers were measured by.
+        if ($at -ge 0) { $quiet = [int][Math]::Round($c.Rest / 25.0); foreach ($side in ($at - 1), ($at + 1)) { if ($side -ge 0 -and $side -lt $Phones.Length -and $Phones[$side] -ceq [char]32) { $quiet -= $Durations[$side + 1] } }; $Durations[$at + 1] = [Math]::Max(1, $quiet) }
     }
 }
 
@@ -5989,6 +6048,9 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $read = $front.Pronounce.Invoke($Text)
     $lists = $choose.Pronunciation -ceq 'Objects' ? (Use-KokorokuPart $System 'Contexts' { Open-StudentContexts ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'ContextTypes'))) }) : $null
     $commas = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { Read-StudentCommas (Use-KokorokuPart $System 'Commas' { [StudentCommas]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'CommaRules')), $System.Manifest.Resources.CommaRules.SHA256.Substring(0, 12), $lists) }) $read })
+    if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) {
+        $commas = @(@($commas) + @(Read-StudentBreaths (Use-KokorokuPart $System 'Breaths' { [StudentBreaths]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'BreathRules')), $System.Manifest.Resources.BreathRules.SHA256.Substring(0, 12), $lists) }) $read) | Sort-Object Word)
+    }
     $phones = [string]$read.KokoroPhones; if (!$read.Complete -or !$phones -or $phones.Length -gt 510) { throw 'FAIL_PHONEMIZER' }; & $lap 'Pronunciation'
     $ours = $choose.Timing -cnotin 'Shipping', 'Stock'; $asks = $choose.Timing -ceq 'Shipping' -or $choose.Pitch -cne 'Stock' -or $choose.Field -cin 'Shipping', 'Split'
     # What this voice's tables can take. Curly quotes are read as straight ones. A dash, a bracket or a trailing off is said as a
