@@ -770,9 +770,12 @@ try {
             foreach ($job in $Jobs.GetConsumingEnumerable()) {
                 try {
                     $watch = [Diagnostics.Stopwatch]::StartNew(); [Buffer]::BlockCopy($Blank, 0, $job.Target, 0, $Blank.Length)
-                    $made = Invoke-KokorokuStages $system $job.Text; $kernel::PackHeart($made.Field, $made.F0, $Scales, $job.Target, 0)
-                    if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style $made.F0 ; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
-                    $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.Ms = $watch.Elapsed.TotalMilliseconds
+                    $clock = @{}; $made = Invoke-KokorokuStages $system $job.Text $clock; $stage = [Diagnostics.Stopwatch]::StartNew()
+                    $kernel::PackHeart($made.Field, $made.F0, $Scales, $job.Target, 0); $clock['Pack'] = $stage.Elapsed.TotalMilliseconds; $stage.Restart()
+                    if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style $made.F0 ; $clock['Levels'] = $stage.Elapsed.TotalMilliseconds; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
+                    $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.Clock = $clock; $job.Ms = $watch.Elapsed.TotalMilliseconds
+                    # The core this passage finished on (field 39 of the thread's stat), for the profile by core.
+                    try { $job.Core = [int](([IO.File]::ReadAllText('/proc/thread-self/stat') -replace '^.*\) ', '').Split(' ')[36]) } catch { $job.Core = -1 }
                 } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $job.Done.Set() }
             }
         }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank).AddArgument($phoneTables)
@@ -801,7 +804,7 @@ try {
         $passes = [int]$kv.Document * ($streamDocument ? 1 : 2)
         try {
         for ($pass = 0; $pass -lt $passes; $pass++) {
-            $overlap = $streamDocument -or $pass % 2 -eq 0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0
+            $overlap = $streamDocument -or $pass % 2 -eq 0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0; $stageTotals = @{}; $coreMs = @{}; $coreN = @{}; $gc0 = @(0..2 | ForEach-Object { [GC]::CollectionCount($_) }); $gcPause0 = [GC]::GetTotalPauseDuration().TotalMilliseconds
             $rendered = [Collections.Generic.List[double]]::new(); $ahead = [Collections.Generic.Queue[object]]::new(); $asked = 0; $deep = $overlap ? $workers : 0
             $documentClock = [Diagnostics.Stopwatch]::StartNew()
             if ($streamDocument) {
@@ -817,6 +820,9 @@ try {
                 while ($deep -and $asked -lt $passages.Length -and $asked -le $i + $deep) { $ahead.Enqueue((& $prepare $asked ($asked % $inputs.Count))); $asked++ }
                 try {
                     $prepared.Add($job.Ms)
+                    # Front-end time by stage across the pass (each worker's own clock), for the profile.
+                    if ($null -ne $job.Core) { $coreMs["cpu$($job.Core)"] = [double]$coreMs["cpu$($job.Core)"] + $job.Ms; $coreN["cpu$($job.Core)"] = [int]$coreN["cpu$($job.Core)"] + 1 }
+                    if ($job.Clock) { foreach ($k in @($job.Clock.Keys)) { $stageTotals[$k] = [double]$stageTotals[$k] + [double]$job.Clock[$k] } }
                     if ($streamDocument) {
                         $slot = $slots[$i % 2]
                         if ($i -ge 2) { . $consume $slot }
@@ -851,7 +857,7 @@ try {
                 $lines.Add("StreamPass=$pass RequiredPcmTiles=$requiredTiles RenderedPcmTiles=$executedTiles DspInputWaitMs=$(($dspWaitTicks/19200.0).ToString('F3',$inv)) ProducerCapacityWaitMs=$($capacityWaitMs.ToString('F3',$inv))")
             }
             $generatorMetric = $streamDocument ? 'ConsumerWaitMs' : 'Generator'
-            $lines.Add("DocumentPass=$pass Overlap=$overlap Invocations=$invocations Ms=$($documentMs.ToString('F3',$inv)) Seconds=$(($documentBytes/48000.0).ToString('F3',$inv)) FirstMs=$($firstMs.ToString('F3',$inv)) Cleared=$(!$streamDocument -and $pass % 4 -eq 3) $generatorMetric=$(([Linq.Enumerable]::Average($rendered)).ToString('F1',$inv)) Prepare=$(([Linq.Enumerable]::Average($prepared)).ToString('F1',$inv)) Each=$(@($prepared).ForEach({ $_.ToString('F1',$inv) }) -join ',') SHA256=$hash")
+            $lines.Add("DocumentPass=$pass Overlap=$overlap Invocations=$invocations Ms=$($documentMs.ToString('F3',$inv)) Seconds=$(($documentBytes/48000.0).ToString('F3',$inv)) FirstMs=$($firstMs.ToString('F3',$inv)) Cleared=$(!$streamDocument -and $pass % 4 -eq 3) $generatorMetric=$(([Linq.Enumerable]::Average($rendered)).ToString('F1',$inv)) Prepare=$(([Linq.Enumerable]::Average($prepared)).ToString('F1',$inv)) Each=$(@($prepared).ForEach({ $_.ToString('F1',$inv) }) -join ',') Stages=$(@($stageTotals.Keys | Sort-Object).ForEach({ "${_}:$(([double]$stageTotals[$_]).ToString('F0',$inv))" }) -join ',') Cores=$(@($coreMs.Keys | Sort-Object).ForEach({ "${_}:$($coreN[$_])x$(([double]$coreMs[$_]/$coreN[$_]).ToString('F0',$inv))" }) -join ',') GC=$(@(0..2 | ForEach-Object { [GC]::CollectionCount($_) - $gc0[$_] }) -join '/') GcPauseMs=$(([GC]::GetTotalPauseDuration().TotalMilliseconds - $gcPause0).ToString('F0',$inv)) SHA256=$hash")
         }
         } finally {
             try {
