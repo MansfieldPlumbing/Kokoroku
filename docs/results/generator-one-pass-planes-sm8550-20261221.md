@@ -473,4 +473,21 @@ and tiles near an end keep the old schedule. One run before these stopped in the
 With the options off, or on without the new ones, six kinds of build have the same instructions as main `817597a`: default,
 document stream, looped spans, windowed workspace, PCM and input rings with the mailbox, and `-MatrixThread` on one window.
 
-Not run yet on the phone: the thread plan with looped spans and the windowed workspace.
+## The thread plan in looped, windowed spans, 2026-12-22
+
+`-SpanSource -WorkspaceWindows`, three windows (35.3 s of audio) in one call, SM8550, 1-second limit, 5 runs a row, medians.
+Generator only. "All on" is `-RoundedKernels -OnePass -FoldGroups -Brigade -TallBlocks -ContinuousFill`.
+
+| Input | All on | All on, `-MatrixThread` | Full precision |
+| --- | ---: | ---: | ---: |
+| test field (`fix3`, a steady hum, not speech) | 212.4, 211.5 ms | 197.6, 198.9 ms | |
+| Alice chapter 10, four passages | 211.9, 212.3 ms | **198.5, 199.3 ms** | 339.3 ms |
+
+The thread plan's PCM equals the old schedule's in every run (`CD63F213`, and `04AD5714` for Alice). That is about 178 times
+real time against 167, and 104 at full precision.
+
+The Alice input comes from `New-GeneratorSpeechInput.ps1` (`42F7FE3E`): passages packed end to end with the base style, for
+timing and exactness, not for listening. Its full-precision PCM is `1EE08EF8`.
+
+Rounded against full precision, sample-aligned SNR: 14.2 dB on that input and 16.2 dB on a 60-second Alice document with each
+passage's own style (`21B3480C` against `D4D00786`). The November clip that a listener could not tell apart was 15.16 dB.
