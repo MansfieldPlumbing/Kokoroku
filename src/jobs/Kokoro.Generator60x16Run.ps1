@@ -215,6 +215,16 @@ function New-KokoroGenerator60x16RunSteps {
         # slot k mod InputRing (a power of two) after the job's other input, each slot holding the span's whole read, halo
         # included (Layout.InputRing). The loop addresses a slot as base + (r16 & (InputRing - 1)) * slot bytes.
         [ValidateSet(0,2,4,8,16,32,64)][int]$InputRing=0,
+        # Test of the ring's wrap without a producer: the slots live in the workspace, and the DSP itself fills span k's
+        # slot from the whole input before the span and overwrites it with junk after, so a read from a stale or wrong
+        # slot changes the PCM.
+        [switch]$InputRingSelfFeed,
+        # The producer fills the ring while the DSP runs: a 256-byte mailbox just before the slots holds the produced
+        # span count (byte 0, the host's) and the done span count (byte 128, a cache line of the DSP's own; byte 132 counts
+        # the spans that gave up waiting). Before span k the
+        # DSP waits, for at most InputRingWaitMs, until produced > k; after span k it publishes done = k + 1. The host
+        # refills slot k mod InputRing once done >= k - InputRing + 1 (Layout.InputRing has each span's ranges).
+        [switch]$InputRingMailbox,[ValidateRange(1,60000)][int]$InputRingWaitMs=2000,
         # Power lifecycle records and context (src/jobs/Kokoro.HmxConvRun.ps1); the defaults emit exactly as before.
         [string[]]$PowerVotes,[ValidateSet('PerVote','Shared')][string]$PowerContext='PerVote')
 
@@ -306,6 +316,7 @@ function New-KokoroGenerator60x16RunSteps {
     }
     # The 128-channel span front's piece: the 256-channel mean tiles of one x tile (ups[0] makes 10 of each).
     $frontPieceTiles=10
+    if($InputRingMailbox -and (-not $InputRing -or $InputRingSelfFeed)){ throw 'The ring mailbox needs -InputRing without -InputRingSelfFeed.' }
     if($InputRing -and -not ($SpanSource -and $WorkspaceWindows -and $SeededNoise)){ throw 'The input ring needs -SpanSource -WorkspaceWindows -SeededNoise.' }
     if($WorkspaceWindows -and (-not $spanMode -or $ExportFrontTensors)){ throw 'Workspace windows are a span option without exported front tensors.' }
     # Workspace plan (Layout.Workspace): each tensor one span stage hands to another, with every span's accesses, tiles
@@ -687,13 +698,19 @@ function New-KokoroGenerator60x16RunSteps {
     if($InputRing){
         $ringXBytes=32768L*[long](($ringReads | ForEach-Object { $_.XEnd-$_.XFirst } | Measure-Object -Maximum).Maximum)
         $ringF0Bytes=[long]([math]::Ceiling(4L*[long](($ringReads | ForEach-Object { $_.F0End-$_.F0First } | Measure-Object -Maximum).Maximum)/128)*128)
-        $ringSlotBytes=[long]([math]::Ceiling(($ringXBytes+$ringF0Bytes)/4096)*4096); $ringAt=[long]([math]::Ceiling($totalInput/4096)*4096)
-        $totalInput=$ringAt+$InputRing*$ringSlotBytes
-        $inputRingLayout=[pscustomobject]@{Slots=$InputRing;At=$ringAt;SlotBytes=$ringSlotBytes;XBytes=$ringXBytes;F0Bytes=$ringF0Bytes;SourceInputOffset=$sourceIn;Spans=@($ringReads)}
+        $ringSlotBytes=[long]([math]::Ceiling(($ringXBytes+$ringF0Bytes)/4096)*4096); $ringReg=20
+        $ringMailboxAt=-1L
+        if(-not $InputRingSelfFeed){ $ringAt=[long]([math]::Ceiling(($totalInput+$(if($InputRingMailbox){256}else{0}))/4096)*4096); $totalInput=$ringAt+$InputRing*$ringSlotBytes; if($InputRingMailbox){ $ringMailboxAt=$ringAt-256 } }
+        $inputRingLayout=[pscustomobject]@{Slots=$InputRing;At=$ringAt;SlotBytes=$ringSlotBytes;XBytes=$ringXBytes;F0Bytes=$ringF0Bytes;SourceInputOffset=$sourceIn;MailboxAt=$ringMailboxAt;Spans=@($ringReads)}
     }
+    # Self-feed copies: whole input to span k's slot at a given place, in pieces through VTCM at 0.
+    $feedPiece=65536L
+    $feedCopy={param([long]$from,[long]$within,[long]$bytes)
+        for($w=0L;$w -lt $bytes;$w+=$feedPiece){ $n=[math]::Min($feedPiece,$bytes-$w)
+            & $dma 18 0 20 ($from+$w) $n; $at=$s.Count; & $dma $ringReg (& $ringSlot $span.Index ($within+$w)) 18 0 $n; & $ringTag ($at+3) ($within+$w) } }
     # A ring immediate: span k's slot address, tagged so the span loop takes it as base + (r16 & (slots - 1)) * slot bytes.
     $ringSlot={param([int]$k,[long]$within) [long]($ringAt+($k % $InputRing)*$ringSlotBytes+$within)}
-    $ringTag={param([int]$at,[long]$within) $s[$at].Ring=@{Base=($ringAt+$within);SlotBytes=$ringSlotBytes;Slots=$InputRing} }
+    $ringTag={param([int]$at,[long]$within) if($s[$at].Op -cne 'lo'){throw "Ring tag at step $at is not an immediate."}; $s[$at].Ring=@{Base=($ringAt+$within);SlotBytes=$ringSlotBytes;Slots=$InputRing} }
     # Site tables live in DDR. Only the active site's ratios occupy the existing
     # moments scratch; K/M/S retain their existing addresses and extent.
     $siteByRecord=[Collections.Generic.Dictionary[long,object]]::new()
@@ -715,6 +732,7 @@ function New-KokoroGenerator60x16RunSteps {
     }
     $sourceCarrySlot=-1L
     if($SpanSource){ $sourceCarrySlot=[long]([math]::Ceiling($totalOutput/4096)*4096); $totalOutput=$sourceCarrySlot+4096 }
+    if($InputRing -and $InputRingSelfFeed){ $ringReg=25; $ringAt=[long]([math]::Ceiling($totalOutput/4096)*4096); $totalOutput=$ringAt+$InputRing*$ringSlotBytes; $inputRingLayout.At=$ringAt }
     $exportOffset=[long]([math]::Ceiling($totalOutput/128)*128)
     if($AdaInMode -eq 'Export'){$totalOutput=$exportOffset+$momentAt+$kmsAt}
     if($AdaInMode -eq 'Constants'){$totalParameters+=$momentAt}
@@ -1193,7 +1211,7 @@ function New-KokoroGenerator60x16RunSteps {
             $need=& $spanSourceNeed $span; $srcNeed=$need[0]; $harNeed=$need[1]
             if($srcNeed -gt $sourceDone){
                 if($workspace['Har128'] -and $workspace['Har128'].Windowed){ & $wsCheck 'Har128' $span.Index 'Write' $sourceDone $srcNeed }
-                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -HarOrigin (& $wsOrigin 'Har128' $span.Index) -HarPlaneTiles $har60Tiles -F0Window:$WorkspaceWindows -F0Slot $(if($InputRing){& $ringSlot $span.Index $ringXBytes}else{-1L}) -F0Tag $(if($InputRing){$ringXBytes}else{-1L}) -F0Tagger $(if($InputRing){$ringTag}else{$null}) -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
+                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -HarOrigin (& $wsOrigin 'Har128' $span.Index) -HarPlaneTiles $har60Tiles -F0Window:$WorkspaceWindows -F0Slot $(if($InputRing){& $ringSlot $span.Index $ringXBytes}else{-1L}) -F0Tag $(if($InputRing){$ringXBytes}else{-1L}) -F0Tagger $(if($InputRing){$ringTag}else{$null}) -F0SlotBase $ringReg -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
                 & $sync; $sourceDone=$srcNeed
             }
             if($harNeed -gt $harDone){
@@ -1729,7 +1747,7 @@ function New-KokoroGenerator60x16RunSteps {
         & $wsCheck 'x' $span.Index 'Read' $first $last; if($Source){ & $wsCheck 'Source256.Final' $span.Index 'Read' $t0 $t1 }; & $wsCheck 'Main256.Input' $span.Index 'Write' $t0 $t1
         $pairs=if($d1 -eq $decTiles){[int][math]::Ceiling(($decFrames-32*$d0+1)/2)}else{16*$n}
         & $dma 18 $F.Tables 22 $frontParameterOffset 163840
-        if($InputRing){ $ringAtStep=$s.Count; & $dma 18 ($F.Input+($first-$d0+1)*32768L) 20 (& $ringSlot $span.Index 0) (($last-$first)*32768L); & $ringTag $ringAtStep 0 }
+        if($InputRing){ $ringAtStep=$s.Count; & $dma 18 ($F.Input+($first-$d0+1)*32768L) $ringReg (& $ringSlot $span.Index 0) (($last-$first)*32768L); & $ringTag $ringAtStep 0 }
         else { & $dma 18 ($F.Input+($first-$d0+1)*32768L) 20 ($inBase+$first*32768L) (($last-$first)*32768L) }
         & $parallel 'body_leaky_up' @(($F.Input+($first-$d0+1)*32768L),($F.High+($first-$d0+1)*32768L),($F.Low+($first-$d0+1)*32768L)) @($true,$true,$true) (($last-$first)*256) -Strides @(128,128,128)
         if($d0 -eq 0){ & $fill $F.High 2 0x80008000L; & $fill $F.Low 2 0 }
@@ -1903,6 +1921,29 @@ function New-KokoroGenerator60x16RunSteps {
         if($StopAfterSpanStage -eq 'Start'){ $spanStopped=$true }
         if($spanStopped){ return }
         & $windowMoves $span.Index
+        if($InputRingMailbox){
+            # Wait until the producer has filled this span's slot (produced > k), at most InputRingWaitMs; past that the
+            # span runs on whatever the slot holds, so a stalled producer shows in the PCM instead of hanging the DSP.
+            $ringReady=& $label; $ringPoll=& $label; $ringLate=& $label
+            & $ptr 4 20 $ringMailboxAt; & $imm 5 $span.Index; $s.Add(@{Op='hwticks';d=6})
+            $s.Add(@{Op='label';Name=$ringPoll}); $s.Add(@{Op='dcinva';s=4}); $s.Add(@{Op='syncht'}); $s.Add(@{Op='load';d=7;s=4;Offset=0})
+            $s.Add(@{Op='gtu';d=0;s=7;t=5}); $s.Add(@{Op='jump-p';u=0;Label=$ringReady})
+            # hwticks fills a register pair: r6:r7 at the start, r8:r9 here (the low words count).
+            $s.Add(@{Op='hwticks';d=8}); $s.Add(@{Op='sub';d=8;s=8;t=6}); & $imm 3 (19200L*$InputRingWaitMs)
+            $s.Add(@{Op='gtu';d=0;s=8;t=3}); $s.Add(@{Op='jump-p';u=0;Label=$ringLate})
+            $s.Add(@{Op='pause';i=$poolPause}); & $jump $ringPoll
+            # A span that gave up waiting counts itself in mailbox byte 132, on the DSP's line.
+            $s.Add(@{Op='label';Name=$ringLate}); & $ptr 4 20 ($ringMailboxAt+128); $s.Add(@{Op='load';d=8;s=4;Offset=4}); $s.Add(@{Op='addi';d=8;s=8;i=1}); $s.Add(@{Op='store';s=4;t=8;Offset=4})
+            $s.Add(@{Op='label';Name=$ringReady})
+        }
+        if($InputRing -and $InputRingSelfFeed){
+            # The test's producer: span k's field tiles and pitch frames into its slot, through VTCM at 0 in pieces no larger
+            # than the window moves use there.
+            $rr=$ringReads[$span.Index]
+            # The field is section 0's input (its input base, whichever section is bound now).
+            if($rr.XEnd -gt $rr.XFirst){ & $feedCopy ($bases[0][1]+32768L*$rr.XFirst) 0 (32768L*($rr.XEnd-$rr.XFirst)) }
+            if($rr.F0End -gt $rr.F0First){ & $feedCopy ($sourceIn+4L*$rr.F0First) $ringXBytes ([math]::Max(2L,4L*($rr.F0End-$rr.F0First))) }
+        }
         if($Source -and $SpanSource){ . $spanSourcePiece $span }
         if($Source){
             . $bindSpan $sourceSectionOf[0] $span.Index; $sourceAt=$finalOffset; $sourceBase=25; & $mark 'Boundary' 'Noise256'
@@ -1936,6 +1977,15 @@ function New-KokoroGenerator60x16RunSteps {
             if($StopAfterSpanStage -eq 'Section128'){ $spanStopped=$true; return }
         }
         if($span.T1 -gt $span.T0){ & $tailRange $span.T0 $span.T1 }
+        if($InputRingMailbox){
+            # Done = k + 1 on the DSP's own line of the mailbox, cleaned so the producer sees it.
+            & $sync; & $ptr 4 20 ($ringMailboxAt+128); & $imm 5 ($span.Index+1); $s.Add(@{Op='store';s=4;t=5;Offset=0}); $s.Add(@{Op='dccleana';s=4}); $s.Add(@{Op='syncht'})
+        }
+        if($InputRing -and $InputRingSelfFeed -and -not $global:RingNoJunk){
+            # Junk over the slot once its span is done.
+            & $sync; & $fillVectors 0 ($feedPiece/128) 0x5A5AA5A5L; & $sync
+            for($w=0L;$w -lt $ringSlotBytes;$w+=$feedPiece){ $at=$s.Count; & $dma $ringReg (& $ringSlot $span.Index $w) 18 0 ([math]::Min($feedPiece,$ringSlotBytes-$w)); & $ringTag ($at+3) $w }
+        }
     }
     # A uniform span: every range a constant step from the previous span's, and no stage at an edge of the input (no
     # step with edge treatment, no front or tail range touching either end), so its code differs from its neighbours'

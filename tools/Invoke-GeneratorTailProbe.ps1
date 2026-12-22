@@ -51,7 +51,10 @@ param(
     [ValidateRange(1, 8)][int] $Workers = 1,
     [ValidatePattern('^(Passage|Steady|Trailing[0-9]+)$')][string] $LevelMode = 'Passage',
     # The phone makes each passage's generator coefficients from its text, instead of reading heart-style.bin.
-    [switch] $PhoneStyle
+    [switch] $PhoneStyle,
+    # An emission with -InputRing -InputRingMailbox: the phone fills the input ring span by span while the DSP runs, from
+    # the fixture's whole input, as input-ring.txt in the emission directory lays it out.
+    [switch] $RingFeed
 )
 $ErrorActionPreference = 'Stop'
 if ($HeartStyle -and !$StudentHeart) { throw 'Heart style requires StudentHeart' }
@@ -128,6 +131,13 @@ if ($CapturePcm) {
 }
 if ($ExpectedPcmSHA256) { [IO.File]::AppendAllText($spec, "ExpectedPcmSHA256=$ExpectedPcmSHA256`n") }
 if ($Silent) { [IO.File]::AppendAllText($spec, "Silent=1`n") }
+if ($RingFeed) {
+    $ringLines = [IO.File]::ReadAllLines((Join-Path $emission 'input-ring.txt')); $h = $ringLines[0].Split(' ')
+    $ring = @{}; for ($i = 0; $i -lt $h.Count; $i += 2) { $ring[$h[$i]] = [long]$h[$i + 1] }
+    if ($ring.MailboxAt -lt 0) { throw 'The emission has no ring mailbox.' }
+    [IO.File]::AppendAllLines($spec, [string[]]@('RingFeed=True', "RingSlots=$($ring.Slots)", "RingAt=$($ring.At)", "RingSlotBytes=$($ring.SlotBytes)", "RingXBytes=$($ring.XBytes)",
+        "RingSource=$($ring.SourceInputOffset)", "RingMailbox=$($ring.MailboxAt)", "RingSpans=$((@($ringLines | Select-Object -Skip 1 | Where-Object { $_ }) | ForEach-Object { $_ -replace ' ', ':' }) -join ',')"))
+}
 if ($Serve) { [IO.File]::AppendAllText($spec, "Serve=True`n") }
 if ($Speech) { [IO.File]::AppendAllText($spec, "Speech=True`n") }
 $ready = if ($Serve) { '(?m)^(Listening|Passed)=' } else { '(?m)^Passed=' }

@@ -605,10 +605,40 @@ try {
                 $lines.Add("SharedWorkspaceBytes=$outputBytes PcmBytes=$(2 * $samples) HeaderBytes=$($out.Length)")
             } else { $out = [byte[]]::new($outputBytes) }
             $bufs = if ($resident) { @($config,$invokeAct,$out) } else { @($config, $invokeAct, $wts, $tbl, $out) }
+            # RingFeed: the input lives in shared memory, and a feeder fills the ring's slots span by span while the DSP
+            # runs (src/jobs/Kokoro.Generator60x16Run.ps1 -InputRingMailbox).
+            $ringFeed = $kv.ContainsKey('RingFeed')
+            if ($ringFeed) {
+                if ($resident) { throw 'RingFeed takes the five-buffer call.' }
+                $ringInput = & $abi.NewSharedPayload $native -AllocationBytes $invokeAct.Length; $sharedPayloads.Add($ringInput)
+                $Marshal::Copy($invokeAct, 0, $ringInput.Pointer, $invokeAct.Length)
+                $ringSpans = @(foreach ($one in ([string]$kv.RingSpans).Split(',')) { , [long[]]@($one.Split(':') | ForEach-Object { [long]$_ }) })
+                $ringClear = [byte[]]::new([long]$kv.RingAt + [long]$kv.RingSlots * [long]$kv.RingSlotBytes - [long]$kv.RingMailbox)
+                $ringSpace = [runspacefactory]::CreateRunspace([initialsessionstate]::CreateDefault2()); $ringSpace.Open()
+                $ringFeeder = {
+                    param($Base, $Act, $Slots, $At, $SlotBytes, $XBytes, $Source, $Mailbox, $Spans)
+                    $M = [Runtime.InteropServices.Marshal]; $waits = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $jitter = [Random]::new(20261222)
+                    foreach ($span in $Spans) {
+                        $k = [int]$span[0]; $wait = [Diagnostics.Stopwatch]::StartNew()
+                        # Slot k mod Slots is free once span k - Slots is done.
+                        while ($M::ReadInt32([IntPtr]::Add($Base, [int]($Mailbox + 128))) -lt $k - $Slots + 1) {
+                            if ($wait.Elapsed.TotalSeconds -gt 10) { throw "The DSP did not finish span $($k - $Slots)." }
+                            $waits++; [Threading.Thread]::Sleep(0)
+                        }
+                        # A short random delay, so that the DSP waits for some spans.
+                        if ($jitter.Next(3) -eq 0) { [Threading.Thread]::Sleep($jitter.Next(1, 30)) }
+                        $slot = [IntPtr]::Add($Base, [int]($At + ($k % $Slots) * $SlotBytes))
+                        if ($span[2] -gt $span[1]) { $M::Copy($Act, [int](32768L * $span[1]), $slot, [int](32768L * ($span[2] - $span[1]))) }
+                        if ($span[4] -gt $span[3]) { $M::Copy($Act, [int]($Source + 4L * $span[3]), [IntPtr]::Add($slot, [int]$XBytes), [int](4L * ($span[4] - $span[3]))) }
+                        [Threading.Thread]::MemoryBarrier(); $M::WriteInt32([IntPtr]::Add($Base, [int]$Mailbox), $k + 1)
+                    }
+                    "RingFeedWaits=$waits RingFeedMs=$($clock.Elapsed.TotalMilliseconds.ToString('F1'))"
+                }
+            }
             $argBlock = $Marshal::AllocHGlobal(16 * $bufs.Count); $allocations.Add($argBlock)
             for ($i = 0; $i -lt $bufs.Count; $i++) {
                 $sharedOutput = $useSharedWorkspace -and $i -eq $bufs.Count - 1
-                $ptr = if ($sharedOutput) { $workspace } else { & $pin $bufs[$i] }
+                $ptr = if ($sharedOutput) { $workspace } elseif ($ringFeed -and $i -eq 1) { $ringInput.Pointer } else { & $pin $bufs[$i] }
                 $length = if ($sharedOutput) { $outputBytes } else { $bufs[$i].Length }
                 $Marshal::WriteIntPtr($argBlock, 16 * $i, $ptr)
                 $Marshal::WriteInt64($argBlock, 16 * $i + 8, [long]$length)
@@ -621,10 +651,23 @@ try {
         }
         $scalars = if ($resident) { [uint32]0x03020100 } else { [uint32]0x02040100 }
         $invokeArguments = [object[]]@($handle, $scalars, $argBlock)
+        if ($ringFeed) {
+            # Fresh mailbox and slots each run, then the feeder starts before the call.
+            $Marshal::Copy($ringClear, 0, [IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox), $ringClear.Length)
+            $ringShell = [powershell]::Create(); $ringShell.Runspace = $ringSpace
+            $null = $ringShell.AddScript($ringFeeder).AddArgument($ringInput.Pointer).AddArgument($act).AddArgument([int]$kv.RingSlots).AddArgument([long]$kv.RingAt).AddArgument([long]$kv.RingSlotBytes).AddArgument([long]$kv.RingXBytes).AddArgument([long]$kv.RingSource).AddArgument([long]$kv.RingMailbox).AddArgument($ringSpans)
+            $ringWorking = $ringShell.BeginInvoke()
+        }
         $invokeEntry = $phaseClock.ElapsedTicks
         $sw = [Diagnostics.Stopwatch]::StartNew()
         $rc = [int]$invoke.DynamicInvoke($invokeArguments)
         $sw.Stop()
+        if ($ringFeed) {
+            if (!$ringWorking.AsyncWaitHandle.WaitOne(15000)) { throw 'The ring feeder did not finish.' }
+            $lines.Add("Run=$run $(@($ringShell.EndInvoke($ringWorking)) -join ' ') RingDone=$($Marshal::ReadInt32([IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox + 128))) RingLate=$($Marshal::ReadInt32([IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox + 132)))"); $ringShell.Dispose()
+            $ringLate = $Marshal::ReadInt32([IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox + 132))
+            if ($ringLate) { throw "$ringLate spans gave up waiting for the ring feeder." }
+        }
         $invokeExit = $phaseClock.ElapsedTicks
         if ($useSharedWorkspace) { $Marshal::Copy($workspace, $out, 0, $out.Length) }
         $stage = [BitConverter]::ToInt32($out, 36); $done = [BitConverter]::ToInt32($out, 44)
