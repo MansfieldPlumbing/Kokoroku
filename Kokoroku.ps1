@@ -2730,6 +2730,20 @@ function Test-StudentName($Words, [int] $At) {
     $false
 }
 
+# Frames: the first pattern that fits the sentence around a word settles its sound. The sentence is in small letters, a space
+# between words and marks, hyphens gone, and the word itself is _.
+function Read-StudentFrames([string[]] $Lines) {
+    $frames = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
+    foreach ($line in $Lines) { if (!$line -or $line[0] -ceq [char]'#') { continue }; $f = $line.Split(' | ', 4); if ($f.Length -ne 4) { throw "FAIL_FRAMES $line" }; if (!$frames.ContainsKey($f[0])) { $frames[$f[0]] = [Collections.Generic.List[object]]::new() }
+        $frames[$f[0]].Add([pscustomobject]@{ Phones = $f[1]; Why = $f[2]; Fits = [regex]::new($f[3], 'CultureInvariant') }) }
+    , $frames
+}
+function Find-StudentFrame($Frames, $Words, [int] $At) {
+    $list = $null; if (!$Frames.TryGetValue($Words[$At].Lower, [ref]$list)) { return }
+    $text = [Text.StringBuilder]::new(); for ($i = 0; $i -lt $Words.Count; $i++) { if ($i) { $null = $text.Append(' ') }; $null = $text.Append($i -eq $At ? '_' : $Words[$i].Lower) }; $text = $text.ToString()
+    foreach ($frame in $list) { if ($frame.Fits.IsMatch($text)) { return $frame } }
+}
+
 # One score for every reading; the log odds are natural. The decision keeps every alternative and its score.
 function Select-StudentReading($Table, [type] $Lexicon, $Words, [int] $At, [double] $Least = 0.7, [double] $PriorShare = 0.5, [double] $CompanyShare = 0.5, [double] $RoleShare = 2.5, [double] $SenseShare = 1, [double] $MeaningShare = 1) {
     $word = $Words[$At].Lower; $readings = $Table.Words[$word]; $name = Test-StudentName $Words $At
@@ -2759,6 +2773,8 @@ function Select-StudentReading($Table, [type] $Lexicon, $Words, [int] $At, [doub
         $here = [double[]]$scores.Clone(); if ($measured) { for ($k = 0; $k -lt $here.Length; $k++) { $here[$k] -= $PriorShare * $prior[$k] } }; [Array]::Sort($here)
         $room = [Math]::Max(0, 1 - ($here[-1] - $here[-2]) / $recalled.Hold); if ($room) { $scores[$recalled.Reading] += $recalled.Hold * $room; $basis.Add('recall') }
     }
+    $frame = $Table.PSObject.Properties['Frames'] ? (Find-StudentFrame $Table.Frames $Words $At) : $null
+    if ($frame) { $top = [Linq.Enumerable]::Max($scores); for ($k = 0; $k -lt $scores.Length; $k++) { if ($readings[$k].Phones -ceq $frame.Phones) { $scores[$k] = $top + 3; $basis.Add("frame $($frame.Why)") } } }
     $best = 0; for ($k = 1; $k -lt $scores.Length; $k++) { if ($scores[$k] -gt $scores[$best]) { $best = $k } }
     $margin = [double]::PositiveInfinity; for ($k = 0; $k -lt $scores.Length; $k++) { if ($k -ne $best) { $margin = [Math]::Min($margin, $scores[$best] - $scores[$k]) } }
     [pscustomobject]@{ Word = $Words[$At].Text; At = $Words[$At].At; Phones = $readings[$best].Phones; Source = $readings[$best].Source; Basis = $basis -join '+'; Margin = $margin
@@ -2846,7 +2862,7 @@ function Open-StudentReadings($Frontend, $Table, [string] $Unvoiced = 'ʒ', [dou
         $result
     }.GetNewClosure()
     # It carries its own functions, so it works from any scope, and an error stops instead of leaving the shipping reading.
-    $held = @{}; foreach ($name in 'Edit-StudentPhones', 'Split-StudentWords', 'Get-StudentWordKind', 'Get-StudentNeighbour', 'Get-StudentRolePlaces', 'Get-StudentStem', 'Get-StudentCompany', 'Test-StudentName', 'Select-StudentReading', 'Test-StudentSameReading', 'ConvertTo-StudentSpoken', 'Get-StudentContraction') { $held[$name] = (Get-Command $name -CommandType Function).Definition }
+    $held = @{}; foreach ($name in 'Edit-StudentPhones', 'Split-StudentWords', 'Get-StudentWordKind', 'Get-StudentNeighbour', 'Get-StudentRolePlaces', 'Get-StudentStem', 'Get-StudentCompany', 'Find-StudentFrame', 'Test-StudentName', 'Select-StudentReading', 'Test-StudentSameReading', 'ConvertTo-StudentSpoken', 'Get-StudentContraction') { $held[$name] = (Get-Command $name -CommandType Function).Definition }
     & $pronounce.Module { param($Held) $script:ErrorActionPreference = 'Stop'; foreach ($name in $Held.Keys) { Set-Item "function:script:$name" $Held[$name] } } $held
     $pronounce = [Func[string, object]] $pronounce
     [pscustomobject]@{ Pronounce = $pronounce; Vocab = $Frontend.Vocab; Styles = $Frontend.Styles }
@@ -6373,7 +6389,7 @@ function Open-KokorokuPronunciation($System, [string] $Name) {
     Use-KokorokuPart $System "Pronunciation:$Name" {
         $package = Open-KokorokuPackage $System; $front = Open-StudentPronunciation $package; if ($Name -ceq 'Shipping') { return $front }
         $lexicon = $front.Pronounce.Method.DeclaringType.Assembly.GetType('Lexicon', $true); $lines = { param($r) , [Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System $r)).TrimStart([char]0xFEFF).Split("`n").ForEach({ $_.TrimEnd("`r") }) }
-        $table = Read-StudentReadings ([Text.Encoding]::UTF8.GetString((Read-HeartResource $package 'HeartReadings.tsv'))); if ($Name -cne 'Readings') { foreach ($l in (& $lines 'WordCorrections')) { if ($l -and $l[0] -cne '#') { $c = $l.Split(','); $table.Corrections[$c[0]] = [string[]]($c[1], $c[2]) } } }; $front = Open-StudentReadings $front $table ($Name -ceq 'Readings' ? 'ʒ' : ''); if ($Name -ceq 'Readings') { return $front }
+        $table = Read-StudentReadings ([Text.Encoding]::UTF8.GetString((Read-HeartResource $package 'HeartReadings.tsv'))); if ($Name -cne 'Readings') { foreach ($l in (& $lines 'WordCorrections')) { if ($l -and $l[0] -cne '#') { $c = $l.Split(','); $table.Corrections[$c[0]] = [string[]]($c[1], $c[2]) } }; $table | Add-Member -NotePropertyName Frames -NotePropertyValue (Read-StudentFrames (& $lines 'WordFrames')) }; $front = Open-StudentReadings $front $table ($Name -ceq 'Readings' ? 'ʒ' : ''); if ($Name -ceq 'Readings') { return $front }
         $front = Open-StudentOccurrences (Open-StudentNames $front) $lexicon (& $lines 'NameBook')
         $front = Open-StudentWordParts $front $lexicon (Open-KokorokuKernel $System 'WordPartsKernel' 'StudentWordParts') (& $lines 'WordPieces') (& $lines 'ShortForms') (& $lines 'WordStress') (Use-KokorokuPart $System 'Learned' { $l = (Open-KokorokuKernel $System 'LearnerKernel' 'StudentLearner')::new(); $null = $l.Load([string[]](& $lines 'ReadingRules')); $l })
         $front = Open-StudentNumbers $front

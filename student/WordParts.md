@@ -170,6 +170,24 @@ The sealed sentences chose none of the clues, but the second rule was added afte
 
 Clues are sparse. With the word itself taken out of a sealed sentence and about 500 ordinary words after it, the right sound was remembered in 41 of 155 tries (31 sentences, five fillers each), the wrong one in 2, and nothing in 112. "Tear", "row", "sewer" and "wind" are not covered.
 
+### Looking ahead, counted
+
+A listener who does not know yet whether a *bow* is a greeting or a weapon may learn it later. 172 uses of *bow*, *bass* and *lead* in 27 novels were marked by reading each one, then decided with more and more text:
+
+| What could be used | Right |
+|---|---|
+| The sentence alone | 118 |
+| and 15,000 characters before it | 119 |
+| and a page (1,800 characters) after it | 119 |
+| and a chapter (15,000 characters) after it | 119 |
+| clues from another place instead | 113 |
+
+A strong clue in the chapter ahead was right 17 times in 27, which is not clearly better than guessing (clues from another place: 18 in 37). So for these words and these 87 clues, reading ahead is worth nothing yet; the clues know sentences from Wikipedia, not stories.
+
+The count found something else: a person reading the sentence nearly always had enough, and she read it badly. *He made a bow* was said as a bow and arrow. `word-frames.txt` holds the
+words that stand around each sound, first fit wins. *Bow* went from 64 to 107 of 118 in the novels the frames were written from, and from 78 to 109 of 121 in lines from other books. Those lines had been
+looked at before the frames were written, so that is not a sealed result. *Lead* went from 43 to 49 of 50. With the frames, the whole count is 159 of 172, and the same 159 with anything read before or ahead.
+
 ## What the passage says about a name
 
 `Open-StudentNames` listens for a sentence that says how a name sounds ("His surname was Read, pronounced like the color red"), says that word, and keeps its sound with the person. A title or first name picks between two people with one spelling. A correction replaces the statement before it, which is kept. When two people fit, the name keeps its usual reading as InsufficientEvidence. `Forget` ends the story, so nothing passes to the next one. `Test-Names.ps1` runs 13 beginnings with 480 words before the last line, and checks that "Read the sign" in between is left alone.
