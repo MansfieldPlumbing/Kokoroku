@@ -37,5 +37,9 @@
 /student/breath-rules.txt text eol=lf
 /student/breath-distinctions.txt text eol=lf
 /student/voice-rules.txt text eol=lf
+student/word-leans.txt text eol=lf
+student/lone-replies.txt text eol=lf
+student/question-endings.txt text eol=lf
+student/heard.tsv text eol=lf
 /student/energy-dips.txt text eol=lf
 /student/word-frames.txt text eol=lf
