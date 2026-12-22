@@ -110,6 +110,8 @@
     # The original packs of Kokoro 82M v1.0 (Apache-2.0), revision f3ff3571791e39611d31c381e3a41a3af07b4987. Each is a voice by its file name.
     VoicePacks = @{
         Folder = 'consolidation/voices/packs'; Status = 'Reference'; Open = 'With Heart''s timing and pitch, so not the stock speaker''s delivery'
+        # Middle pitch against Heart's 194.3 Hz, on five sentences said by the original: Emma 182.5, Adam 113.1. A voice not here speaks at Heart's height.
+        Height = @{ bf_emma = 0.939; am_adam = 0.582 }
         SHA256 = @{
             af_alloy = '6D877149DD8B348FBAD12E5845B7E43D975390E9F3B68A811D1D86168BEF5AA3'
             af_aoede = 'C03BD1A4C3716C2D8EAA3D50022F62D5C31CFBD6E15933A00B17FEFE13841CC4'

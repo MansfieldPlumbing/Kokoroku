@@ -164,7 +164,26 @@ Every choice here is in `breath-rules.txt` and `comma-rules.txt`, and the trace 
 | someone else, and this person was in another place | 0.93 | 57 |
 
 `StudentTurns` remembers who was in which place, by the word that governs it, from one passage to the next. It leans when the place held someone else and either the verb is the same or the person has changed places.
-How it is said is written by hand: the word before gives way (*tə*), and the pitch climbs to a third over the sentence's level and falls. It has been tested on persons only. Whether it holds for names, subjects and days is not known yet.
+How it is said is written by hand: the word before gives way (*tə*), and the pitch climbs to a third over the sentence's level and falls.
+
+**Does it hold for more than persons?** Not unchanged. Names pooled the same way are said with 1.20 against 1.19 anywhere else. It holds in a narrower form: the same verb, and a word not said in the last 30.
+
+| At the end of a phrase | New after the same verb | New anywhere else | The same one again |
+| --- | --- | --- | --- |
+| names, things, numbers and days together | 1.23 (1,283) | 1.14 (183,970) | 1.08 (489) |
+| one half of the readers | 1.21 | 1.14 | 1.07 |
+| the other half | 1.26 | 1.15 | 1.09 |
+
+The first count asked for a governing word of five letters or more and gave 1.28 on 873 cases. Numbers (16 cases there) and days (10) are too few to stand alone; they follow the names.
+
+*She called him. No, HE called her.* When two persons change places after the same verb, who does it goes from 0.44 to 0.67, whom from 0.31 to 0.77 and the verb falls from 1.29 to 0.79. That is 58 cases from 47 readers. In 48 % of the near ones readers lean on neither word strongly.
+She always leans, because that is what a listener expects of such a line. *You said THURSDAY*: when who and what both changed, readers lean on the last word alone 47 % of the time, on who alone 7 % and on both 8 %. A reading draws in that proportion, and how hard within 0.08.
+After a condition the question word is leaned on: *if it is late, HOW do I get home?* Readers give *how* 1.57 there against 1.20 opening a sentence, but only 13 cases were found.
+
+## I after a rest
+
+A sound is heard 5 steps before its place, so a short vowel after a rest falls mostly into the rest, where nothing is voiced. *I* had 25 to 75 ms, and what was heard began with the next word. The original does this too. Readers give it 100 ms
+(572 after a rest, half of them 70 to 130). It now has 125 ms after a rest and 75 elsewhere, and any opening word that is a vowel and little more is voiced and loud from where it is heard.
 
 ## Breath under the consonants
 
