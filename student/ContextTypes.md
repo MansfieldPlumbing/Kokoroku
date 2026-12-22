@@ -212,3 +212,22 @@ Holding pitch level at the edges of voiced sounds, the first idea for the sinkin
 
 `context-types.txt` and `melody/heart.bin` hold counts and fitted numbers. The corpora and novels are not here. UD English GUM is non-commercial and was not used.
 `melody/treasure-safe.psd1` keeps two lines that were judged good by ear, to compare a new melody with.
+
+## How questions, and replies of one word, are said
+
+A question's ending was seven rules that undid each other. It is one choice now, from evidence. `question-endings.txt` holds 299 questions as readers of LibriTTS-R said them,
+and lines a listener called good: kind, words, words after the one that carries the sense, and pitch at six places. A new question goes with those it is
+near to and one is drawn. How much each fact counts for nearness was learned on two thirds of the readers. On 176 questions of the others the distance from how they were
+said is 8.3, against 9.2 for the rules (0.93 +- 0.26 nearer).
+
+`heard.tsv` is what the listener said of lines he heard, with how each was said. The learner weighs it: it decides how far a rise may go. How often questions rise
+(yes or no 76 %, who and what 35 %) stays with the readers. Letting the ear decide that too made more than half of the yes or no questions fall.
+A new verdict is a new row there and another run of `tools/experiments/front-end-learning-20261222`, not a new rule.
+
+`lone-replies.txt`: *Okay* fell 9 semitones every time. In 1,890 clear replies of one word, from 60 conversations of the Santa Barbara Corpus, the usual movement is 2, and six
+shapes hold 63 % of it. Shape, length and height are drawn by the kind of reply. A word nobody listed gets everybody's odds.
+
+`word-leans.txt`: how strongly readers lean on 3,717 words and in which places, from 502,547 words by 225 readers. It foretells 41 % of the leaning in readers not used.
+
+Still set by hand: how the voice fades in the last sound, *er* shared between its two signs, how much a lean lifts, and the Californian accent, which is meant to stay as it was heard.
+The one-word replies and the leaning have not been judged by ear yet.

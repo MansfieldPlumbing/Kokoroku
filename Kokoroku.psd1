@@ -50,9 +50,12 @@
             Steady = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'The same curve without its tick-to-tick jitter. The ear heard no flutter in two blind clips.'
                 Open = '3 to 6 semitones from stock on six sentences' }
-            Learned = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody', 'VoiceRules', 'EnergyDips'); Range = 1.0
+            Learned = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
                 About = 'Pitch and energy from the contexts of each word, learned from how the original Heart reads. Needs Pronunciation Objects.'
                 Open = 'Heard and liked with its breaths. Its range is narrower than hers' }
+            Californian = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
+                About = 'As Learned, and questions end the way a listener heard as a Californian accent: up early, level, and the last sound held.'
+                Open = 'One listener, two questions. Not checked against speakers from there' }
             Lively = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody', 'VoiceRules', 'EnergyDips'); Range = 1.3
                 About = 'As Learned, with as wide a range as hers.'
                 Open = 'Sounds the same as Learned to the ear so far' }
@@ -219,6 +222,12 @@
             Source = 'What readers of LibriTTS-R do where no mark is written (Helsinki Prosody Corpus and LibriTTS-R alignments, CC BY 4.0). See student/ContextTypes.md' }
         EnergyDips = @{ Pack = $true; In = 'Repository'; File = 'student/energy-dips.txt'; Kind = 'Relationship'; SHA256 = '12E9BEB8CE0F22DB859CFD05DDEFAF8F6D67AE36D03003E4A8E0E05B6CEF37E9'
             Source = 'Energy of the original Heart against the learned melody, 2,003 stretches of 14 novels. See student/ContextTypes.md' }
+        WordLeans = @{ Pack = $true; In = 'Repository'; File = 'student/word-leans.txt'; Kind = 'Relationship'; SHA256 = '580CCC08C6DEE6BF5D5954AE5D59F0B40B5D68EA1305A456F66EE1D866472F7A'
+            Source = 'Learned from the Helsinki prosody corpus over LibriTTS, CC BY 4.0. student/ContextTypes.md' }
+        LoneReplies = @{ Pack = $true; In = 'Repository'; File = 'student/lone-replies.txt'; Kind = 'Relationship'; SHA256 = '10CD16F8E6A2C15129A2C1305369FB3FAE2BF0619F774C7CC4CD65A3CF8CA2FB'
+            Source = 'Measured on the Santa Barbara Corpus of Spoken American English. Only counts and averages. student/ContextTypes.md' }
+        QuestionEndings = @{ Pack = $true; In = 'Repository'; File = 'student/question-endings.txt'; Kind = 'Observation'; SHA256 = '8FEEBCD2C4BEF05BA521B87C5439EB61D6C90515169A6746135EE8E59259CAA7'
+            Source = 'Pitch measured in questions of LibriTTS-R, CC BY 4.0, weighed with student/heard.tsv. student/ContextTypes.md' }
         VoiceRules = @{ Pack = $true; In = 'Repository'; File = 'student/voice-rules.txt'; Kind = 'Relationship'; SHA256 = 'FAF3AA10A547089138890B405ECEE99B990A5111ED63D57994EC3951B11CEE3E'
             Source = 'What StudentDiscovery found in the original Heart reading stretches of 14 novels. See student/ContextTypes.md' }
         PassageClues = @{ Pack = $true; In = 'Repository'; File = 'student/passage-clues.txt'; Kind = 'Relationship'; SHA256 = 'CFCA0192E7578034997DE0E9394F43ADA1DBA22EE8234DCD9B6AA464D57F851A'
