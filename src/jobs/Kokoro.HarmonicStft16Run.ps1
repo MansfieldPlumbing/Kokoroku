@@ -37,6 +37,8 @@ function Add-KokoroHarmonicStft16JobSteps {
         [ValidateRange(2,1048576)][int]$Frames=7801,[ValidateRange(2,64)][int]$BatchTiles=16,
         [int]$InputBase=20,[long]$InputOffset=0,[int]$WeightsBase=21,[long]$WeightsOffset=0,[int]$TablesBase=22,[long]$TablesOffset=0,
         [int]$HarBase=23,[long]$HarOffset=256,
+        # A windowed har (a stream's span pieces): tile t at t - HarOrigin, the low plane HarPlaneTiles after the high.
+        [long]$HarOrigin=0,[int]$HarPlaneTiles=-1,
         # The signal buffer is already in VTCM (Kokoro.HarmonicSource16Run.ps1 writes it): no signal DMA.
         [switch]$SignalInVtcm,
         # A source computed in chunks: -Setup Only (weights, tables, har fills) once, then -Setup Skip per chunk for the
@@ -112,8 +114,9 @@ function Add-KokoroHarmonicStft16JobSteps {
         }
         if($startTile+$count -eq $tiles -and $endAt -eq $tiles){ & $padRows ($reg.HarHigh.Offset+($count-1)*4096L) 0x8000; & $padRows ($reg.HarLow.Offset+($count-1)*4096L) 0 }
         $s.Add(@{Op='syncht'})
-        & $dma $HarBase ($HarOffset+4096L*$startTile) 18 $reg.HarHigh.Offset (4096L*$count)
-        & $dma $HarBase ($HarOffset+4096L*$tiles+4096L*$startTile) 18 $reg.HarLow.Offset (4096L*$count)
+        $harPlane=if($HarPlaneTiles -ge 0){[long]$HarPlaneTiles}else{[long]$tiles}
+        & $dma $HarBase ($HarOffset+4096L*($startTile-$HarOrigin)) 18 $reg.HarHigh.Offset (4096L*$count)
+        & $dma $HarBase ($HarOffset+4096L*$harPlane+4096L*($startTile-$HarOrigin)) 18 $reg.HarLow.Offset (4096L*$count)
     }
 }
 

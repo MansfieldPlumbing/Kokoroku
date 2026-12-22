@@ -330,7 +330,12 @@ function New-KokoroGenerator60x16RunSteps {
             & $wsTensor 'Main128.Input' 'front 128' 'resblocks 3-5' $wsFast 8192 0 0 'Main' 1
             & $wsTensor 'Main128.Final' 'resblocks 3-5 mean' 'tail' $wsFast 8192 2 2 'Main' 1
             if($Source){
-                & $wsTensor 'Har128' 'harmonic source (before the spans)' 'noise_convs 1' $wsFast 8192 1 1 'Input' 0
+                # Under -SpanSource the source's pieces write har60 (Har128, two planes of 4096 bytes a tile) span by span:
+                # the har layout and noise_convs 1 read it, so it can be windowed too.
+                if($SpanSource){
+                    if($tiles60 -ne $wsFast){ throw "The source makes $tiles60 har tiles where front 128 has $wsFast." }
+                    & $wsTensor 'Har128' 'harmonic source (span pieces)' 'har layout, noise_convs 1' $wsFast 8192 1 1 'Har' 0 }
+                else { & $wsTensor 'Har128' 'harmonic source (before the spans)' 'noise_convs 1' $wsFast 8192 1 1 'Input' 0 }
                 & $wsTensor 'Source128.Input' 'noise_convs 1' 'noise_res 1' $wsFast 8192 0 0 'Source' 1
                 & $wsTensor 'Source128.Final' 'noise_res 1' 'front 128 add' $wsFast 8192 0 0 'Source' 1
             }
@@ -340,11 +345,19 @@ function New-KokoroGenerator60x16RunSteps {
             if($j1 -le $j0){ return }
             & $wsAdd "$role.Input" $wsAt 'Read' ($wsBatch*$j0) ([math]::Min($count,$wsBatch*$j1))
             & $wsAdd "$role.Final" $wsAt 'Write' ([math]::Max(0,$wsBatch*$j0-3)) ([math]::Min($count,$wsBatch*$j1-3)) }
-        $wsHarDone=0
+        $wsHarDone=0; $wsSrcDone=0
         foreach($wsSpan in $spans){
             $wsAt=$wsSpan.Index
             if($Source){
-                if($SpanSource){ $wsHarNeed=[math]::Min($wsSlow,[int]$wsSpan.C1+1); & $wsAdd 'Har256' $wsAt 'Write' $wsHarDone $wsHarNeed; $wsHarDone=[math]::Max($wsHarDone,$wsHarNeed) }
+                if($SpanSource){
+                    # As $spanSourceNeed: the source piece, then the har layout of the new Har256 tiles from har60.
+                    $wsHarNeed=[math]::Min($wsSlow,[int]$wsSpan.C1+1)
+                    if($two){
+                        $wsSrcNeed=[math]::Min($tiles60,[int]([math]::Ceiling([math]::Max([int]$wsSpan.G1+1,6*$wsHarNeed+1)/16.0)*16))
+                        & $wsAdd 'Har128' $wsAt 'Write' $wsSrcDone $wsSrcNeed; $wsSrcDone=[math]::Max($wsSrcDone,$wsSrcNeed)
+                        if($wsHarNeed -gt $wsHarDone){ & $wsAdd 'Har128' $wsAt 'Read' (6*$wsHarDone) ([math]::Min($tiles60,6*$wsHarNeed+1)) }
+                    }
+                    & $wsAdd 'Har256' $wsAt 'Write' $wsHarDone $wsHarNeed; $wsHarDone=[math]::Max($wsHarDone,$wsHarNeed) }
                 & $wsAdd 'Har256' $wsAt 'Read' ([math]::Max(0,$wsSpan.C0-1)) ([math]::Min($wsSlow,$wsSpan.C1+1)); & $wsAdd 'Source256.Input' $wsAt 'Write' $wsSpan.C0 $wsSpan.C1
                 & $wsSteps 'Source256' $wsAt $wsSpan.R0 $wsSpan.R1 $wsSlow
             }
@@ -388,7 +401,10 @@ function New-KokoroGenerator60x16RunSteps {
         }
     }
     # A windowed Har256 holds WindowTiles a plane, so the source's DDR ends there.
-    $harPmTiles=$tiles10
+    $harPmTiles=$tiles10; $har60Tiles=$tiles60
+    if($Source -and $spanMode -and $workspace['Har128'] -and $workspace['Har128'].Windowed){
+        $har60Tiles=$workspace['Har128'].WindowTiles; $harPmAt=[long]([math]::Ceiling(2L*$har60Tiles*4096/4096)*4096); $sections[0].HarAt=$harPmAt
+        $sourceDdrBytes=[long]([math]::Ceiling(($harPmAt+2L*$tiles10*16384)/4096)*4096) }
     if($Source -and $spanMode -and $workspace['Har256'].Windowed){
         $harPmTiles=$workspace['Har256'].WindowTiles; $sourceDdrBytes=[long]([math]::Ceiling(($harPmAt+2L*$harPmTiles*16384)/4096)*4096) }
     # A bound section's tensor (Input or Final) by its window: the tile offset of span k's origin (0 unless windowed).
@@ -1083,14 +1099,14 @@ function New-KokoroGenerator60x16RunSteps {
     # workspace. Complete output tiles are independent; the partial tile and the last row are done where they fall.
     $harLayoutChunks={param([int]$harFirst=0,[int]$harEnd=-1,[int]$harSpan=0)
         # Span harSpan's Har256 window starts at its origin (0 unless windowed); the low plane follows harPmTiles.
-        $harO=& $wsOrigin 'Har256' $harSpan
+        $harO=& $wsOrigin 'Har256' $harSpan; $h60O=& $wsOrigin 'Har128' $harSpan
         if($harEnd -lt 0){ $harEnd=$tiles10 }
         $chunk=$harChunkTiles; $phaseTileCount=[int][math]::Floor($upFramesWhole/32)
         $al64={param([long]$v) [long]([math]::Ceiling($v/65536)*65536)}
         $cHi=0L; $cLo=& $al64 ((6L*$chunk+1)*4096); $cPmHi=2*$cLo; $cPmLo=$cPmHi+(& $al64 ([long]$chunk*16384))
         for($a=$harFirst;$a -lt $harEnd;$a+=$chunk){
             $b=[math]::Min($harEnd,$a+$chunk); $srcFirst=6*$a; $srcEnd=[math]::Min($tiles60,6*$b+1); $n=$srcEnd-$srcFirst
-            & $dma 18 $cHi 25 ($har60At+$srcFirst*4096L) ($n*4096L); & $dma 18 $cLo 25 ($har60At+$tiles60*4096L+$srcFirst*4096L) ($n*4096L)
+            & $dma 18 $cHi 25 ($har60At+($srcFirst-$h60O)*4096L) ($n*4096L); & $dma 18 $cLo 25 ($har60At+$har60Tiles*4096L+($srcFirst-$h60O)*4096L) ($n*4096L)
             & $fillVectors $cPmHi (($b-$a)*128) 0x80008000L; & $fillVectors $cPmLo (($b-$a)*128) 0
             & $sync
             $vHi=$cHi-$srcFirst*4096L; $vLo=$cLo-$srcFirst*4096L; $vPmHi=$cPmHi-$a*16384L; $vPmLo=$cPmLo-$a*16384L
@@ -1151,7 +1167,8 @@ function New-KokoroGenerator60x16RunSteps {
         $spanSourcePiece={param($span)
             $need=& $spanSourceNeed $span; $srcNeed=$need[0]; $harNeed=$need[1]
             if($srcNeed -gt $sourceDone){
-                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
+                if($workspace['Har128'] -and $workspace['Har128'].Windowed){ & $wsCheck 'Har128' $span.Index 'Write' $sourceDone $srcNeed }
+                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -HarOrigin (& $wsOrigin 'Har128' $span.Index) -HarPlaneTiles $har60Tiles -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
                 & $sync; $sourceDone=$srcNeed
             }
             if($harNeed -gt $harDone){
@@ -1844,10 +1861,11 @@ function New-KokoroGenerator60x16RunSteps {
         foreach($t in $workspace.Values){
             if(-not $t.Windowed -or $k -eq 0 -or $t.Carries[$k] -eq 0 -or $t.Shifts[$k] -eq 0){ continue }
             if($t.Role -eq 'Har'){
-                # Two planes, each WindowTiles of 16384 bytes.
-                $moveBytes=[long]$t.Carries[$k]*16384L
-                foreach($plane in 0,1){ $slot=$harPmAt+$plane*[long]$t.WindowTiles*16384L
-                    & $dma 18 0 25 ($slot+$t.Shifts[$k]*16384L) $moveBytes; & $dma 25 $slot 18 0 $moveBytes }
+                # Two planes, each WindowTiles: Har256 phase-major (16384 bytes a tile), Har128 har60 (4096).
+                $planeAt,$planeTile=if($t.Tensor -eq 'Har256'){$harPmAt,16384L}else{$har60At,4096L}
+                $moveBytes=[long]$t.Carries[$k]*$planeTile
+                foreach($plane in 0,1){ $slot=$planeAt+$plane*[long]$t.WindowTiles*$planeTile
+                    & $dma 18 0 25 ($slot+$t.Shifts[$k]*$planeTile) $moveBytes; & $dma 25 $slot 18 0 $moveBytes }
                 continue }
             . $bind $(if($t.Role -eq 'Main'){$t.Of}else{$sourceSectionOf[$t.Of]})
             $slot=if($t.Tensor -like '*.Input'){$r0Slot}else{$finalOffset}; $moveBytes=[long]$t.Carries[$k]*$t.TileBytes
@@ -2334,7 +2352,7 @@ $resultLayout.DmaLedger=@($dmaLedger | Group-Object Section,Span,Class | ForEach
     # Span stage hand-offs: per tensor its producer, consumer, halo, window and the tiles carried into each span.
     $resultLayout.Workspace=@($workspace.Values | Select-Object Tensor,Producer,Consumer,Tiles,TileBytes,HaloBefore,HaloAfter,Windowed,WindowTiles,MaxCarry,InteriorCarries,Carries,Shifts,Origins)
     # The har tensors in the workspace: the 60x planes and the 10x front's phase-major planes.
-    if($Source){ $resultLayout.Har=[pscustomobject]@{SixtyOffset=$har60At;SixtyBytes=2L*$tiles60*4096;PhaseMajorOffset=$harPmAt;PhaseMajorBytes=2L*$harPmTiles*16384} }
+    if($Source){ $resultLayout.Har=[pscustomobject]@{SixtyOffset=$har60At;SixtyBytes=2L*$har60Tiles*4096;PhaseMajorOffset=$harPmAt;PhaseMajorBytes=2L*$harPmTiles*16384} }
     if($Source){ $resultLayout.SourceNoise=[pscustomobject]@{InputOffset=$sourceIn+$sourceLayout.F0Bytes;Bytes=$sourceLayout.HalfwordBytes;Seeded=$SeededNoise.IsPresent} }
     if($ControllerContact){ $resultLayout.ControllerContact=[pscustomobject]@{Offset=$contactOffset;SensitivityBytesPerStage=8L*$Channels;ControllerOffset=$contactOffset+18L*8*$Channels;ControllerBytes=$controllerBytes;Tiles=$tiles} }
     if($PmuEvents){$resultLayout.PmuProfile=[pscustomobject]@{Categories=$pmuCategories;SiteRecordOffset=$pmuSiteOffset;SiteRecordCount=$pmuSiteRecordCount;Sites=$pmuSites;LockstepTelemetryOffset=$lockstepTelemetryOffset;LockstepThreads=$BatchTiles}}
