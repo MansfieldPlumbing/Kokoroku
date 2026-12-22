@@ -380,7 +380,8 @@ function New-KokoroGenerator60x16RunSteps {
             & $wsSteps 'Main128' $wsAt $wsSpan.K0 $wsSpan.K1 $wsFast
             if($wsSpan.T1 -gt $wsSpan.T0){ & $wsAdd 'Main128.Final' $wsAt 'Read' ([math]::Max(0,$wsSpan.T0-2)) ([math]::Min($wsFast,$wsSpan.T1+2)) }
         }
-        $outputTensor=if($two){'Main128.Final'}else{'Main256.Final'}
+        # The last section's final tensor is the job's output, kept whole, unless the tail consumes it inside the spans.
+        $outputTensor=if($two){if($sections[1].Tail){''}else{'Main128.Final'}}else{'Main256.Final'}
         foreach($wsT in $workspace.Values){
             $wsN=$spans.Count; $wsO=[int[]]::new($wsN); $wsCarry=[int[]]::new($wsN); $wsShift=[int[]]::new($wsN); $wsWritten=if($wsT.Role -eq 'Input'){$wsT.Tiles}else{0}; $wsReach=0; $wsWindow=1; $wsPrev=0
             for($wsAt=0;$wsAt -lt $wsN;$wsAt++){
