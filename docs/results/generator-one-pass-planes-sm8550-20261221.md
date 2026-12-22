@@ -134,7 +134,35 @@ VTCM bytes, against the 7,602,176 granted:
 the larger step, and the brigade's gain was lost to exactly that wait. HMX itself is 12.5 ms of the section's 28.3 ms, so
 that is the floor for this step. The test: identical PCM, and DMA waiting clearly under today's 5.9 ms.
 
+## The 128-channel sections: 64 rows per crouton, or a thread of its own for HMX (on paper, nothing built)
+
+Per worker, from the captured run of `section-constant-group` (library `2F59E577…`), whose lockstep parts take 37.3 ms.
+The columns are the mean of the four workers:
+
+| Fill | Combine | Holding HMX | Waiting for HMX | Waiting for a neighbour | Mean, output and input transfers |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 20.4 ms | 5.9 ms | 5.9 ms | 1.6 ms | 0.5 ms | 1.8 ms |
+
+The vector units set the pace here, not HMX. While a worker issues its convolutions, its own vector context does nothing.
+
+| Change | Most it can save | Why |
+| --- | ---: | --- |
+| 64 rows per crouton | about 4.5 ms | Halves the 5.9 ms and removes the 1.6 ms, at best |
+| A fifth thread that only issues HMX, four vector workers | about 9 ms | A worker keeps only its 28.1 ms of fill, combine and transfers. HMX, 23.6 ms in all, fits beside them |
+| Both | about 9 ms | The four workers are the limit either way, until the fill gets faster |
+
+These are ceilings, not forecasts. They leave out handover costs and any slowdown from a fifth running thread.
+
+`generator-150x-study-sm8550-20261221.md` ruled out a dedicated matrix thread because the chip has four HVX contexts. That
+holds for three vector workers plus one matrix thread. It does not cover a fifth thread, which would need no HVX context:
+the V73 HVX manual allows more hardware threads than vector contexts. **Not known yet: how many hardware threads this
+chip has.** The phone can say (`qurt_sysenv_get_max_hw_threads`), and that comes before any building. With only four,
+the 64-row version is the next step here.
+
+A worker would also need another tile to work on while HMX has its last one, so more tiles in flight and more VTCM.
+
 ## Next
 
 - **256-channel section:** blocks of 8 tiles with the brigade, as budgeted above.
-- **128-channel section, 64 rows per crouton.** Halves its matrix passes. A worker's unit of work becomes 64 rows.
+- **128-channel sections:** read the hardware thread count on the phone. Five or more: a thread of its own for HMX. Four:
+  64 rows per crouton.
