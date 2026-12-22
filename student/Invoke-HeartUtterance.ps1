@@ -13,7 +13,7 @@ param(
     [switch] $Silent,
     [string] $DeviceModel,
     [ValidateRange(1, 8)][int] $Workers = 1,
-    [ValidateSet('Passage', 'Steady')][string] $LevelMode = 'Passage',
+    [ValidatePattern('^(Passage|Steady|Trailing[0-9]+)$')][string] $LevelMode = 'Passage',
     [string] $ScalesPath = "$HeartDirectory/scales.bin",
     # How the voice's signal levels follow a sentence's length, voicing and pitch, in place of the generator's fixed levels.
     [string] $LevelsPath = "$PSScriptRoot/heart-levels.f32",

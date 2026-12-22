@@ -49,7 +49,7 @@ param(
     [ValidatePattern('^[a-zA-Z0-9 _-]+$')][string] $DeviceModel,
     # How many runspaces prepare passages for a document.
     [ValidateRange(1, 8)][int] $Workers = 1,
-    [ValidateSet('Passage', 'Steady')][string] $LevelMode = 'Passage',
+    [ValidatePattern('^(Passage|Steady|Trailing[0-9]+)$')][string] $LevelMode = 'Passage',
     # The phone makes each passage's generator coefficients from its text, instead of reading heart-style.bin.
     [switch] $PhoneStyle
 )

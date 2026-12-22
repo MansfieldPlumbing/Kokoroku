@@ -767,6 +767,7 @@ try {
         $ready = [Threading.CountdownEvent]::new($workers); $readyClock = [Diagnostics.Stopwatch]::StartNew()
         # Levels=Steady: every passage's generator levels come from one typical passage instead of its own pitch (median of
         # Alice ch1 and a story chapter: 358 ticks, 92 % voiced, 157 Hz mean, 67 Hz spread), to hear what steady levels cost.
+        $trailingTicks = if ([string]$kv.Levels -clike 'Trailing*') { [int]([string]$kv.Levels).Substring(8) } else { 0 }; $trail = [Collections.Generic.List[float]]::new()
         $steadyPitch = if ([string]$kv.Levels -ceq 'Steady') { $p = [float[]]::new(358); for ($i = 0; $i -lt 329; $i++) { $p[$i] = 157 + ($i % 2 ? -67 : 67) }; , $p } else { $null }
         $crew = @(for ($i = 0; $i -lt $workers; $i++) {
         $worker = [powershell]::Create(); $workerSpace = [runspacefactory]::CreateRunspace($workerState); $workerSpace.Open(); $worker.Runspace = $workerSpace
@@ -783,7 +784,7 @@ try {
                     $clock = @{}; $made = Invoke-KokorokuStages $system $job.Text $clock; $stage = [Diagnostics.Stopwatch]::StartNew()
                     $kernel::PackHeart($made.Field, $made.F0, $Scales, $job.Target, 0); $clock['Pack'] = $stage.Elapsed.TotalMilliseconds; $stage.Restart()
                     if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style ($Steady ? $Steady : $made.F0) ; $clock['Levels'] = $stage.Elapsed.TotalMilliseconds; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
-                    $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.Clock = $clock; $job.Ms = $watch.Elapsed.TotalMilliseconds
+                    $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.F0 = $made.F0; $job.Clock = $clock; $job.Ms = $watch.Elapsed.TotalMilliseconds
                     # The core this passage finished on (field 39 of the thread's stat), for the profile by core.
                     try { $job.Core = [int](([IO.File]::ReadAllText('/proc/thread-self/stat') -replace '^.*\) ', '').Split(' ')[36]) } catch { $job.Core = -1 }
                 } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $job.Done.Set() }
@@ -814,7 +815,7 @@ try {
         $passes = [int]$kv.Document * ($streamDocument ? 1 : 2)
         try {
         for ($pass = 0; $pass -lt $passes; $pass++) {
-            $overlap = $streamDocument -or $pass % 2 -eq 0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0; $stageTotals = @{}; $coreMs = @{}; $coreN = @{}; $gc0 = @(0..2 | ForEach-Object { [GC]::CollectionCount($_) }); $gcPause0 = [GC]::GetTotalPauseDuration().TotalMilliseconds
+            $overlap = $streamDocument -or $pass % 2 -eq 0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0; $stageTotals = @{}; $trail.Clear(); $coreMs = @{}; $coreN = @{}; $gc0 = @(0..2 | ForEach-Object { [GC]::CollectionCount($_) }); $gcPause0 = [GC]::GetTotalPauseDuration().TotalMilliseconds
             $rendered = [Collections.Generic.List[double]]::new(); $ahead = [Collections.Generic.Queue[object]]::new(); $asked = 0; $deep = $overlap ? $workers : 0
             if ($null -ne $ready) { $null = $ready.Wait(); $lines.Add("WorkersReadyMs=$($readyClock.Elapsed.TotalMilliseconds.ToString('F1',$inv)) Workers=$workers"); $ready = $null }
             $documentClock = [Diagnostics.Stopwatch]::StartNew()
@@ -831,6 +832,11 @@ try {
                 while ($deep -and $asked -lt $passages.Length -and $asked -le $i + $deep) { $ahead.Enqueue((& $prepare $asked ($asked % $inputs.Count))); $asked++ }
                 try {
                     $prepared.Add($job.Ms)
+                    if ($trailingTicks -and $job.F0) {
+                        # Levels=Trailing: the levels come from the last $trailingTicks ticks of the stream, ending with this passage, in order.
+                        $trail.AddRange([float[]]$job.F0); $keep = [Math]::Max($trailingTicks, $job.F0.Length); if ($trail.Count -gt $keep) { $trail.RemoveRange(0, $trail.Count - $keep) }
+                        $job.Kms = Get-KokorokuGeneratorCoefficients $generatorStyle $job.Style $trail.ToArray()
+                    }
                     # Front-end time by stage across the pass (each worker's own clock), for the profile.
                     if ($null -ne $job.Core) { $coreMs["cpu$($job.Core)"] = [double]$coreMs["cpu$($job.Core)"] + $job.Ms; $coreN["cpu$($job.Core)"] = [int]$coreN["cpu$($job.Core)"] + 1 }
                     if ($job.Clock) { foreach ($k in @($job.Clock.Keys)) { $stageTotals[$k] = [double]$stageTotals[$k] + [double]$job.Clock[$k] } }

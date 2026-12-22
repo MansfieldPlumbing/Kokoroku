@@ -19,7 +19,20 @@ from zero history, run the passage's valid span and drain.
    ticks moves a channel's level by -1.0 to +0.6 dB (5th to 95th percentile); voiced fraction 0.4 to 0.8 by -1.4 to
    +1.1 dB; mean pitch 150 to 250 Hz by -1.3 to +1.4 dB. Length matters most for very short passages (the "Yes, of
    course" case in `student/HeartOnDevice.md`), which a stream no longer has.
-   **Streaming form:** a fixed length term, and voicing and pitch statistics from a trailing window, updated per span.
+   **Streaming form, tried on the phone (story ch1, 1 s windows against per-passage levels):** steady levels (one typical
+   passage) put 60 of 637 seconds more than 3 dB quieter and two near -25 dB; the six features from the last 358 ticks
+   put 22 of 637 more than 3 dB quieter (worst -17 dB); from the last 800 ticks, 81. The fit stands in for instance
+   norm over the passage, and its length terms do not carry to a window. Per-passage levels stay (tagged by start
+   tick) until the real running level below exists.
+
+   **The running level the DSP needs (for the emitter's HVX plan).** At each AdaIN site, per channel: the mean and
+   spread of the activation entering the norm, kept as running sums over a trailing window and updated once per tile
+   (a reduction over the tile's frames: one add and one multiply-add per value), then gain = gamma / sqrt(var + eps)
+   and bias = beta - mean * gain written where the host coefficients go today. That is 9,216 channels of state
+   (about 74 KB at FP32 for two moments), a reduction pass over each site's input (on the order of 2 % of that site's
+   convolution work at kernel 3, less at 7 and 11), and one rsqrt per channel per tile. It replaces the host's
+   per-passage fit, so HostCoefficients becomes the starting state only. The window and its hold through pauses are
+   set by listening, against per-passage levels on the same chapters.
    This is also the live volume normalization.
 2. **Voice row by phoneme count.** `Invoke-KokorokuStages` takes the style row at index phoneme count - 1. A stream
    uses one row, or a slowly drifting one.
