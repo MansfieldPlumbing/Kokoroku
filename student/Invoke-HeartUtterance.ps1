@@ -13,6 +13,7 @@ param(
     [switch] $Silent,
     [string] $DeviceModel,
     [ValidateRange(1, 8)][int] $Workers = 1,
+    [ValidateSet('Passage', 'Steady')][string] $LevelMode = 'Passage',
     [string] $ScalesPath = "$HeartDirectory/scales.bin",
     # How the voice's signal levels follow a sentence's length, voicing and pitch, in place of the generator's fixed levels.
     [string] $LevelsPath = "$PSScriptRoot/heart-levels.f32",
@@ -137,7 +138,7 @@ Get-FileHash -LiteralPath (@($CpuPackage,$GeneratorAssembly,$PackingPath) + @($o
 $probeOptions = @{
     EmissionDirectory = $dest; FixtureDirectory = $dest; GeneratorAssembly = (Resolve-Path $GeneratorAssembly).Path
     StudentHeart = $true; HeartStyle = $true; SharedWorkspace = $true; ResidentPayloads = $true; CapturePcm = $true
-    Composition = $Composition; Document = $Document; Workers = $Workers; Runs = $Runs; TimeoutSeconds = $TimeoutSeconds
+    Composition = $Composition; Document = $Document; Workers = $Workers; LevelMode = $LevelMode; Runs = $Runs; TimeoutSeconds = $TimeoutSeconds
     Soc = $Soc; PhoneStyle = $onPhone; Adb = $Adb; Silent = ($Silent -or $StreamDocument); StreamDocument = $StreamDocument.IsPresent
 }
 if ($DeviceModel) { $probeOptions.DeviceModel = $DeviceModel }

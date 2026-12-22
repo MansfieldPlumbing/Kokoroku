@@ -762,23 +762,33 @@ try {
             $streamShell = [powershell]::Create(); $streamShell.Runspace = $streamSpace
             $null = $streamShell.AddScript({ param($Invoke, $Arguments) $Invoke.DynamicInvoke($Arguments) }).AddArgument($invoke).AddArgument([object[]]@($handle, $scalars, $streamArgs))
         }
+        # The workers open as the app starts, before any text: each opens the front end and speaks one short word it throws
+        # away, so its first passage pays only for itself. The document's clock starts once all are ready.
+        $ready = [Threading.CountdownEvent]::new($workers); $readyClock = [Diagnostics.Stopwatch]::StartNew()
+        # Levels=Steady: every passage's generator levels come from one typical passage instead of its own pitch (median of
+        # Alice ch1 and a story chapter: 358 ticks, 92 % voiced, 157 Hz mean, 67 Hz spread), to hear what steady levels cost.
+        $steadyPitch = if ([string]$kv.Levels -ceq 'Steady') { $p = [float[]]::new(358); for ($i = 0; $i -lt 329; $i++) { $p[$i] = 157 + ($i % 2 ? -67 : 67) }; , $p } else { $null }
         $crew = @(for ($i = 0; $i -lt $workers; $i++) {
         $worker = [powershell]::Create(); $workerSpace = [runspacefactory]::CreateRunspace($workerState); $workerSpace.Open(); $worker.Runspace = $workerSpace
         $null = $worker.AddScript({
-            param($Script, $Composition, $Jobs, $Scales, $Blank, $Tables)
-            $ErrorActionPreference = 'Stop'; . $Script; $system = Open-Kokoroku $Script '' $Composition; $kernel = Open-KokorokuKernel $system 'StudentProsody' 'StudentAcousticField'
+            param($Script, $Composition, $Jobs, $Scales, $Blank, $Tables, $Ready, $Steady)
+            $ErrorActionPreference = 'Stop'
+            try {
+                . $Script; $system = Open-Kokoroku $Script '' $Composition; $kernel = Open-KokorokuKernel $system 'StudentProsody' 'StudentAcousticField'
+                $null = Invoke-KokorokuStages $system 'Yes.'; if ($Tables) { $null = Open-KokorokuGeneratorStyle $system $Tables }
+            } finally { $null = $Ready.Signal() }
             foreach ($job in $Jobs.GetConsumingEnumerable()) {
                 try {
                     $watch = [Diagnostics.Stopwatch]::StartNew(); [Buffer]::BlockCopy($Blank, 0, $job.Target, 0, $Blank.Length)
                     $clock = @{}; $made = Invoke-KokorokuStages $system $job.Text $clock; $stage = [Diagnostics.Stopwatch]::StartNew()
                     $kernel::PackHeart($made.Field, $made.F0, $Scales, $job.Target, 0); $clock['Pack'] = $stage.Elapsed.TotalMilliseconds; $stage.Restart()
-                    if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style $made.F0 ; $clock['Levels'] = $stage.Elapsed.TotalMilliseconds; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
+                    if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style ($Steady ? $Steady : $made.F0) ; $clock['Levels'] = $stage.Elapsed.TotalMilliseconds; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
                     $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.Clock = $clock; $job.Ms = $watch.Elapsed.TotalMilliseconds
                     # The core this passage finished on (field 39 of the thread's stat), for the profile by core.
                     try { $job.Core = [int](([IO.File]::ReadAllText('/proc/thread-self/stat') -replace '^.*\) ', '').Split(' ')[36]) } catch { $job.Core = -1 }
                 } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $job.Done.Set() }
             }
-        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank).AddArgument($phoneTables)
+        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank).AddArgument($phoneTables).AddArgument($ready).AddArgument($steadyPitch)
         [pscustomobject]@{ Shell = $worker; Space = $workerSpace; Working = $worker.BeginInvoke() } })
         $prepare = { param($index, $slot) $job = [hashtable]::Synchronized(@{ Text = $passages[$index]; Index = $index; Input = $inputs[$slot]; Target = $inputs[$slot].Bytes; Done = [Threading.ManualResetEventSlim]::new(); Error = $null }); $jobs.Add($job); $job }
         $render = { param($job)
@@ -806,6 +816,7 @@ try {
         for ($pass = 0; $pass -lt $passes; $pass++) {
             $overlap = $streamDocument -or $pass % 2 -eq 0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0; $stageTotals = @{}; $coreMs = @{}; $coreN = @{}; $gc0 = @(0..2 | ForEach-Object { [GC]::CollectionCount($_) }); $gcPause0 = [GC]::GetTotalPauseDuration().TotalMilliseconds
             $rendered = [Collections.Generic.List[double]]::new(); $ahead = [Collections.Generic.Queue[object]]::new(); $asked = 0; $deep = $overlap ? $workers : 0
+            if ($null -ne $ready) { $null = $ready.Wait(); $lines.Add("WorkersReadyMs=$($readyClock.Elapsed.TotalMilliseconds.ToString('F1',$inv)) Workers=$workers"); $ready = $null }
             $documentClock = [Diagnostics.Stopwatch]::StartNew()
             if ($streamDocument) {
                 foreach ($slot in $slots) { $Marshal::WriteInt32($slot.State, 0) }
