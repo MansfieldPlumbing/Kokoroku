@@ -532,8 +532,10 @@ function New-KokoroGenerator60x16RunSteps {
         $ringTiles=if($tall){$batch+1}else{2*$batch}; $ringBytes=[long]$ringTiles*$tileBytes; $fillBytes=($batch+2L)*$tileBytes; $guardBytes=2L*$tileBytes
         $historyBytes=[long]$branches*$guardBytes
         $tileRegions=[ordered]@{}; $at=0L
-        $tileRegions.Planes=$at; $at+=& $al ($(if($tall){2}else{$branches})*$planesStride)
-        if($at -gt 1048576){throw 'HMX planes must lie in the first 1 MiB of VTCM.'}
+        # With the brigade tall blocks have a third slot, past 1 MiB: only regions HMX reads must stay inside a VTCM page.
+        $planesSlots=if($tall){if($Brigade){3}else{2}}else{$branches}
+        $tileRegions.Planes=$at; $at+=& $al ($planesSlots*$planesStride)
+        if($at-$(if($planesSlots -gt $branches -or ($tall -and $Brigade)){$planesStride}else{0L}) -gt 1048576){throw 'HMX planes must lie in the first 1 MiB of VTCM.'}
         $fillAt=@{}
         foreach($plane in $(if($tall){,'High'}else{'High','Low'})){
             if([math]::Floor($at/1048576) -ne [math]::Floor(($at+$branches*$fillBytes-1)/1048576)){ $at=[long]([math]::Ceiling($at/1048576)*1048576) }
@@ -554,6 +556,7 @@ function New-KokoroGenerator60x16RunSteps {
     # inside one 1 MiB page. Its state, the VTCM bytes from the first ring to the last region the steps carry
     # (StateFrom, StateBytes), and the workspace slot it is saved to between spans.
     $spanSectionLayout={
+        $overlapFronts=$RoundedKernels -and $HvxThreads -gt 1 -and $WeightPlanes -eq 1  # HMX convolves a batch while the other hands combine the last
         $frontRegions=[ordered]@{}; $at=0L; $al={param([long]$v) [long]([math]::Ceiling($v/65536)*65536)}
         $place={param([string]$regionName,[long]$regionBytes,[switch]$Hmx)
             if($Hmx -and [math]::Floor($at/1048576) -ne [math]::Floor(($at+$regionBytes-1)/1048576)){ $at=[long]([math]::Ceiling($at/1048576)*1048576) }
@@ -563,10 +566,12 @@ function New-KokoroGenerator60x16RunSteps {
             . $place Planes (6L*$frontStride); . $place Input (($n+2)*32768L); . $place High (($n+2)*32768L) -Hmx; . $place Low (($n+2)*32768L) -Hmx
             . $place PhaseA ($n*16384L); . $place PhaseB ($n*16384L); . $place Target ((10L*$n+1)*16384); . $place Sum (10L*$n*16384)
             . $place Weights 786432; . $place Tables 163840; if($RoundedKernels){ . $place WeightsNext 786432 }
+            # The second planes take the input's place: only the leaky ReLU reads it, before the first convolution.
+            if($overlapFronts -and ($n+2)*32768L -ge 6L*$frontStride){ $frontRegions['PlanesNext']=$frontRegions.Input }
         } elseif($Front){
             # One piece of the span's mean tiles at a time; the three phase pairs' weights resident for the span.
             $n=[math]::Min((& $spanMax 'S0' 'S1'),$frontPieceTiles)
-            . $place Planes (6L*$frontStride); . $place Input (($n+2)*16384L); . $place High (($n+2)*16384L) -Hmx; . $place Low (($n+2)*16384L) -Hmx
+            . $place Planes (6L*$frontStride); if($overlapFronts){ . $place PlanesNext (6L*$frontStride) }; . $place Input (($n+2)*16384L); . $place High (($n+2)*16384L) -Hmx; . $place Low (($n+2)*16384L) -Hmx
             . $place Phase ($n*16384L); . $place Target ((6L*$n+4)*8192); . $place Sum (6L*$n*8192)
             . $place Weights 393216 -Hmx; . $place Weights1 393216 -Hmx; . $place Weights2 393216 -Hmx; . $place Tables 65536
         }
@@ -577,7 +582,7 @@ function New-KokoroGenerator60x16RunSteps {
             if($RoundedKernels){ . $place WindowNext (($batch+2)*$harTile) -Hmx; . $place WindowLowNext (($batch+2)*$harTile) -Hmx }
             . $place Sum ([long]$n*$tileBytes); . $place Weights $(if($Channels -eq 256){393216L}else{49152L}); . $place Tables $(if($Channels -eq 256){163840L}else{65536L})
         }
-        if($Front -or $sec.Source){ if($frontRegions.Planes+6L*$frontStride -gt 1048576){throw 'Front planes must lie in the first 1 MiB of VTCM.'}; $vtcmBytes=[math]::Max($vtcmBytes,$at) }
+        if($Front -or $sec.Source){ if($(if($frontRegions.Contains('PlanesNext')){[math]::Max($frontRegions.Planes,$frontRegions.PlanesNext)}else{$frontRegions.Planes})+6L*$frontStride -gt 1048576){throw 'Front planes must lie in the first 1 MiB of VTCM.'}; $vtcmBytes=[math]::Max($vtcmBytes,$at) }
         if($vtcmBytes -gt 8388608){throw "The span front needs $vtcmBytes bytes of VTCM."}
         $spanFront=$frontRegions
         if($sectionSchedule -eq 'Chunked'){ $stateFrom=$tileRegions.History; $stateBytes=$tileRegions.Weights-$tileRegions.History }
@@ -673,7 +678,8 @@ function New-KokoroGenerator60x16RunSteps {
     $tailWeightOffset=$weightBytes; $tailParameterOffset=$parameterBytes
     if($Tail){
         if($StopAfterStage -ge 0){throw '-Tail runs only after the whole stage'}
-        $tailLayout=Get-KokoroGeneratorTail16Layout -Frames $Frames
+        $tailBatch=if($RoundedKernels){12}else{16}  # twelve tiles share evenly among three hands and four
+        $tailLayout=Get-KokoroGeneratorTail16Layout -Frames $Frames -BatchTiles $tailBatch
         $vtcmBytes=[math]::Max($vtcmBytes,$tailLayout.VtcmBytes); $weightBytes+=172032; $parameterBytes+=16384
         $pcmOffset=[long]([math]::Ceiling($outputBytes/256)*256); $outputBytes=$(if($InputRingOnly){$pcmOffset}else{$pcmOffset+$tailLayout.OutputBytes-256})
     }
@@ -973,6 +979,20 @@ function New-KokoroGenerator60x16RunSteps {
                 }
             }
         }
+    }
+    # The other hands take the work and this thread goes on; $join before their output is read or the next hand-off.
+    $parallelStart={param([string]$body,[object[]]$off,[int]$count,[long[]]$Strides)
+        if($HvxThreads -lt 2 -or $off.Count -ge 5){ throw 'A started job needs other hands and at most four arguments.' }
+        $n=$off.Count; $chunk=[int][math]::Ceiling($count/($HvxThreads-1))
+        for($k=1;$k -lt $HvxThreads;$k++){
+            $o=($k-1)*$chunk; $c=[math]::Max(0,[math]::Min($chunk,$count-$o)); & $ptr 6 25 ($poolOffset+64*$k)
+            if($c){
+                for($i=0;$i -lt $n;$i++){ & $ptr 0 18 ($off[$i]+$o*$Strides[$i]); $s.Add(@{Op='store';s=6;t=0;Offset=(4*$i)}) }
+                & $imm 0 $c; $s.Add(@{Op='store';s=6;t=0;Offset=(4*$n)}); & $addr 0 $body; $s.Add(@{Op='store';s=6;t=0;Offset=44})
+            }
+            & $imm 0 $c; $s.Add(@{Op='store';s=6;t=0;Offset=48})
+        }
+        & $wake
     }
     $poolStart={
         if($HvxThreads -eq 1){return}
@@ -1633,6 +1653,11 @@ function New-KokoroGenerator60x16RunSteps {
                 if($ValidPcmSpans){ & $checkExtent $rangeDone (-$halo*$samplesPerTile) ($batch*$samplesPerTile) }
                 $j=$end; continue
             }
+            if($sectionSchedule -eq 'Chunked' -and $Brigade -and $tall -and $branches -eq 3 -and $period -eq 1 -and $end-$j -ge 2){
+                & $brigadeRegion $j $end
+                if($ValidPcmSpans){ & $checkExtent $rangeDone (-$halo*$samplesPerTile) ($batch*$samplesPerTile) }
+                $j=$end; continue
+            }
             if($loopEnd -gt $j){
                 & $imm 17 $j
                 $steps=& $label; $stepsDone=& $label
@@ -2160,6 +2185,110 @@ function New-KokoroGenerator60x16RunSteps {
     }
     # Stage st's weights of one branch, queued into the branch's slot of the stage buffer.
     $streamQueued={param([int]$st,[int]$branch) $g=$tileStages[6*$branch+$st]; & $dmaQueued 18 ($tileRegions.Weights+$streamAt[$branch]) 21 $g.WeightOffset $g.WeightBytes }
+    # The brigade over a run of uniform tall blocks. The matrix work and the hands each run their own list and wait only for
+    # what they read. The main thread runs convolution i of block n (18 a block, branch by branch, stage by stage); hands 1
+    # to 3 run phase i + 1: combine it, fill that branch's next stage (after stage 5 the next block's stage 0), save the
+    # history of convolution i + 1; the last phase of a block also takes the mean. Convolution i needs phase i - 2 (its fill,
+    # and its output slot of three combined). Counters across the run, in cached DDR: +0 convolutions done, +64 k phases
+    # done by hand k, +256 the block's base, 18 per block. Every address of a tall block is a constant.
+    $brigadeWords=$listOffset+1024; $brigadeStop=0x40000000L
+    $waitPast={param([int]$baseReg,[int]$offset,[int]$valueReg)   # until the word is greater than the register
+        $again=& $label; $ready=& $label
+        $s.Add(@{Op='load';d=3;s=$baseReg;Offset=$offset}); $s.Add(@{Op='gt';d=0;s=3;t=$valueReg}); $s.Add(@{Op='jump-p';u=0;Label=$ready}); & $spinStart
+        $s.Add(@{Op='label';Name=$again}); $s.Add(@{Op='pause';i=$poolPause}); & $spinCheck 3
+        $s.Add(@{Op='load';d=3;s=$baseReg;Offset=$offset}); $s.Add(@{Op='gt';d=0;s=3;t=$valueReg}); $s.Add(@{Op='jump-p';u=0;Label=$ready}); & $jump $again
+        $s.Add(@{Op='label';Name=$ready}) }
+    $brigadeConvs={ $order=@(0..($branches-1) | Sort-Object { -$sectionKernels[$_] }); for($st=0;$st -lt 6;$st++){ foreach($b in $order){ ,@($b,$st) } } }
+    # Hand k's program: r0 VTCM, r1 workspace. r26 the counters, r16 the block's base.
+    $brigadeHand={param([int]$k)
+        $name="brigade_hand_$k$sfx"; if($historyWrappers.ContainsKey($name)){ return $name }
+        $s=[Collections.Generic.List[hashtable]]::new(); $thread=$k; $st=0; $spinExit=$(if($SpinLimitMs){& $label}else{$null})
+        $convs=@(& $brigadeConvs); $hand=$brigadeTiles[$k]; $n=$hand.Count; $slot={param([long]$ring,[int]$tile) $ring+($tile+1)*[long]$tileBytes}
+        $copy={param([object[]]$ranges) foreach($range in $ranges){ & $ptr 7 18 ($range.Src+1024); & $ptr 8 18 ($range.Dst+1024); & $imm 9 ($range.Size/2048); & $call 'history_copy_croutons' } }
+        $s.Add(@{Op='allocframe';Bytes=48}); foreach($r in 16,18,24,26){ $s.Add(@{Op='store-d';s=29;t=$r;Offset=$(if($r -eq 16){0}else{8*[array]::IndexOf(@(16,18,24,26),$r)})}) }
+        $s.Add(@{Op='addi';d=18;s=0;i=0}); $s.Add(@{Op='addi';d=25;s=1;i=0}); & $ptr 26 25 $brigadeWords; $s.Add(@{Op='imm';d=16;i=0})
+        $loop=& $label; $leave=& $label; $s.Add(@{Op='label';Name=$loop})
+        for($i=1;$i -le 18;$i++){
+            $s.Add(@{Op='addi';d=1;s=16;i=($i-1)}); & $waitPast 26 0 1
+            if($i -eq 1){ $go=& $label; & $imm 4 $brigadeStop; $s.Add(@{Op='gt';d=0;s=4;t=3}); $s.Add(@{Op='jump-p';u=0;Label=$go}); & $jump $leave; $s.Add(@{Op='label';Name=$go}) }
+            # The last hand holds the block's last two tiles: it alone saves and restores the history.
+            if($k -eq 3){ foreach($c in $(if($i -eq 1){0,1}elseif($i -lt 18){,$i})){ & $copy @(& $brigadeRanges $convs[$c][1] $convs[$c][0] $true) } }
+            $b,$st=$convs[$i-1]; $p=[int][math]::Floor($st/2); $half=$st%2
+            $target=if($half){$tileRegions.Levels+([long]$branches*$p+$b)*$ringBytes}else{(& $stageAt $p)+$b*$ringBytes}
+            foreach($w in $hand){
+                & $ptr 0 18 ($tileRegions.Planes+(($i-1)%3)*$planesStride+$w*[long]$tileBytes); & $ptr 1 18 (& $slot $target $w); & $ptr 2 18 ($tileRegions.Records+(6*$b+$st)*[long]$recordBytes+$ratiosAt)
+                if($half){ & $ptr 5 18 (& $slot $(if($p){$tileRegions.Levels+([long]$branches*($p-1)+$b)*$ringBytes}else{$tileRegions.Input}) ($w-1)) }
+                $s.Add(@{Op='imm';d=3;i=1}); $s.Add(@{Op='imm';d=4;i=0}); & $call $(if($half){"body_combine_residual_separate$sfx"}else{"body_combine_conv$sfx"})
+            }
+            # The first hand alone reads a residual's carried tile (slot 0): once it has, this block's last tile takes its place.
+            if($k -eq 1 -and $half -and ($p -or $i -eq 6)){
+                $carried=if($p){$tileRegions.Levels+([long]$branches*($p-1)+$b)*$ringBytes}else{$tileRegions.Input}
+                & $copy @(@{Src=$carried+$batch*[long]$tileBytes;Dst=$carried;Size=$tileBytes})
+            }
+            $next=($st+1)%6; $source=if($st -eq 5){$tileRegions.Input}else{$target}
+            if($k -eq 3){ & $copy @(& $brigadeRanges $next $b $false) }
+            foreach($w in $hand){
+                & $ptr 0 18 (& $slot $source $w); & $ptr 1 18 (& $workAt 0 $b (2+$w)); & $ptr 2 18 (& $workAt 1 $b (2+$w)); & $ptr 3 18 ($tileRegions.Kms+(6*$b+$next)*[long]$kmsBytes)
+                $s.Add(@{Op='imm';d=4;i=1}); $s.Add(@{Op='imm';d=5;i=0}); & $call "body_turns$sfx"
+            }
+            if($i -eq 18){
+                for($level=0;$level -lt 3;$level++){ & $ptr $level 18 (& $slot ($tileRegions.Levels+(6L+$level)*$ringBytes) $hand[0]) }
+                & $ptr 3 18 ($tileRegions.Mean+$hand[0]*[long]$tileBytes); & $imm 4 $n; & $call "body_mean$sfx"
+            }
+            $s.Add(@{Op='syncht'}); $s.Add(@{Op='addi';d=1;s=16;i=$i}); $s.Add(@{Op='store';s=26;t=1;Offset=(64*$k)})
+        }
+        $s.Add(@{Op='addi';d=16;s=16;i=18}); & $jump $loop
+        $s.Add(@{Op='label';Name=$leave}); if($spinExit){ $s.Add(@{Op='label';Name=$spinExit}) }
+        foreach($r in 16,18,24,26){ $s.Add(@{Op='load-d';d=$r;s=29;Offset=(8*[array]::IndexOf(@(16,18,24,26),$r))}) }; $s.Add(@{Op='dealloc-return'})
+        $historyWrappers[$name]=$s.ToArray(); return $name
+    }
+    # Blocks j .. end - 1 (or, with -ValidPcmSpans, to the block the loop would have left at; r17 then holds the next one).
+    $brigadeRegion={param([int]$j,[int]$end)
+        $convs=@(& $brigadeConvs); $names=@($null)+@(for($k=1;$k -lt $HvxThreads;$k++){ & $brigadeHand $k })
+        $blockIn={param([int]$ahead) $s.Add(@{Op='addi';d=1;s=17;i=$ahead}); if($ahead){ & $imm 15 ($end-1); $s.Add(@{Op='min';d=1;s=1;t=15}) }
+            $s.Add(@{Op='asl-i';d=1;s=1;i=$blockShift}); & $imm 15 $r0Offset; $s.Add(@{Op='add';d=1;s=1;t=15}); $s.Add(@{Op='add';d=1;s=1;t=$r0Base}); & $ptr 2 18 ($tileRegions.Input+$tileBytes) }
+        $blockOut={ $s.Add(@{Op='addi';d=2;s=17;i=-1}); & $imm 15 $j; $s.Add(@{Op='max';d=2;s=2;t=15}); $s.Add(@{Op='asl-i';d=2;s=2;i=$blockShift}); & $imm 15 ($finalOffset-3L*$tileBytes); $s.Add(@{Op='add';d=2;s=2;t=15}); $s.Add(@{Op='add';d=2;s=2;t=25}); & $ptr 1 18 $tileRegions.Mean }
+        $queue={ if($dmaQueue.InFlight -ge 4){throw 'At most four queued DMA transfers.'}; & $ledgerAdd 'Tensor' $blockBytes; & $imm 3 $blockBytes; & $ptr 0 25 ($queueOffset+64L*$dmaQueue.InFlight)
+            foreach($step in @(New-KokoroDmaCopySteps -NoReturn -NoWait -Linked:($dmaQueue.InFlight -gt 0))){ $s.Add($step) }; $dmaQueue.InFlight++ }
+        & $imm 17 $j; & $dmaWait
+        & $blockIn 0; & $dmaRegisters $blockBytes; & $mark 'Dma'
+        $src=& $fillSource 0; $segments=[Collections.Generic.List[object]]::new()
+        for($w=0;$w -lt $batch;$w+=$share){ $segments.Add(@{Count=$share;Body="body_turnsB_$($src[1])$sfx";Arguments=@((& $tileArg $src[0] $null $w),(& $workAt 0 0 (2+$w)),(& $workAt 1 0 (2+$w)),$tileRegions.Kms)}) }
+        for($worker=0;$worker -lt $segments.Count;$worker++){ $segments[$worker].Body=& $historyBody $segments[$worker].Body 0 $worker $false }
+        & $dispatch $segments[0].Body $segments.ToArray(); & $mark 'AdaInSnake'
+        & $ptr 2 25 $brigadeWords; $s.Add(@{Op='imm';d=0;i=0}); foreach($at in 0,64,128,192,256){ $s.Add(@{Op='store';s=2;t=0;Offset=$at}) }
+        for($k=1;$k -lt $HvxThreads;$k++){
+            & $ptr 6 25 ($poolOffset+64*$k); $s.Add(@{Op='store';s=6;t=18;Offset=0}); $s.Add(@{Op='store';s=6;t=25;Offset=4}); & $imm 0 1; $s.Add(@{Op='store';s=6;t=0;Offset=8}); $s.Add(@{Op='store';s=6;t=0;Offset=48})
+            & $addr 0 $names[$k]; $s.Add(@{Op='store';s=6;t=0;Offset=44})
+        }
+        & $wake
+        $steps=& $label; $left=& $label; $s.Add(@{Op='label';Name=$steps}); $outerRepeat=$dmaRepeat; $dmaRepeat=$outerRepeat*[long]($end-$j)
+        $gate={param([int]$add) & $ptr 2 25 $brigadeWords; $s.Add(@{Op='load';d=1;s=2;Offset=256}); $s.Add(@{Op='addi';d=1;s=1;i=($add-1)}); foreach($k in 3,2,1){ & $waitPast 2 (64*$k) 1 } }
+        for($i=0;$i -lt 18;$i++){
+            & $mark 'Unmarked' -site 0; & $gate ($i-2); & $mark 'Decoder'
+            $dmaQueue.InFlight=[math]::Max(1,$dmaQueue.InFlight); & $dmaWait
+            $ahead=$convs[($i+2)%18]; & $streamQueued $ahead[1] $ahead[0]      # into the slot of the convolution that just ended
+            if($i -eq 2){ & $blockOut; & $queue }                                # the block before's mean (the first block's own slot at first: written again)
+            if($i -eq 8){ & $blockIn 1; & $queue }                              # the next block, once no residual reads this one
+            & $mark 'Dma'
+            $b,$st=$convs[$i]; $at=6*$b+$st
+            & $ptr 0 18 (& $workAt 0 $b 2); & $ptr 1 18 (& $workAt 1 $b 2); & $ptr 2 18 ($tileRegions.Weights+$streamAt[$b]); & $ptr 3 18 ($tileRegions.Records+$at*$recordBytes+$tablesAt); & $imm 4 $batch; & $ptr 5 18 ($tileRegions.Planes+($i%3)*$planesStride)
+            & $call "body_convB_b${b}_s$st$sfx"; & $mark 'HmxConv'
+            $s.Add(@{Op='syncht'}); & $ptr 2 25 $brigadeWords; $s.Add(@{Op='load';d=1;s=2;Offset=256}); $s.Add(@{Op='addi';d=1;s=1;i=($i+1)}); $s.Add(@{Op='store';s=2;t=1;Offset=0})
+        }
+        & $ptr 2 25 $brigadeWords; $s.Add(@{Op='load';d=1;s=2;Offset=256}); $s.Add(@{Op='addi';d=1;s=1;i=18}); $s.Add(@{Op='store';s=2;t=1;Offset=256}); $s.Add(@{Op='addi';d=17;s=17;i=1})
+        $dmaRepeat=$outerRepeat
+        if($ValidPcmSpans){ & $checkExtent $left (-$halo*$samplesPerTile) ($batch*$samplesPerTile) }
+        & $imm 15 $end; $s.Add(@{Op='eq';d=0;s=17;t=15}); $s.Add(@{Op='jump-p';u=0;Label=$left}); & $jump $steps
+        $s.Add(@{Op='label';Name=$left}); & $gate 0; & $ptr 2 25 $brigadeWords; & $imm 0 $brigadeStop; $s.Add(@{Op='store';s=2;t=0;Offset=0}); & $join; & $mark 'Decoder'
+        if($SpinLimitMs){
+            $ok=& $label
+            & $ptr 8 25 ($poolOffset+512); $s.Add(@{Op='load';d=9;s=8;Offset=0}); $s.Add(@{Op='imm';d=7;i=0})
+            $s.Add(@{Op='eq';d=0;s=9;t=7}); $s.Add(@{Op='jump-p';u=0;Label=$ok}); & $spinLeave
+            $s.Add(@{Op='label';Name=$ok})
+        }
+        $dmaQueue.InFlight=1; & $dmaWait; & $streamQueued $convs[2][1] $convs[2][0]; & $blockOut; & $queue; & $dmaWait
+    }
     $chunkedRun={param([int]$j0,[int]$j1)
         if($AsyncWeights){ for($branch=0;$branch -lt $branches;$branch++){ & $streamQueued 0 $branch } }
         & $stepRange $j0 $j1 { param($block,$parity) & $chunkedStep $block } 1
@@ -2195,6 +2324,8 @@ function New-KokoroGenerator60x16RunSteps {
         $upBatch10=[int][math]::Floor($frontStride/16384)
         # -RoundedKernels: two weight slots; the next phase's weights are queued as this phase starts, and waited for after it.
         if($RoundedKernels){ & $dmaQueued 18 $F.Weights 21 ($frontWeightOffset+393216) 786432 }
+        $overlap=$F.Contains('PlanesNext'); $step10=0
+        $interleave10={param([int]$r) if($r%2){ & $sync; & $ptr 0 18 $F.PhaseA; & $ptr 1 18 $F.Target; & $imm 2 (($r-1)/2); & $imm 3 $pairs; & $ptr 4 18 $F.PhaseB; & $call 'body_front10_interleave'; & $mark 'Combine'; & $sync } }
         for($r=0;$r -lt 10;$r++){
             $phaseWeights=$F.Weights
             if($RoundedKernels){
@@ -2202,14 +2333,20 @@ function New-KokoroGenerator60x16RunSteps {
                 if($r -lt 9){ & $dmaQueued 18 $(if($r%2){$F.Weights}else{$F.WeightsNext}) 21 ($frontWeightOffset+393216+($r+1)*786432L) 786432 }
             } else { & $dma 18 $F.Weights 21 ($frontWeightOffset+393216+$r*786432L) 786432 }
             for($start=0;$start -lt $n;$start+=$upBatch10){
-                $count=[math]::Min($upBatch10,$n-$start)
-                & $ptr 0 18 ($F.High+32768+$start*32768L); & $ptr 1 18 ($F.Low+32768+$start*32768L); & $ptr 2 18 $phaseWeights; & $ptr 3 18 ($F.Tables+16384+12288*$r); & $imm 4 $count; & $ptr 5 18 $F.Planes
+                $count=[math]::Min($upBatch10,$n-$start); $planesAt=if($overlap -and $step10%2){$F.PlanesNext}else{$F.Planes}
+                & $ptr 0 18 ($F.High+32768+$start*32768L); & $ptr 1 18 ($F.Low+32768+$start*32768L); & $ptr 2 18 $phaseWeights; & $ptr 3 18 ($F.Tables+16384+12288*$r); & $imm 4 $count; & $ptr 5 18 $planesAt
                 & $call $(if($r -lt 5){'body_conv_front10_up_early'}else{'body_conv_front10_up_late'}); & $mark 'HmxConv'; & $sync
+                if($overlap){
+                    if($step10){ & $join; & $mark 'Combine'; if($start -eq 0){ & $interleave10 ($r-1) } }
+                    & $parallelStart "body_combine_front$sfx" @($planesAt,($(if($r%2){$F.PhaseB}else{$F.PhaseA})+$start*16384L),($F.Tables+139264+1024*$r-1024)) $count @($tileBytes,$tileBytes,0)
+                    $step10++; & $mark 'Combine'; continue
+                }
                 & $parallel $(if($WeightPlanes -eq 2){"body_combine_conv$sfx"}else{"body_combine_front$sfx"}) @($F.Planes,($(if($r%2){$F.PhaseB}else{$F.PhaseA})+$start*16384L),($F.Tables+139264+1024*$r-1024)) @($true,$true,$false) $count
                 & $mark 'Combine'
             }
-            if($r%2){ & $sync; & $ptr 0 18 $F.PhaseA; & $ptr 1 18 $F.Target; & $imm 2 (($r-1)/2); & $imm 3 $pairs; & $ptr 4 18 $F.PhaseB; & $call 'body_front10_interleave'; & $mark 'Combine'; & $sync }
+            if(-not $overlap){ & $interleave10 $r }
         }
+        if($overlap){ & $join; & $mark 'Combine'; & $interleave10 9 }
         if($ExportFrontTensors){ & $sync; & $dma 25 ($upsSlot+$t0*16384L) 18 $F.Target (($t1-$t0)*16384L) }
         & $dma 18 $F.Sum $sourceBase ($sourceAt+$t0*16384L) (($t1-$t0)*16384L); & $sync
         if(0 -notin $SuppliedSectionInputs){
@@ -2258,13 +2395,8 @@ function New-KokoroGenerator60x16RunSteps {
                 & $dmaQueued 18 ($F.Input+($nextFirst-$s1+1)*16384L) 25 ($chainOffset+$nextFirst*16384L) (($nextLast-$nextFirst)*16384L)
             }
         }
-        for($c=0;$c -lt 3;$c++){
-            for($start=0;$start -lt $n;$start+=$upBatch){
-                $count=[math]::Min($upBatch,$n-$start)
-                & $ptr 0 18 ($F.High+($start+1)*16384L); & $ptr 1 18 ($F.Low+($start+1)*16384L); & $ptr 2 18 $slots[$c]; & $ptr 3 18 ($F.Tables+16384+12288*$c); & $imm 4 $count; & $ptr 5 18 $F.Planes
-                & $call $(if($c -lt 2){'body_conv_front_up_early'}else{'body_conv_front_up_late'}); & $mark 'HmxConv'; & $sync
-                & $parallel 'body_combine_conv256' @($F.Planes,($F.Phase+$start*16384L),($F.Tables+53248+2048*$c-1024)) @($true,$true,$false) $count -Strides @(16384,16384,0); & $mark 'Combine'; & $sync
-            }
+        $overlap=$F.Contains('PlanesNext'); $step1=0
+        $interleave1={param([int]$c)
             $wholeTiles=if($RoundedKernels){[int][math]::Floor($pairs/16)}else{0}
             if($wholeTiles){
                 & $parallel "body_front_interleave_$c" @($F.Phase,$F.Target) @($true,$true) $wholeTiles -Strides @(16384,49152)
@@ -2275,6 +2407,21 @@ function New-KokoroGenerator60x16RunSteps {
             }
             & $mark 'Combine'; & $sync
         }
+        for($c=0;$c -lt 3;$c++){
+            for($start=0;$start -lt $n;$start+=$upBatch){
+                $count=[math]::Min($upBatch,$n-$start); $planesAt=if($overlap -and $step1%2){$F.PlanesNext}else{$F.Planes}
+                & $ptr 0 18 ($F.High+($start+1)*16384L); & $ptr 1 18 ($F.Low+($start+1)*16384L); & $ptr 2 18 $slots[$c]; & $ptr 3 18 ($F.Tables+16384+12288*$c); & $imm 4 $count; & $ptr 5 18 $planesAt
+                & $call $(if($c -lt 2){'body_conv_front_up_early'}else{'body_conv_front_up_late'}); & $mark 'HmxConv'; & $sync
+                if($overlap){
+                    if($step1){ & $join; & $mark 'Combine'; if($start -eq 0){ & $interleave1 ($c-1) } }
+                    & $parallelStart 'body_combine_conv256' @($planesAt,($F.Phase+$start*16384L),($F.Tables+53248+2048*$c-1024)) $count @(16384,16384,0)
+                    $step1++; & $mark 'Combine'; continue
+                }
+                & $parallel 'body_combine_conv256' @($F.Planes,($F.Phase+$start*16384L),($F.Tables+53248+2048*$c-1024)) @($true,$true,$false) $count -Strides @(16384,16384,0); & $mark 'Combine'; & $sync
+            }
+            if(-not $overlap){ & $interleave1 $c }
+        }
+        if($overlap){ & $join; & $mark 'Combine'; & $interleave1 2 }
         if($s0 -eq 0){
             # Reflection: padded frame 0 is padded frame 2 (even halfwords of row pairs 0 and 1 of tile 0).
             & $imm 6 0xFFFF0000L; $s.Add(@{Op='vsplat';d=30;s=6}); & $imm 6 0x0000FFFFL; $s.Add(@{Op='vsplat';d=31;s=6})
@@ -2378,7 +2525,7 @@ function New-KokoroGenerator60x16RunSteps {
                 if($hits.Count -ne 1){throw "A PCM batch address is not one immediate ($($hits.Count)) from $from of $($s.Count): $(($s[$from..([math]::Min($s.Count-1,$from+7))] | ForEach-Object { "$($_.Op):$($_.x):$($_.i)" }) -join " ") want $value"}
                 $s[$hits[0]].Ring=@{Base=($pcmRingAt+$value-$pcmSlotAt);SlotBytes=$pcmSlotBytes;Slots=$InputRing} }}
         }
-        Add-KokoroGeneratorTail16JobSteps -BeforePcmBatch $beforeBatch -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $Frames -InputBase 25 -InputOffset $finalOffset -WeightsBase 21 -WeightsOffset $tailWeightOffset -TablesBase 22 -TablesOffset $tailParameterOffset @tailPcm -FirstTile $t0 -EndTile $t1 -LabelPrefix "t16r$t0"
+        Add-KokoroGeneratorTail16JobSteps -BatchTiles $tailBatch -BeforePcmBatch $beforeBatch -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $Frames -InputBase 25 -InputOffset $finalOffset -WeightsBase 21 -WeightsOffset $tailWeightOffset -TablesBase 22 -TablesOffset $tailParameterOffset @tailPcm -FirstTile $t0 -EndTile $t1 -LabelPrefix "t16r$t0"
         if($DocumentStream){$s.Add(@{Op='load';d=23;s=29;Offset=60})}
     }
     # Spans ($spans): per span the 256-channel front and section, then the 128-channel front, section and tail. A
@@ -2847,7 +2994,7 @@ function New-KokoroGenerator60x16RunSteps {
         $bodies.Add(@('body_front_add',@(& $packets @(New-KokoroFrontAddSteps))))
     }
     if($Tail){
-        foreach($pair in (Get-KokoroGeneratorTail16Bodies -PlaneStride $tailLayout.PlaneStride)){
+        foreach($pair in (Get-KokoroGeneratorTail16Bodies -PlaneStride $tailLayout.PlaneStride -SpectrumLowDelta ($tailLayout.Regions.SpectrumLow.Offset-$tailLayout.Regions.Spectrum.Offset))){
             if($VectorPackets -and $pair[0] -in 'body_leaky','body_combine','body_pcm_combine','body_spectrum'){ $pair[1]=Group-HexagonPackets $pair[1] }
             $bodies.Add($pair)
         }

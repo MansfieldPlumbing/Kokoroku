@@ -20,11 +20,14 @@ function Get-KokoroGeneratorTail16Layout {
     $tiles=[int][math]::Ceiling($Frames/32)
     $al={param([long]$v) [long]([math]::Ceiling($v/65536)*65536)}
     $regions=[ordered]@{}; $at=0L
-    # HMX activation sources first, none crossing a 4 MiB VTCM page.
-    foreach($r in @(@('Window',(($BatchTiles+2)*8192)),@('WindowLow',(($BatchTiles+2)*8192)),@('Spectrum',(($BatchTiles+2)*4096)),@('SpectrumLow',(($BatchTiles+2)*4096)),
-        @('Planes',(6L*$BatchTiles*4096)),@('Weights',172032),@('Tables',16384),@('Logits',($BatchTiles*4096)),@('Pcm',($BatchTiles*4096)),@('Input',(($BatchTiles+2)*8192)))+$(if($RoundedKernels){ ,@('InputNext',(($BatchTiles+2)*8192)); ,@('Samples',($BatchTiles*320)) })){
+    # HMX activation sources first, none crossing a 4 MiB VTCM page. -RoundedKernels: three sets of planes before them, in
+    # the first 1 MiB, so one is convolved into while the hands read another; no HMX source crosses a 1 MiB page.
+    foreach($r in @($(if($RoundedKernels){ foreach($name in 'Planes','PlanesNext','PlanesPcm'){ ,@($name,(6L*$BatchTiles*4096)) }; ,@('Tables',16384) })+@(@('Window',(($BatchTiles+2)*8192)),@('WindowLow',(($BatchTiles+2)*8192)),@('Spectrum',(($BatchTiles+2)*4096)),@('SpectrumLow',(($BatchTiles+2)*4096)),
+        $(if(-not $RoundedKernels){ ,@('Planes',(6L*$BatchTiles*4096)) }),@('Weights',172032),$(if(-not $RoundedKernels){ ,@('Tables',16384) }),@('Logits',($BatchTiles*4096)),@('Pcm',($BatchTiles*4096)),@('Input',(($BatchTiles+2)*8192)))+$(if($RoundedKernels){ ,@('InputNext',(($BatchTiles+2)*8192)); ,@('Samples',($BatchTiles*320)) }) | Where-Object { $_ })){
         $regions[$r[0]]=[ordered]@{Offset=$at;Bytes=[long]$r[1]}; $at+=& $al $r[1]
     }
+    if($RoundedKernels -and $regions.PlanesPcm.Offset+$regions.PlanesPcm.Bytes -gt 1048576){ throw 'The tail planes must lie in the first 1 MiB of VTCM.' }
+    if($RoundedKernels){ foreach($name in 'Window','WindowLow','Spectrum','SpectrumLow','Weights'){ $w=$regions[$name]; if([math]::Floor($w.Offset/1048576) -ne [math]::Floor(($w.Offset+$w.Bytes-1)/1048576)){ throw "$name crosses a 1 MiB page of VTCM." } } }
     $page=4194304
     foreach($name in 'Window','WindowLow','Spectrum','SpectrumLow'){ $w=$regions[$name]; if([math]::Floor($w.Offset/$page) -ne [math]::Floor(($w.Offset+$w.Bytes-1)/$page)){throw "$name crosses a 4 MiB VTCM boundary"} }
     $pcmBytes=[long]([math]::Ceiling(2*5*32*$tiles/256)*256)
@@ -110,13 +113,38 @@ function Add-KokoroGeneratorTail16JobSteps {
     $spectrumAt={param([int]$plane,[int]$tile,[int]$base) $(if($plane){$reg.SpectrumLow.Offset}else{$reg.Spectrum.Offset})+($tile-$base)*4096L}
     $spectrumDump={param([int]$tile,[int]$base,[int]$count) if($DumpBase -lt 0){ return }; $s.Add(@{Op='syncht'})
         for($plane=0;$plane -lt 2;$plane++){ & $dma $DumpBase ($DumpOffset+$tiles*4096L+$plane*($tiles+2)*4096L+($tile+1)*4096L) 18 (& $spectrumAt $plane $tile $base) ($count*4096L) } }
+    # One chunk of the input to conv_post's planes: its input, the leaky ReLU into the window, the convolution. $Meanwhile
+    # starts the other hands' work between the last two; they are joined after the convolution.
+    $toPlanes={param([int]$chunkAt,[int]$chunk,[long]$planesAt,[scriptblock]$Meanwhile)
+        $first=[math]::Max(0,$chunkAt-1);$last=[math]::Min($tiles,$chunkAt+$chunk+1)
+        $inputAt=$reg.Input.Offset
+        if($queueInput){
+            if($chunks[$script:tailChunk][0] -ne $chunkAt -or $chunks[$script:tailChunk][1] -ne $chunk){ throw 'The tail queued another chunk.' }
+            if($script:tailReady -lt $script:tailChunk){ & $loadChunk $script:tailChunk }; & $dmaWait
+            if($script:tailChunk%2){ $inputAt=$reg.InputNext.Offset }; $script:tailChunk++
+            if($script:tailChunk -lt $chunks.Count){ & $loadChunk $script:tailChunk; $script:tailReady=$script:tailChunk }
+        } else { & $dma 18 $reg.Input.Offset $InputBase ($InputOffset+$first*8192L) (($last-$first)*8192L) }
+        if($chunkAt -eq 0){ & $fill $reg.Window.Offset 64 0x80008000L; & $fill $reg.WindowLow.Offset 64 0 }
+        if($chunkAt+$chunk -eq $tiles){ & $fill ($reg.Window.Offset+($chunk+1)*8192) 64 0x80008000L; & $fill ($reg.WindowLow.Offset+($chunk+1)*8192) 64 0 }
+        if($EmitParallel){
+            & $EmitParallel 'body_leaky' @($inputAt,($reg.Window.Offset+($first-$chunkAt+1)*8192),($reg.WindowLow.Offset+($first-$chunkAt+1)*8192)) @(128,128,128) (64*($last-$first))
+        } else {
+            & $ptr 0 18 $reg.Input.Offset; & $ptr 1 18 ($reg.Window.Offset+($first-$chunkAt+1)*8192); & $ptr 2 18 ($reg.WindowLow.Offset+($first-$chunkAt+1)*8192); & $imm 3 (64*($last-$first))
+            & $call 'body_leaky'
+        }
+        $s.Add(@{Op='syncht'})
+        if($Meanwhile){ & $Meanwhile }
+        & $ptr 0 18 ($reg.Window.Offset+8192); & $ptr 1 18 ($reg.WindowLow.Offset+8192); & $ptr 2 18 $reg.Weights.Offset; & $ptr 3 18 $reg.Tables.Offset; & $imm 4 $chunk; & $ptr 5 18 $planesAt
+        & $call 'body_conv_post'
+        $s.Add(@{Op='syncht'}); if($Meanwhile){ & $join }
+    }
     $lastFrame=$Frames-2; $lastTile=[int][math]::Floor($lastFrame/32)
     # Spectrum tiles [haveFrom, haveTo) are in the window at windowBase.
     $haveTo=[math]::Max(0,$FirstTile-1); $haveFrom=$haveTo; $windowBase=$FirstTile-1
     # -RoundedKernels inside a job with a DMA queue: two input buffers. The next chunk's input is queued as this chunk's
     # leaky ReLU starts, and waited for before the batch's PCM leaves. A chunk's input is a function of its place alone.
     $queueInput=$RoundedKernels -and $EmitParallel -and $dmaQueued -and $DumpBase -lt 0
-    $chunks=[Collections.Generic.List[int[]]]::new(); $chunkIndex=0; $ready=-1
+    $chunks=[Collections.Generic.List[int[]]]::new(); $script:tailChunk=0; $script:tailReady=-1; $ahead=-1
     if($queueInput){
         for($a=$FirstTile;$a -lt $EndTile;$a+=$batch){ $to=[math]::Min($tiles,[math]::Min($a+$batch,$EndTile)+1); $from=if($chunks.Count){$chunks[-1][0]+$chunks[-1][1]}else{$haveTo}
             for($q=$from;$q -lt $to;$q+=$batch){ $chunks.Add([int[]]@($q,[math]::Min($batch,$to-$q))) } }
@@ -135,26 +163,18 @@ function Add-KokoroGeneratorTail16JobSteps {
         $need=[math]::Min($tiles,$startTile+$count+1)
         for($chunkAt=$haveTo;$chunkAt -lt $need;$chunkAt+=$batch){
             $chunk=[math]::Min($batch,$need-$chunkAt)
-            $first=[math]::Max(0,$chunkAt-1);$last=[math]::Min($tiles,$chunkAt+$chunk+1)
-            $inputAt=$reg.Input.Offset
             if($queueInput){
-                if($chunks[$chunkIndex][0] -ne $chunkAt -or $chunks[$chunkIndex][1] -ne $chunk){ throw 'The tail queued another chunk.' }
-                if($ready -lt $chunkIndex){ & $loadChunk $chunkIndex }; & $dmaWait
-                if($chunkIndex%2){ $inputAt=$reg.InputNext.Offset }; $chunkIndex++
-                if($chunkIndex -lt $chunks.Count){ & $loadChunk $chunkIndex; $ready=$chunkIndex }
-            } else { & $dma 18 $reg.Input.Offset $InputBase ($InputOffset+$first*8192L) (($last-$first)*8192L) }
-            if($chunkAt -eq 0){ & $fill $reg.Window.Offset 64 0x80008000L; & $fill $reg.WindowLow.Offset 64 0 }
-            if($chunkAt+$chunk -eq $tiles){ & $fill ($reg.Window.Offset+($chunk+1)*8192) 64 0x80008000L; & $fill ($reg.WindowLow.Offset+($chunk+1)*8192) 64 0 }
-            if($EmitParallel){
-                & $EmitParallel 'body_leaky' @($inputAt,($reg.Window.Offset+($first-$chunkAt+1)*8192),($reg.WindowLow.Offset+($first-$chunkAt+1)*8192)) @(128,128,128) (64*($last-$first))
+                # HMX convolves the next chunk while the other hands take this one from its planes to the spectrum window.
+                $at=0; while($chunks[$at][0] -ne $chunkAt){ $at++ }
+                $planes=@($reg.Planes.Offset,$reg.PlanesNext.Offset)
+                if($ahead -ne $chunkAt){ & $toPlanes $chunkAt $chunk $planes[$at%2] }
+                $toSpectrum=@(($planes[$at%2]),$reg.Logits.Offset,(& $spectrumAt 0 $chunkAt $base),($reg.Tables.Offset+8192)); $toStrides=@(4096,4096,4096,0); $toCount=$chunk  # $chunk is the next one inside the block below
+                if($at+1 -lt $chunks.Count){
+                    $ahead=$chunks[$at+1][0]
+                    & $toPlanes $ahead $chunks[$at+1][1] $planes[($at+1)%2] { & $parallelStart 'body_planes_spectrum' $toSpectrum $toCount $toStrides }
+                } else { & $EmitParallel 'body_planes_spectrum' $toSpectrum $toStrides $chunk }
             } else {
-                & $ptr 0 18 $reg.Input.Offset; & $ptr 1 18 ($reg.Window.Offset+($first-$chunkAt+1)*8192); & $ptr 2 18 ($reg.WindowLow.Offset+($first-$chunkAt+1)*8192); & $imm 3 (64*($last-$first))
-                & $call 'body_leaky'
-            }
-            $s.Add(@{Op='syncht'})
-            & $ptr 0 18 ($reg.Window.Offset+8192); & $ptr 1 18 ($reg.WindowLow.Offset+8192); & $ptr 2 18 $reg.Weights.Offset; & $ptr 3 18 $reg.Tables.Offset; & $imm 4 $chunk; & $ptr 5 18 $reg.Planes.Offset
-            & $call 'body_conv_post'
-            $s.Add(@{Op='syncht'})
+            & $toPlanes $chunkAt $chunk $reg.Planes.Offset
             if($EmitParallel){
                 & $EmitParallel 'body_combine' @($reg.Planes.Offset,$reg.Logits.Offset,0) @(4096,4096,0) $chunk
             } else {
@@ -169,6 +189,7 @@ function Add-KokoroGeneratorTail16JobSteps {
                 & $ptr 0 18 $reg.Logits.Offset; & $ptr 1 18 (& $spectrumAt 0 $chunkAt $base); & $ptr 2 18 (& $spectrumAt 1 $chunkAt $base); & $ptr 3 18 ($reg.Tables.Offset+8192); & $imm 4 $chunk
                 & $call 'body_spectrum'
             }
+            }
             if($chunkAt+$chunk -eq $tiles){ & $padRows (& $spectrumAt 0 ($tiles-1) $base) 0x8000; & $padRows (& $spectrumAt 1 ($tiles-1) $base) 0 }
             $s.Add(@{Op='syncht'})
             & $spectrumDump $chunkAt $base $chunk
@@ -177,15 +198,15 @@ function Add-KokoroGeneratorTail16JobSteps {
         if($startTile+$count+1 -gt $tiles){ & $fill (& $spectrumAt 0 $tiles $base) 32 0x80008000L; & $fill (& $spectrumAt 1 $tiles $base) 32 0; & $spectrumDump $tiles $base 1 }
         $s.Add(@{Op='syncht'})
         # iSTFT, then PCM to DDR.
-        & $ptr 0 18 (& $spectrumAt 0 $startTile $base); & $ptr 1 18 (& $spectrumAt 1 $startTile $base); & $ptr 2 18 ($reg.Weights.Offset+114688); & $ptr 3 18 ($reg.Tables.Offset+4096); & $imm 4 $count; & $ptr 5 18 $reg.Planes.Offset
+        & $ptr 0 18 (& $spectrumAt 0 $startTile $base); & $ptr 1 18 (& $spectrumAt 1 $startTile $base); & $ptr 2 18 ($reg.Weights.Offset+114688); & $ptr 3 18 ($reg.Tables.Offset+4096); $pcmPlanes=if($queueInput){$reg.PlanesPcm.Offset}else{$reg.Planes.Offset}; & $imm 4 $count; & $ptr 5 18 $pcmPlanes
         & $call 'body_conv_istft'
         $s.Add(@{Op='syncht'})
         $samplesAt=$reg.Input.Offset; $packHere=$RoundedKernels -and $EmitParallel  # each thread packs the samples it combined
         if($packHere){
             $samplesAt=$reg.Samples.Offset
-            & $EmitParallel 'body_pcm_combine_pack' @($reg.Planes.Offset,$reg.Pcm.Offset,$samplesAt) @(4096,4096,320) $count
+            & $EmitParallel 'body_pcm_combine_pack' @($pcmPlanes,$reg.Pcm.Offset,$samplesAt) @(4096,4096,320) $count
         } elseif($EmitParallel){
-            & $EmitParallel 'body_pcm_combine' @($reg.Planes.Offset,$reg.Pcm.Offset,0) @(4096,4096,0) $count
+            & $EmitParallel 'body_pcm_combine' @($pcmPlanes,$reg.Pcm.Offset,0) @(4096,4096,0) $count
         } else {
             & $ptr 0 18 $reg.Planes.Offset; & $ptr 1 18 $reg.Pcm.Offset; & $imm 3 $count
             & $call 'body_pcm_combine'
@@ -277,14 +298,28 @@ function New-KokoroCombinedOutputPackSteps {
     $pack[0..($pack.Count-2)]
     @{Op='dealloc-return'}
 }
+# conv_post's planes to the spectrum window: the combine, then the spectrum, of a share of tiles.
+# r0 planes, r1 logits, r2 high spectrum tiles, r3 constants, r4 tiles; the low spectrum tiles lie LowDelta after the high.
+function New-KokoroPlanesSpectrumSteps {
+    param([long]$PlaneStride,[long]$LowDelta)
+    @{Op='allocframe';Bytes=24}
+    foreach($r in 1,2,3,4){ @{Op='store';s=29;t=$r;Offset=(4*($r-1))} }
+    @{Op='addi';d=3;s=4;i=0}
+    foreach($packet in $(Group-HexagonPackets @(New-KokoroPlaneCombineSteps -Mode Conv -Channels 64 -Groups 3 -PlaneStride $PlaneStride -LabelPrefix 't16planes' -NoReturn))){$packet}
+    @{Op='load';d=0;s=29;Offset=0}; @{Op='load';d=1;s=29;Offset=4}; @{Op='load';d=3;s=29;Offset=8}; @{Op='load';d=4;s=29;Offset=12}
+    @{Op='lo';x=2;i=($LowDelta -band 65535)}; @{Op='hi';x=2;i=($LowDelta -shr 16)}; @{Op='add';d=2;s=1;t=2}
+    foreach($packet in $(Group-HexagonPackets @(New-KokoroTailSpectrum16Steps -LabelPrefix 't16planespectrum' -NoReturn))){$packet}
+    @{Op='dealloc-return'}
+}
 function Get-KokoroGeneratorTail16Bodies {
-    param([Parameter(Mandatory)][long]$PlaneStride)
+    param([Parameter(Mandatory)][long]$PlaneStride,[long]$SpectrumLowDelta)
     $planeStride=$PlaneStride
     $bodies=@(
         @('body_leaky',@(New-KokoroLeakyRelu16Steps)),
         @('body_conv_post',@(New-KokoroHmxConvPlanesSteps -LowByteOnlyGroup3 -InputChannels 128 -OutputChannels 64 -Kernel 7 -Dilation 1 -WeightPlanes 2 -PlaneStride $planeStride -LabelPrefix 't16post')),
         @('body_combine',@(New-KokoroPlaneCombineSteps -Mode Conv -Channels 64 -Groups 3 -PlaneStride $planeStride -LabelPrefix 't16combine')),
         @('body_pcm_combine',@(New-KokoroPlaneCombineSteps -Mode Conv -Channels 64 -Groups 3 -PlaneStride $planeStride -LabelPrefix 't16pcm' -FirstBlockOnly)),
+        $(if($RoundedKernels -and $SpectrumLowDelta){ ,@('body_planes_spectrum',@(New-KokoroPlanesSpectrumSteps -PlaneStride $planeStride -LowDelta $SpectrumLowDelta)) }),
         $(if($RoundedKernels){ ,@('body_pcm_combine_pack',@(New-KokoroCombinedOutputPackSteps -PlaneStride $planeStride)) })
         @('body_spectrum',@(New-KokoroTailSpectrum16Steps)),
         @('body_conv_istft',@(New-KokoroHmxConvPlanesSteps -LowByteOnlyGroup3 -InputChannels 64 -OutputChannels 64 -Kernel 7 -Dilation 1 -WeightPlanes 2 -PlaneStride $planeStride -FirstOutputBlockOnly -ActivePanels (4..11) -LabelPrefix 't16istft')))
