@@ -88,6 +88,9 @@ function New-KokoroGenerator60x16RunSteps {
         [switch]$RuntimeFrames,
         # Append the requested PCM sample count. Stop after the first complete span that covers it.
         [switch]$ValidPcmSpans,
+        # Longest a lockstep thread waits for the matrix lock or its neighbor before the job gives up (0: forever).
+        # Then every thread leaves its program and the completion word is 0x5350cccc instead of 1 (see $spinCheck).
+        [ValidateRange(0,60000)][int]$SpinLimitMs=0,
         [switch]$DocumentStream,
         [ValidateCount(8,8)][ValidateRange(0,1023)][int[]]$PmuEvents,
         # Diagnosis: end after stage StopAfterStage (b*6 + s) with its output (C after a first half, R after a
@@ -1265,10 +1268,29 @@ function New-KokoroGenerator60x16RunSteps {
     }
     # Lockstep threads. QuRT matrix lock traps (Kokoro.HmxMatrixProbe.ps1): try-lock is r5 = 2, trap0(#0x1d), 0 in
     # r0 on success; unlock2(0) is r0 = 0, r5 = 1.
+    # Spin limit (-SpinLimitMs), in the pool's unused words 512 to 575: +0 the failure word, +4 + 4 k thread k's wait start.
+    # The failure word is kind (1 lock, 2 neighbor) + 16 thread + 256 stage of the wait that ran out. A waiting thread
+    # never holds the lock, so it leaves by its program's normal exit ($spinExit); the main thread, outside a program, by
+    # 'spin_failed'. A thread stuck inside a kernel never reaches a wait: the join still waits for it.
+    $spinExit=$null
+    $spinStart={ if($SpinLimitMs){ $k=if($spinExit){$thread}else{0}
+        $s.Add(@{Op='hwticks';d=6}); & $ptr 8 25 ($poolOffset+512); $s.Add(@{Op='store';s=8;t=6;Offset=(4+4*$k)}) } }
+    $spinLeave={ & $call $(if($spinExit){$spinExit}else{'spin_failed'}) }  # a far jump: neither target returns, and both frames hold r31
+    $spinCheck={param([int]$kind) if($SpinLimitMs){ $k=if($spinExit){$thread}else{0}; $live=& $label; $time=& $label
+        & $ptr 8 25 ($poolOffset+512); $s.Add(@{Op='load';d=9;s=8;Offset=0}); $s.Add(@{Op='imm';d=7;i=0})
+        $s.Add(@{Op='eq';d=0;s=9;t=7}); $s.Add(@{Op='jump-p';u=0;Label=$live}); & $spinLeave
+        $s.Add(@{Op='label';Name=$live}); $s.Add(@{Op='hwticks';d=6}); $s.Add(@{Op='load';d=9;s=8;Offset=(4+4*$k)}); $s.Add(@{Op='sub';d=6;s=6;t=9})
+        & $imm 9 (19200L*$SpinLimitMs); $s.Add(@{Op='gtu';d=0;s=9;t=6}); $s.Add(@{Op='jump-p';u=0;Label=$time})
+        & $imm 9 ($kind+16*$k+$(if($spinExit){256*$st}else{0})); $s.Add(@{Op='store';s=8;t=9;Offset=0}); & $spinLeave
+        $s.Add(@{Op='label';Name=$time}) } }
     $matrixLock={ $again=& $label; $held=& $label
-        $s.Add(@{Op='label';Name=$again}); $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x1d})
-        $s.Add(@{Op='imm';d=1;i=0}); $s.Add(@{Op='eq';d=0;s=0;t=1}); $s.Add(@{Op='jump-p';u=0;Label=$held})
-        $s.Add(@{Op='pause';i=$poolPause}); & $jump $again
+        $tryLock={ $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x1d})
+            $s.Add(@{Op='imm';d=1;i=0}); $s.Add(@{Op='eq';d=0;s=0;t=1}); $s.Add(@{Op='jump-p';u=0;Label=$held}) }
+        if($SpinLimitMs){ & $tryLock; & $spinStart }
+        $s.Add(@{Op='label';Name=$again})
+        if($SpinLimitMs){ $s.Add(@{Op='pause';i=$poolPause}); & $spinCheck 1; & $tryLock }
+        else { & $tryLock; $s.Add(@{Op='pause';i=$poolPause}) }
+        & $jump $again
         $s.Add(@{Op='label';Name=$held}) }
     $matrixUnlock={ $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=5;i=1}); $s.Add(@{Op='trap0';i=0x1d}) }
     # Register r <- 6 block + add: a thread's progress count after a stage (block constant, or r17 at run time).
@@ -1282,8 +1304,12 @@ function New-KokoroGenerator60x16RunSteps {
         & $progressValue 1 $block $(if($thread -eq 0){$st-6}else{$st})
         & $ptr 2 18 ($tileRegions.Progress+4*$neighbor)
         $again=& $label; $ready=& $label
-        $s.Add(@{Op='label';Name=$again}); $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='gt';d=0;s=3;t=1}); $s.Add(@{Op='jump-p';u=0;Label=$ready})
-        $s.Add(@{Op='pause';i=$poolPause}); & $jump $again
+        $isReady={ $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='gt';d=0;s=3;t=1}); $s.Add(@{Op='jump-p';u=0;Label=$ready}) }
+        if($SpinLimitMs){ & $isReady; & $spinStart }
+        $s.Add(@{Op='label';Name=$again})
+        if($SpinLimitMs){ $s.Add(@{Op='pause';i=$poolPause}); & $spinCheck 2; & $isReady }
+        else { & $isReady; $s.Add(@{Op='pause';i=$poolPause}) }
+        & $jump $again
         $s.Add(@{Op='label';Name=$ready}) }
     # Lockstep telemetry: start an interval, and add the ticks since its start to one of the thread's sums (r6..r9).
     $tickStart={param([int]$thread) if(-not $PmuEvents){ return }
@@ -1429,6 +1455,7 @@ function New-KokoroGenerator60x16RunSteps {
     # Runtime: the steps start at r3 and number r4 (the dispatch's register argument and segment count), all uniform,
     # an even count starting on the parity of j0.
     $lockstepProgram={param([int]$thread,[int]$j0,[int]$j1,[switch]$Runtime)
+        if($SpinLimitMs){ $spinExit=& $label }
         $s.Add(@{Op='allocframe';Bytes=256})
         foreach($r in 16,18,20,22,24,26){ $s.Add(@{Op='store-d';s=29;t=$r;Offset=(($r-16)*4)}) }
         $s.Add(@{Op='addi';d=18;s=0;i=0}); $s.Add(@{Op='addi';d=25;s=1;i=0}); $s.Add(@{Op='addi';d=20;s=2;i=0})
@@ -1444,6 +1471,7 @@ function New-KokoroGenerator60x16RunSteps {
         }
         # The loop body is two steps (an even and an odd ring slot).
         else { & $stepRange $j0 $j1 { param($block,$parity) & $lockstepTile $block $parity $thread } 2 }
+        if($SpinLimitMs){ $s.Add(@{Op='label';Name=$spinExit}) }
         foreach($r in 16,18,20,22,24,26){ $s.Add(@{Op='load-d';d=$r;s=29;Offset=(($r-16)*4)}) }
         $s.Add(@{Op='dealloc-return'})
     }
@@ -1470,6 +1498,12 @@ function New-KokoroGenerator60x16RunSteps {
             & $dispatch "body_lockstep_t0$sfx$runName" @(for($thread=0;$thread -lt $batch;$thread++){ @{Count=($j1-$j0);Body="body_lockstep_t$thread$sfx$runName";Arguments=@(@{Register=18},@{Register=25},@{Register=20},@{Register=19})} })
         }
         else { & $dispatch "body_lockstep_t0$sfx$runName" @(for($thread=0;$thread -lt $batch;$thread++){ @{Count=1;Body="body_lockstep_t$thread$sfx$runName";Arguments=@(@{Register=18},@{Register=25},@{Register=20})} }) }
+        if($SpinLimitMs){
+            $ok=& $label
+            & $ptr 8 25 ($poolOffset+512); $s.Add(@{Op='load';d=9;s=8;Offset=0}); $s.Add(@{Op='imm';d=7;i=0})
+            $s.Add(@{Op='eq';d=0;s=9;t=7}); $s.Add(@{Op='jump-p';u=0;Label=$ok}); & $spinLeave
+            $s.Add(@{Op='label';Name=$ok})
+        }
         & $matrixLock; & $mark 'Lockstep'
     }
     # Chunked schedule. VTCM bytes srcOff -> destOff on the main thread, 1 KiB at a time.
@@ -2062,6 +2096,19 @@ function New-KokoroGenerator60x16RunSteps {
     $s.Add(@{Op='imm';d=0;i=$(if($Tail -or $GenericHarness -or -not $withMean){1}else{19})});$s.Add(@{Op='store';s=23;t=0;Offset=44})
     foreach($r in 16,18,20,22,24,26){$s.Add(@{Op='load-d';d=$r;s=29;Offset=(($r-16)*4)})}
     $s.Add(@{Op='dealloc-return'})
+    # Spin limit ran out: every thread has left its program. Let queued DMA land, stop the pool, take the lock back if it
+    # is free (the wrapper releases it), and return the failure in the completion word.
+    if($SpinLimitMs){
+        $s.Add(@{Op='label';Name='spin_failed'}); $s.Add(@{Op='dmwait';d=0})
+        if($DocumentStream){$s.Add(@{Op='load';d=23;s=29;Offset=60})}
+        & $poolStop
+        $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x1d})
+        $s.Add(@{Op='hwticks';d=0}); $s.Add(@{Op='store-d';s=23;t=26;Offset=0}); $s.Add(@{Op='store-d';s=23;t=0;Offset=8})
+        & $ptr 8 25 ($poolOffset+512); $s.Add(@{Op='load';d=9;s=8;Offset=0}); & $imm 0 0x53500000L; $s.Add(@{Op='add';d=0;s=0;t=9})
+        $s.Add(@{Op='store';s=23;t=0;Offset=44})
+        foreach($r in 16,18,20,22,24,26){$s.Add(@{Op='load-d';d=$r;s=29;Offset=(($r-16)*4)})}
+        $s.Add(@{Op='dealloc-return'})
+    }
 
     if($DocumentStream){
         Add-KokoroDocumentStreamBodies -Steps $s -ValidPcmOffset $validPcmOffset -PcmOffset $streamPcmOffset -TablesOffset $streamTablesOffset `
