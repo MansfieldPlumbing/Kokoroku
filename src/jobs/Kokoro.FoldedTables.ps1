@@ -23,3 +23,13 @@ function Convert-KokoroFoldedTables {
     }
     , $out
 }
+# The tables a build needs: the fixture's own, or for a build that wrote folded-tables.json, a folded copy beside it. Folding
+# tables that are already folded changes nothing.
+function Get-KokoroBuildTables {
+    param([Parameter(Mandatory)][string]$EmissionDirectory, [Parameter(Mandatory)][string]$FixtureDirectory)
+    $tables = Join-Path $FixtureDirectory 'tables.bin'; $folds = Join-Path $EmissionDirectory 'folded-tables.json'
+    if (-not (Test-Path -LiteralPath $folds)) { return $tables }
+    $path = Join-Path $EmissionDirectory 'folded-tables.bin'
+    [IO.File]::WriteAllBytes($path, (Convert-KokoroFoldedTables ([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $tables).Path)) @(Get-Content -LiteralPath $folds -Raw | ConvertFrom-Json)))
+    $path
+}

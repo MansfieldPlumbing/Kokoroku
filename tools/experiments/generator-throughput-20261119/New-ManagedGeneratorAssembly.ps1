@@ -6,10 +6,12 @@ param(
     [Parameter(Mandatory)][string]$OutputPath
 )
 $ErrorActionPreference = 'Stop'
+$EmissionDirectory = (Resolve-Path -LiteralPath $EmissionDirectory).Path
+. (Join-Path $PSScriptRoot '../../../src/jobs/Kokoro.FoldedTables.ps1')
 $files = [ordered]@{
     Program = Join-Path $EmissionDirectory 'libkokoro_generator_tail_skel.so'
     Weights = Join-Path $FixtureDirectory 'weights.bin'
-    Tables = Join-Path $FixtureDirectory 'tables.bin'
+    Tables = Get-KokoroBuildTables $EmissionDirectory $FixtureDirectory
     Layout = Join-Path $EmissionDirectory 'runner-layout.json'
 }
 # Follow PSC's persisted IL pipeline, adding manifest resources at PE serialization.

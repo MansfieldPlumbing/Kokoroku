@@ -51,10 +51,10 @@ $a = '../Kokoroku-Heart-release-assets'
 ./student/Invoke-HeartUtterance.ps1 -Text 'Yes, of course.' -Composition Preferred -HeartDirectory ../Kokoroku-pair `
     -CpuPackage ../Kokoroku-pair/Kokoroku.dll -ScalesPath "$a/android-reference/vector/scales.bin" `
     -PackingPath "$a/android-reference/packing.json" -Adb "$a/android-reference/adb.ps1" `
-    -GeneratorAssembly "$a/Android-Resident-Generator.dll" -OutputDirectory ../phone-yes
+    -GeneratorAssembly "$a/hexagon-sound/Generator-default.dll" -OutputDirectory ../phone-yes
 ```
 
-`-GeneratorAssembly "$a/hexagon-sound/fast/Generator-128x.dll"` uses the faster generator. Several passages, one per line, are said as one document with `-Document 4 -Workers 4`. A whole chapter needs `-TimeoutSeconds 420`. The PC still prepares each passage's coefficients, so the phone is not standalone yet. The heard result is `Heart.wav` in the output folder.
+That is the default generator, rounded and with every speedup. `-GeneratorAssembly "$a/Android-Resident-Generator.dll"` uses the full-precision reference. With `-Silent -StreamDocument` the default renders a document in one DSP call. Several passages, one per line, are said as one document with `-Document 4 -Workers 4`. A whole chapter needs `-TimeoutSeconds 420`. The PC still prepares each passage's coefficients, so the phone is not standalone yet. The heard result is `Heart.wav` in the output folder.
 
 ## The packed Kokoroku on the phone, 2026-12-20
 

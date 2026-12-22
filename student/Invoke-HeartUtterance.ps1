@@ -37,7 +37,7 @@ if (!$PackingPath) {
     & {
         . "$PSScriptRoot/../Invoke-HexagonDevelopment.ps1"
         . "$PSScriptRoot/../src/jobs/Kokoro.Generator60x16Run.ps1"
-        $job = New-KokoroGenerator60x16RunSteps -Frames 56521 -BatchTiles 4 -HvxThreads 4 -AdaInMode Constants -Tail -Front -Whole -Source -Schedule Backward -SpanTiles 120 -SeededNoise -WeightPlanes 1 -ResidentSourceChannels @(128,256) -AsyncWeights -HostCoefficients -VectorPackets -PowerVotes @('HvxPower','CoreMax','HmxPower')
+        $job = New-KokoroGenerator60x16RunSteps -Frames 56521 -BatchTiles 4 -HvxThreads 4 -AdaInMode Constants -Tail -Front -Whole -Source -Schedule Backward -SpanTiles 120 -SeededNoise -WeightPlanes 1 -ResidentSourceChannels @(128,256) -AsyncWeights -HostCoefficients -VectorPackets -PowerVotes @('HvxPower','CoreMax','HmxPower') -FullPrecision # the packing is the same either way
         $job.Layout.ConstantPacking | ConvertTo-Json -Depth 6 | Set-Content $PackingPath
     }
 }

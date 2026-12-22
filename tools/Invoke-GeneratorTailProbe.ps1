@@ -195,7 +195,9 @@ try {
         }
     } else {
         $files += , @($library, 'files/kokoro/dsp/libkokoro_generator_tail_skel.so')
-        foreach ($n in 'activations.bin', 'tables.bin') { $files += , @((Join-Path $fixture $n), "$target/$n") }
+        . (Join-Path $PSScriptRoot '../src/jobs/Kokoro.FoldedTables.ps1')
+        $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin")
+        $files += , @((Get-KokoroBuildTables $emission $fixture), "$target/tables.bin")
         if ($null -ne $WeightAssembly) {
             $files += , @($WeightAssembly.AssemblyPath, "$target/Kokoro.Generator.Weights.dll")
             $files += , @($WeightAssembly.LoaderPath, "$target/Kokoro.MappedPayload.dll")

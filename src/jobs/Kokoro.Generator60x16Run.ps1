@@ -189,6 +189,11 @@ function New-KokoroGenerator60x16RunSteps {
         # Backward schedule: weight planes per convolution. 1 keeps only each stage's high weight plane resident (int8
         # weights in the high bytes of the 16-bit weights file), two accumulator groups and the two-group combine.
         [ValidateSet(1,2)][int]$WeightPlanes=2,
+        # The voice generator (the whole model from its source, backward, one weight plane, supplied AdaIN values; see $voice
+        # below) is rounded by default, with every option from here to -MatrixThread and -Brigade on: chosen by ear
+        # against full precision on 60 s of speech, 2026-12-22. -FullPrecision builds the reference instead. Naming any of those
+        # options builds exactly the ones named. Other jobs keep them off.
+        [switch]$FullPrecision,
         # The rounded generator and its shorter kernels. It changes the samples: outside the 256-channel main section the
         # activations are rounded to their high byte, so HMX skips the low plane. Lighthouse PCM is 44064819, auditioned on
         # 2026-11-20, not the full-precision B61ACE34. The rest only saves time: fewer vector operations, four fill rows in
@@ -258,6 +263,15 @@ function New-KokoroGenerator60x16RunSteps {
         # Power lifecycle records and context (src/jobs/Kokoro.HmxConvRun.ps1); the defaults emit exactly as before.
         [string[]]$PowerVotes,[ValidateSet('PerVote','Shared')][string]$PowerContext='PerVote')
 
+    $speedups='RoundedKernels','OnePass','FoldGroups','TallBlocks','ContinuousFill','MatrixThread','Brigade'
+    $named=@($speedups | Where-Object { $PSBoundParameters.ContainsKey($_) })
+    if($FullPrecision -and @($named | Where-Object { $PSBoundParameters[$_] }).Count){ throw 'Full precision has none of the rounded generator''s options.' }
+    $voice=$Whole -and $Source -and -not $Decoder -and -not $SuppliedSource -and -not $SuppliedSectionInputs.Count -and -not $ControllerContact -and $Schedule -eq 'Backward' -and $WeightPlanes -eq 1 -and
+        $AdaInMode -eq 'Constants' -and $VectorPackets -and $AsyncWeights -and $HostCoefficients -and $ResidentSourceChannels -contains 128 -and $ResidentSourceChannels -contains 256
+    if($voice -and -not $FullPrecision -and -not $named.Count){
+        $RoundedKernels=$OnePass=$FoldGroups=$TallBlocks=$ContinuousFill=$MatrixThread=$Brigade=$true
+        if(-not $PSBoundParameters.ContainsKey('SpinLimitMs')){ $SpinLimitMs=1000 }
+    }
     if(($OnePass -or $FoldGroups -or $TallBlocks -or $ContinuousFill -or $MatrixThread -or $Brigade) -and -not $RoundedKernels){ throw 'These options build on -RoundedKernels.' }
     if($TallBlocks -and (-not $OnePass -or -not $AsyncWeights -or $BatchTiles -ne $HvxThreads -or ($SpanTiles % (2*$BatchTiles)))){ throw 'Tall blocks need one pass, queued weights, a tile per thread elsewhere and spans of whole blocks.' }
     $slowBatch=if($TallBlocks){2*$BatchTiles}else{$BatchTiles}
@@ -2919,6 +2933,7 @@ function New-KokoroGenerator60x16RunSteps {
         $resultLayout.StreamTablesOffset=$streamTablesOffset
         $resultLayout.StreamPcmOffset=$streamPcmOffset
     }
+    $resultLayout.RoundedKernels=[bool]$RoundedKernels
     if($FoldGroups){$resultLayout.FoldedTables=$foldedTables.ToArray()}
     $resultLayout.WeightRegions=$weightRegions.ToArray()
     $resultLayout.SourceStreams=@($sourceStreams | Where-Object { $null -ne $_ })

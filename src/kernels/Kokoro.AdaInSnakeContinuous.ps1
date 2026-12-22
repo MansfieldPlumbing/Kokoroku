@@ -8,8 +8,11 @@ $script:ContinuousFillPrograms=@{}
 function Get-KokoroContinuousFillProgram {
     param([switch]$OnePass,[switch]$Mirror)
     $key="$OnePass $Mirror"; if($script:ContinuousFillPrograms.ContainsKey($key)){ return $script:ContinuousFillPrograms[$key] }
-    $path=Join-Path $PSScriptRoot '../../PacketIssue.dll'
-    if(-not (Test-Path -LiteralPath $path)){ throw 'The continuous fill needs PacketIssue.dll in the checkout root: IssueForm, IssueOperation, PacketIssue and IssueReplay, compiled by PSC at 50cda93 or later.' }
+    # PSC's scheduler, the resource AndroidPacketIssue in Kokoroku.psd1.
+    $root=Join-Path $PSScriptRoot '../..'; $assets=if($env:KOKOROKU_ASSETS){$env:KOKOROKU_ASSETS}else{Join-Path $root '../Kokoroku-Heart-release-assets'}
+    $path=@((Join-Path $root 'PacketIssue.dll'),(Join-Path $assets 'hexagon-sound/PacketIssue.dll')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+    if(-not $path){ throw 'The rounded generator needs PacketIssue.dll: IssueForm, IssueOperation, PacketIssue and IssueReplay, compiled by PSC at 50cda93 or later. Put it in the assets folder (hexagon-sound) or the checkout root, or build with -FullPrecision.' }
+    if((Get-FileHash -LiteralPath $path).Hash -cne 'D52026D08467D5762CE403D135C2FF0BC00763BD96B79F5374C5693E5DDCD83D'){ throw "$path is not the PacketIssue.dll this fill was checked with." }
     $library=[Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $path).Path)
     [type]$F=$library.GetType('IssueForm',$true);[type]$O=$library.GetType('IssueOperation',$true);[type]$I=$library.GetType('PacketIssue',$true);[type]$R=$library.GetType('IssueReplay',$true)
     # V73 HVX PRM tables 5-1 and 5-2; vmpy(h,h):<<1:rnd:sat takes one multiply unit (its own page, 178, and the phone). Units: 1 and 2 multiply, 4 shift, 8 permute, 16 load, 32 store.

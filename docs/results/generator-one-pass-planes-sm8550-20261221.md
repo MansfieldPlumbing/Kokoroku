@@ -491,3 +491,24 @@ timing and exactness, not for listening. Its full-precision PCM is `1EE08EF8`.
 
 Rounded against full precision, sample-aligned SNR: 14.2 dB on that input and 16.2 dB on a 60-second Alice document with each
 passage's own style (`21B3480C` against `D4D00786`). The November clip that a listener could not tell apart was 15.16 dB.
+
+Builds in the table: thread plan `AA80928E`, old schedule `420869B6`, full precision `F13B0C72`. The time is the generator's
+median region inside the DSP job: no text front end, no transfer to the app, no playback.
+
+## Rounded is the default, 2026-12-22
+
+The project owner compared the 60-second Alice pair by ear, heard little if any difference, and chose rounded as the default.
+
+The voice generator now builds rounded with every speedup above, the thread plan and the 1-second wait limit. `-FullPrecision`
+builds the reference. Naming any of the options builds exactly those, so the earlier rows can still be rebuilt. The probe and
+`New-ManagedGeneratorAssembly.ps1` fold the fixture's tables themselves.
+
+| Build | Library | Phone, SM8550 | PCM |
+| --- | --- | --- | --- |
+| default, one window | `7F1857B1` | **69.04 ms** for 11.775 s, 5 runs | `44064819` |
+| default, resident document stream | `0D35F74F` | the build compared by ear; story chapter 1 above | `456A288A` |
+| default, three windows, 2-slot input and PCM rings only, fed and drained by the phone during the run | `12308B7C` | 200.55 ms for 35.325 s, 3 runs, no late span | `04AD5714` |
+| `-FullPrecision`, one window | `AC85F409` | unchanged, byte-identical to the old default | `B61ACE34` |
+
+Median regions, generator only. `assets/hexagon-sound/Generator-default.dll` holds the document-stream build and is the
+`AndroidGenerator` in `Kokoroku.psd1`; the full-precision library stays as `AndroidGeneratorFull`.

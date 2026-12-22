@@ -7,20 +7,22 @@ param(
     [switch]$ProfileTiming,
     [switch]$ValidPcmSpans,
     [switch]$DocumentStream,
-    # New-KokoroGenerator60x16RunSteps describes these. All but the first need -RoundedKernels, which changes the PCM.
+    # The default is the rounded generator with every option below on. -FullPrecision is the reference; naming any of the
+    # options builds only those. New-KokoroGenerator60x16RunSteps describes them. All but the first need -RoundedKernels.
+    [switch]$FullPrecision,
     [switch]$RoundedKernels,
     [switch]$Brigade,
     [switch]$OnePass,
-    # Also needs folded tables: Convert-KokoroFoldedTables on the fixture's tables.bin, with the folded-tables.json written here.
+    # Also needs folded tables. New-ManagedGeneratorAssembly.ps1 and Invoke-GeneratorTailProbe.ps1 fold the fixture's own from
+    # the folded-tables.json written here.
     [switch]$FoldGroups,
     # Needs -OnePass.
     [switch]$TallBlocks,
-    # Loads PacketIssue.dll from the checkout's root: PSC's IssueForm, IssueOperation, PacketIssue and IssueReplay, compiled
-    # by PSC at 50cda93 or later.
+    # Loads PSC's scheduler, PacketIssue.dll, from the assets folder or the checkout's root.
     [switch]$ContinuousFill,
     # Use it with -SpinLimitMs.
     [switch]$MatrixThread,
-    # Give up a lockstep wait after this long, instead of never (0).
+    # Give up a lockstep wait after this long, instead of never (0). The default build has 1000.
     [ValidateRange(0,60000)][int]$SpinLimitMs = 0
 )
 $ErrorActionPreference = 'Stop'
@@ -48,6 +50,7 @@ $options = @{
     VectorPackets = $true
     PowerVotes = @('HvxPower','CoreMax','HmxPower')
 }
+if ($FullPrecision) { $options.FullPrecision = $true }
 if ($Brigade) { $options.Brigade = $true }
 if ($OnePass) { $options.OnePass = $true }
 if ($FoldGroups) { $options.FoldGroups = $true }
@@ -55,7 +58,7 @@ if ($TallBlocks) { $options.TallBlocks = $true }
 if ($ContinuousFill) { $options.ContinuousFill = $true }
 if ($RoundedKernels) { $options.RoundedKernels = $true }
 if ($MatrixThread) { $options.MatrixThread = $true }
-if ($SpinLimitMs) { $options.SpinLimitMs = $SpinLimitMs }
+if ($PSBoundParameters.ContainsKey('SpinLimitMs')) { $options.SpinLimitMs = $SpinLimitMs }
 if ($ValidPcmSpans) { $options.ValidPcmSpans = $true }
 if ($DocumentStream) { $options.DocumentStream = $true }
 if ($ProfileTiming) { $options.PmuEvents = @(0,0,0,0,0,0,0,0) }
@@ -81,7 +84,7 @@ if ($DocumentStream) {
     }
 }
 $layout | ConvertTo-Json | Set-Content (Join-Path $destination 'runner-layout.json')
-if ($FoldGroups) { $job.Layout.FoldedTables | ConvertTo-Json | Set-Content (Join-Path $destination 'folded-tables.json') }
+if ($job.Layout.FoldedTables) { $job.Layout.FoldedTables | ConvertTo-Json | Set-Content (Join-Path $destination 'folded-tables.json') }
 if ($ProfileTiming) {
     $job.Layout.PmuProfile | ConvertTo-Json -Depth 5 | Set-Content (Join-Path $destination 'profile-layout.json')
 }

@@ -257,12 +257,15 @@
         GeneratorSites = @{ Pack = $true; In = 'Repository'; File = 'student/heart-generator-sites.txt'; Kind = 'Machinery'; SHA256 = '9688933136E02045518DA24562AF8BE3A28CF0ED4301CB939D1DB43DD94BEC82'
             Source = 'The Hexagon generator''s 48 AdaIN sites in coefficient order, from android-reference/packing.json'
             Producer = 'Written once from the generator layout; the phone makes each passage''s coefficients from it' }
-        AndroidGenerator = @{ In = 'Assets'; File = 'Android-Resident-Generator.dll'; Kind = 'Realization'; SHA256 = '2BA5870F58C2171ABBD84E74754A6AF52617AD62B1AB7EBB8383020762B9585C'
-            Source = 'The resident depth-first generator for SM8550, variant section-hmx-group-loop, with its weights and tables'
+        AndroidGenerator = @{ In = 'Assets'; File = 'hexagon-sound/Generator-default.dll'; Kind = 'Realization'; SHA256 = '32ED81707A2EDE2D58972691C16CAED3CCCDDE380FDF9D874FFE06AD031B6FB6'
+            Source = 'The default generator for SM8550: rounded, with every speedup and the document stream (program 0D35F74F), with its weights and folded tables. Chosen by ear beside full precision, 2026-12-22'
+            Producer = 'Export-ExperimentGenerator.ps1 -ResidentPayloads -ValidPcmSpans -DocumentStream, then New-ManagedGeneratorAssembly.ps1, both in tools/experiments/generator-throughput-20261119' }
+        AndroidGeneratorFull = @{ In = 'Assets'; File = 'Android-Resident-Generator.dll'; Kind = 'Realization'; SHA256 = '2BA5870F58C2171ABBD84E74754A6AF52617AD62B1AB7EBB8383020762B9585C'
+            Source = 'The full-precision reference: the resident depth-first generator for SM8550, variant section-hmx-group-loop, with its weights and tables'
             Producer = 'student/HeartOnDevice.md, Rebuild the resident program and package' }
-        AndroidGeneratorFast = @{ In = 'Assets'; File = 'hexagon-sound/fast/Generator-128x.dll'; Kind = 'Realization'; SHA256 = 'D5C1B773ED535434CB518192D4EC220C00CAEF6C5870B72F5595BF53AEE5DBB4'
-            Source = 'As AndroidGenerator, variant section-rounded-high: 94 ms a call against 104. Not told apart by ear on laptop speakers'
-            Producer = 'The same recipe with the section-rounded-high patches' }
+        AndroidPacketIssue = @{ In = 'Assets'; File = 'hexagon-sound/PacketIssue.dll'; Kind = 'Machinery'; SHA256 = 'D52026D08467D5762CE403D135C2FF0BC00763BD96B79F5374C5693E5DDCD83D'
+            Source = 'PSC''s packet scheduler: IssueForm, IssueOperation, PacketIssue and IssueReplay in PSC.ps1. The rounded generator''s fill is scheduled with it'
+            Producer = 'Compiled by PSC at 50cda93' }
         AndroidScales = @{ In = 'Assets'; File = 'android-reference/vector/scales.bin'; Kind = 'Machinery'; SHA256 = '3461183C298395DD3F128026DEE3DFC8CAA2ECBF69C83EB499D095BB604DB611'
             Source = 'The 512 channel scales the phone packs the field with'
             Producer = 'Assets android-reference' }
