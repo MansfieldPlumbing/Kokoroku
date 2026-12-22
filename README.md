@@ -4,7 +4,7 @@
 
 **130.2× peak, 129.7× sustained real time, end to end from text on a OnePlus 11** (December 22): the 86-passage story chapter 1 (571.4 seconds of speech) as one document stream with five workers, silent, in 4,388 and 4,426 ms. The generator was rounded, with the December 21 speedups and the thread plan (`-MatrixThread`) on, which is the default since December 22 (commit `83d22de`; `-FullPrecision` builds the full-precision reference). Every pass gave the approved PCM (`456A288A…`). [Thread plan results](docs/results/generator-one-pass-planes-sm8550-20261221.md).
 
-**178× real time for the generator alone** (December 22): 35.325 seconds of speech (847,800 samples) in one DSP call, in 198.5 and 199.3 ms (median of 5 runs each) with the default build (`AA80928E…`). Without the thread plan it takes 211.9 and 212.3 ms (167×, build `420869B6…`), and at full precision 339.3 ms (104×, build `F13B0C72…`). These figures leave out the front end and the restarts between passages, which is why end to end is lower; a stream that never restarts the generator is being built.
+**196× real time for the generator alone** (December 22, commit `798a484`): 35.325 seconds of speech (847,800 samples) in one DSP call in 180.2 ms, and one window (11.775 s) in 62.0 ms, with the PCM unchanged. The build before it took 198.5 and 199.3 ms (178×, median of 5 runs each, `AA80928E…`). Without the thread plan that build takes 211.9 and 212.3 ms (167×, `420869B6…`), and at full precision 339.3 ms (104×, `F13B0C72…`). These figures leave out the front end and the restarts between passages, which is why end to end is lower; a stream that never restarts the generator is being built.
 
 **124.15× peak, 122.82× sustained on Alice** (December 21): the experimental document stream rendered the 64-passage first chapter of *Alice's Adventures in Wonderland* (661.600 seconds of speech) in 5.329 and 5.444 seconds across two warm runs with `-Workers 5`, using one DSP invocation per run. All three passes, including the cold pass, produced identical PCM SHA-256 hashes. The earlier 571.425-second fixture reached 118.2× peak. [Generator study](docs/results/generator-150x-study-sm8550-20261221.md).
 
@@ -29,7 +29,7 @@ To speak on a phone, follow [Speak on the phone from a fresh clone](student/Hear
 
 | Chip | Hexagon | VTCM | Status |
 | --- | --- | ---: | --- |
-| Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified. Generator 178× real time alone (default build); 130.2× peak / 129.7× sustained end to end on the OnePlus 11 (document stream, story chapter 1; 124.15× / 122.82× on Alice before the thread plan), sound matched to the PC by ear and by measurement. |
+| Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified. Generator 196× real time alone (default build); 130.2× peak / 129.7× sustained end to end on the OnePlus 11 (document stream, story chapter 1; 124.15× / 122.82× on Alice before the thread plan), sound matched to the PC by ear and by measurement. |
 | Snapdragon 8s Gen 3 (SM8635), e.g. moto razr 2024+ | v75 | 4 MiB | **Not supported yet.** The app and DSP program load, but the generator needs 7.6 MiB of VTCM. The smallest layout the existing settings produce is 5.4 MiB. |
 
 The generator must stay the same depth-first generator on every phone. Supporting 4 MiB VTCM phones is open work: it needs a layout of that same generator that fits in 4 MiB, with the same arithmetic and the same audio, qualified against the PC.
@@ -42,7 +42,7 @@ Kokoroku is an independent implementation of [Kokoro-82M](https://github.com/hex
 
 Its generator runs depth-first, keeping small activation windows close to the matrix hardware rather than materializing whole-utterance intermediate tensors. The result is a speech-generation engine written *for* the DSP, not a wrapper around a general-purpose inference runtime.
 
-**Measured on Snapdragon 8 Gen 2 (SM8550): 178× real-time DSP generator throughput with the default build, and 130.2× peak / 129.7× sustained end to end with the document stream** (124.15× / 122.82× on Alice without the thread plan). Since November 20 the generator rounds activations between layers (approved by listening); every later build must reproduce that approved PCM byte for byte. The November 19 builds at 107–110× were exact to the project's integer layer-by-layer reference. No Adreno GPU is used. HMX is a dedicated matrix accelerator on the Hexagon DSP.
+**Measured on Snapdragon 8 Gen 2 (SM8550): 196× real-time DSP generator throughput with the default build, and 130.2× peak / 129.7× sustained end to end with the document stream** (124.15× / 122.82× on Alice without the thread plan). Since November 20 the generator rounds activations between layers (approved by listening); every later build must reproduce that approved PCM byte for byte. The November 19 builds at 107–110× were exact to the project's integer layer-by-layer reference. No Adreno GPU is used. HMX is a dedicated matrix accelerator on the Hexagon DSP.
 
 > **Project status:** Active systems research and reproducible hardware experiments. This repository is not yet a turnkey Android TTS library or a polished end-user release.
 
