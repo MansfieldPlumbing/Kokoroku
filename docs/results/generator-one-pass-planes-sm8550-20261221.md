@@ -161,8 +161,50 @@ the 64-row version is the next step here.
 
 A worker would also need another tile to work on while HMX has its last one, so more tiles in flight and more VTCM.
 
+### The fifth thread with handover costs (a simulation, not a measurement)
+
+A small event model of the lockstep parts, fed the measured times above: per tile and stage, 5.33 µs of fill, 1.54 µs of
+combine and 1.54 µs of HMX. A convolution waits for the fills of its own tile and the two before it. The source sections
+are counted as equivalent main tiles. The model puts today's order at 34.2 ms against 37.3 ms measured, so read the
+differences, not the totals.
+
+| Order | Tiles in flight | Lockstep parts, modelled |
+| --- | ---: | ---: |
+| Today: each worker issues its own HMX | 4 | 34.2 ms |
+| Fifth thread | 4 | 35.7 ms |
+| Fifth thread | 5 | 29.8 ms |
+| Fifth thread | 8 | 29.5 ms |
+| Today's order, faster fill (below) | 4 | 31.5 ms |
+| Fifth thread, faster fill | 6 | 26.9 ms |
+
+The fifth-thread rows charge 0.1 µs per handover and slow the vector work by 3%.
+
+- **It needs at least one spare tile.** With four tiles in flight it is slower than today. Five give nearly all of the gain.
+- **Handovers are cheap at this size.** Doubling them to 0.2 µs costs about 0.5 ms with five tiles in flight.
+- **About 4 to 5 ms a window is a fairer expectation than the 9 ms ceiling.**
+- **The 3% is a guess** from the October thread test (`generator60x-hvx-threads-sm8550-20261007.md`): allowing for its uneven
+  split of 18 tiles, each context ran at about 88% of its single-thread speed with three running and 86% with four.
+- **Not worked out: VTCM for the extra tiles**, and ring slots when tiles no longer belong to fixed threads.
+
+### Why the fill is slow
+
+- **It is limited by the multipliers.** One row pair takes 13 multiplies, and each uses both multiply units, so 13 packets
+  is the minimum for this arithmetic. Changing the arithmetic would change the audio.
+- **The generator uses about 17:** 271 packets for the 16 row pairs of one channel block, setup included.
+- **Each packet costs about 2.4 cycles,** from the measured fill time at about 1.48 GHz, against 2 for a thread that issues
+  without stalls.
+- **PSC's packet scheduler already reaches 14** on a close relative of this kernel, in its own test, with no packet
+  asking for more units than exist. Production packets do not all meet that rule.
+- **The gain survives only if the loop does not restart.** A pipeline of 14 packets takes about 40 packets to start and drain.
+  Spread over 16 row pairs, that uses up the whole gain. Reading the channel constants from memory as temporary operands
+  would let one loop run through all four channel blocks: about 14.7 packets a row pair.
+- **Worth about 2.7 ms in the lockstep parts,** by the same model, if the cycles per packet hold.
+
+**Order of work:** the fill first, since it helps either way and needs no new threads or VTCM. Then the fifth thread, if the
+phone reports a spare one. The 64-row version adds almost nothing on top of the two.
+
 ## Next
 
 - **256-channel section:** blocks of 8 tiles with the brigade, as budgeted above.
-- **128-channel sections:** read the hardware thread count on the phone. Five or more: a thread of its own for HMX. Four:
-  64 rows per crouton.
+- **128-channel sections:** the fill through PSC's packet scheduler as one continuous loop, then the fifth thread if the
+  phone has one.
