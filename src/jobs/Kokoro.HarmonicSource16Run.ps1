@@ -42,6 +42,8 @@ function Add-KokoroHarmonicSource16JobSteps {
         [ValidateRange(2,1048576)][int]$Frames=7801,[ValidateRange(2,64)][int]$BatchTiles=16,
         [int]$InputBase=20,[long]$InputOffset=0,[int]$WeightsBase=21,[long]$WeightsOffset=0,[int]$TablesBase=22,[long]$TablesOffset=0,
         [int]$HarBase=23,[long]$HarOffset=256,[int]$SignalBase=-1,[long]$SignalOffset=0,
+        # A windowed har, for chunked pieces only (see Add-KokoroHarmonicStft16JobSteps).
+        [long]$HarOrigin=0,[int]$HarPlaneTiles=-1,
         # -SeededNoise: the input holds the noise seed (uint32) and scale (int32) where z would be; the noise is generated on
         # the DSP (New-KokoroSourceNoiseSteps) into the same VTCM region, from sample 0.
         [switch]$SeededNoise,
@@ -67,7 +69,7 @@ function Add-KokoroHarmonicSource16JobSteps {
     }
     if($ChunkTiles){
         if($SignalBase -ge 0){ throw 'A chunked source keeps no whole signal to write out' }
-        $stftArgs=@{EmitParallel=$EmitParallel;Steps=$s;Calls=$calls;Frames=$Frames;BatchTiles=$BatchTiles;WeightsBase=$WeightsBase;WeightsOffset=$WeightsOffset;TablesBase=$TablesBase;TablesOffset=$TablesOffset;HarBase=$HarBase;HarOffset=$HarOffset;SignalInVtcm=$true;Regions=$reg}
+        $stftArgs=@{EmitParallel=$EmitParallel;Steps=$s;Calls=$calls;Frames=$Frames;BatchTiles=$BatchTiles;WeightsBase=$WeightsBase;WeightsOffset=$WeightsOffset;TablesBase=$TablesBase;TablesOffset=$TablesOffset;HarBase=$HarBase;HarOffset=$HarOffset;HarOrigin=$HarOrigin;HarPlaneTiles=$HarPlaneTiles;SignalInVtcm=$true;Regions=$reg}
         & $dma 18 $reg.F0.Offset $InputBase $InputOffset $layout.F0Bytes
         & $dma 18 $reg.SourceConstants.Offset $TablesBase ($TablesOffset+$layout.Stft.ParameterBytes) 4096
         Add-KokoroHarmonicStft16JobSteps @stftArgs -Setup Only -KeepLabels:($FirstTile -gt 0)
