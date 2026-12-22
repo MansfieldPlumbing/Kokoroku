@@ -1326,7 +1326,13 @@ function New-KokoroGenerator60x16RunSteps {
         if($null -eq $block -or $tile -lt $tiles){
             if($null -ne $block){ & $dma 18 ($tileRegions.Input+($tile % $ringTiles)*[long]$tileBytes) $r0Base ($r0Offset+$tile*[long]$tileBytes) $tileBytes }
             else {
-                $s.Add(@{Op='asl-i';d=1;s=17;i=$blockShift}); & $imm 15 ($r0Offset+$w*[long]$tileBytes); $s.Add(@{Op='add';d=1;s=1;t=15}); $s.Add(@{Op='add';d=1;s=1;t=$r0Base})
+                # In a looped span's run-time steps a windowed input moves with the span, so its tiles are addressed from
+                # the run's end step (r16, which the kernels keep, as they keep r17), keeping the code the same in every
+                # looped span. Elsewhere (unrolled step loops, whole tensors) tiles are addressed from step 0.
+                if($runtimeStep -and $workspace["$wsRole.Input"] -and $workspace["$wsRole.Input"].Windowed){
+                    $s.Add(@{Op='sub';d=1;s=17;t=16}); $s.Add(@{Op='asl-i';d=1;s=1;i=$blockShift}); & $imm 15 ($r0Offset+($batch*[long]$j1+$w)*$tileBytes)
+                } else { $s.Add(@{Op='asl-i';d=1;s=17;i=$blockShift}); & $imm 15 ($r0Offset+$w*[long]$tileBytes) }
+                $s.Add(@{Op='add';d=1;s=1;t=15}); $s.Add(@{Op='add';d=1;s=1;t=$r0Base})
                 & $tileAt 2 $tileRegions.Input $ringTiles $null $w
                 & $dmaRegisters $tileBytes
             }
@@ -1392,7 +1398,10 @@ function New-KokoroGenerator60x16RunSteps {
             if($tile-3 -ge 0 -and $tile-3 -lt $tiles){ & $dma 25 ($finalOffset+($tile-3)*[long]$tileBytes) 18 $outAt $tileBytes }
         } else {
             if($branches -eq 3){ & $ptr 1 18 ($tileRegions.Mean+$w*[long]$tileBytes) } else { & $tileAt 1 $outRing $ringTiles $null $w }
-            $s.Add(@{Op='asl-i';d=2;s=17;i=$blockShift}); & $imm 15 ($finalOffset+($w-3L)*$tileBytes); $s.Add(@{Op='add';d=2;s=2;t=15}); $s.Add(@{Op='add';d=2;s=2;t=25})
+            if($runtimeStep -and $workspace["$wsRole.Final"] -and $workspace["$wsRole.Final"].Windowed){
+                $s.Add(@{Op='sub';d=2;s=17;t=16}); $s.Add(@{Op='asl-i';d=2;s=2;i=$blockShift}); & $imm 15 ($finalOffset+($batch*[long]$j1+$w-3L)*$tileBytes)
+            } else { $s.Add(@{Op='asl-i';d=2;s=17;i=$blockShift}); & $imm 15 ($finalOffset+($w-3L)*$tileBytes) }
+            $s.Add(@{Op='add';d=2;s=2;t=15}); $s.Add(@{Op='add';d=2;s=2;t=25})
             & $dmaRegisters $tileBytes
         }
         & $tickAdd $thread 20
@@ -1465,7 +1474,9 @@ function New-KokoroGenerator60x16RunSteps {
             $steps=& $label; $stepsDone=& $label
             $s.Add(@{Op='label';Name=$steps})
             $dmaRepeat=$dmaRepeat*[long][math]::Floor(($j1-$j0)/2)
+            $runtimeStep=$true
             foreach($stepInPair in 0,1){ & $lockstepTile $null (($j0+$stepInPair) % 2) $thread; $s.Add(@{Op='addi';d=17;s=17;i=1}) }
+            $runtimeStep=$false
             $s.Add(@{Op='eq';d=0;s=17;t=16}); $s.Add(@{Op='jump-p';u=0;Label=$stepsDone}); & $jump $steps
             $s.Add(@{Op='label';Name=$stepsDone})
         }
@@ -1940,10 +1951,17 @@ function New-KokoroGenerator60x16RunSteps {
             $jobSteps=$s; $callsAt=$calls.Count; $bodiesAt=$lockstepBodies.Count; $spanCode=@()
             # The ledger keeps the first uniform span's transfers, counted once per looped span.
             $dmaRepeat=[long]($u1-$u0); $ledgerAt=$dmaLedger.Count
+            $bodyText=@()
             foreach($spanAt in $u0,($u0+1),($u0+2)){
+                $bodiesFrom=$lockstepBodies.Count
                 $s=[Collections.Generic.List[hashtable]]::new(); . $emitSpan $spans[$spanAt] -Generic; $spanCode+=,$s
+                $bodyText+=,(@($lockstepBodies | Select-Object -Skip $bodiesFrom | ForEach-Object { $_[0] + ':' + (@($_[1] | ForEach-Object { ($_.GetEnumerator() | Where-Object Key -notin 'Name','Label' | Sort-Object Key | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ',' }) -join ';') }) -join '|')
                 if($spanAt -eq $u0){ $callsAt=$calls.Count; $bodiesAt=$lockstepBodies.Count; $ledgerAt=$dmaLedger.Count }
             }
+            # The loop keeps the first span's lockstep bodies for every looped span, so they must be the same in each.
+            if($bodyText[1] -cne $bodyText[0] -or $bodyText[2] -cne $bodyText[0]){
+                if($global:SpanBodyDebug){ $global:SpanBodyDebug.Add($bodyText) }
+                throw 'Uniform spans emit different lockstep bodies.' }
             $calls.RemoveRange($callsAt,$calls.Count-$callsAt); $lockstepBodies.RemoveRange($bodiesAt,$lockstepBodies.Count-$bodiesAt)
             $dmaLedger.RemoveRange($ledgerAt,$dmaLedger.Count-$ledgerAt); $dmaRepeat=1L
             $body=[Collections.Generic.List[hashtable]]::new(); $body.Add(@{Op='allocframe';Bytes=16})
