@@ -211,6 +211,10 @@ function New-KokoroGenerator60x16RunSteps {
         # touches, its addresses rebased to the span's origin; before each span the tiles carried from earlier spans move
         # to the window's front. The last main section's output stays whole (the job's output).
         [switch]$WorkspaceWindows,
+        # Input ring (0: off; with -SpanSource -WorkspaceWindows): span k reads its field tiles and pitch frames from input
+        # slot k mod InputRing (a power of two) after the job's other input, each slot holding the span's whole read, halo
+        # included (Layout.InputRing). The loop addresses a slot as base + (r16 & (InputRing - 1)) * slot bytes.
+        [ValidateSet(0,2,4,8,16,32,64)][int]$InputRing=0,
         # Power lifecycle records and context (src/jobs/Kokoro.HmxConvRun.ps1); the defaults emit exactly as before.
         [string[]]$PowerVotes,[ValidateSet('PerVote','Shared')][string]$PowerContext='PerVote')
 
@@ -302,6 +306,7 @@ function New-KokoroGenerator60x16RunSteps {
     }
     # The 128-channel span front's piece: the 256-channel mean tiles of one x tile (ups[0] makes 10 of each).
     $frontPieceTiles=10
+    if($InputRing -and -not ($SpanSource -and $WorkspaceWindows -and $SeededNoise)){ throw 'The input ring needs -SpanSource -WorkspaceWindows -SeededNoise.' }
     if($WorkspaceWindows -and (-not $spanMode -or $ExportFrontTensors)){ throw 'Workspace windows are a span option without exported front tensors.' }
     # Workspace plan (Layout.Workspace): each tensor one span stage hands to another, with every span's accesses, tiles
     # [First, End) in the tensor's own tiles, as the stages below make them (halos included; x and har are job inputs).
@@ -345,7 +350,7 @@ function New-KokoroGenerator60x16RunSteps {
             if($j1 -le $j0){ return }
             & $wsAdd "$role.Input" $wsAt 'Read' ($wsBatch*$j0) ([math]::Min($count,$wsBatch*$j1))
             & $wsAdd "$role.Final" $wsAt 'Write' ([math]::Max(0,$wsBatch*$j0-3)) ([math]::Min($count,$wsBatch*$j1-3)) }
-        $wsHarDone=0; $wsSrcDone=0
+        $wsHarDone=0; $wsSrcDone=0; $ringReads=[Collections.Generic.List[object]]::new()
         foreach($wsSpan in $spans){
             $wsAt=$wsSpan.Index
             if($Source){
@@ -354,6 +359,11 @@ function New-KokoroGenerator60x16RunSteps {
                     $wsHarNeed=[math]::Min($wsSlow,[int]$wsSpan.C1+1)
                     if($two){
                         $wsSrcNeed=[math]::Min($tiles60,[int]([math]::Ceiling([math]::Max([int]$wsSpan.G1+1,6*$wsHarNeed+1)/16.0)*16))
+                        # The piece's pitch frames, as Add-KokoroHarmonicSource16JobSteps -F0Window takes them.
+                        $ringF0=@(0,0)
+                        if($wsSrcNeed -gt $wsSrcDone){
+                            $rm0=[math]::Max(0L,160L*$wsSrcDone-64); $rm1=[math]::Min(64L*$sourceLayout.Blocks,160L*$wsSrcNeed+64)
+                            $ringF0=@($(if($rm0 -lt 150){0}else{[int][math]::Floor(($rm0-150)/300)}),[math]::Min($sourceLayout.F0Frames,[int][math]::Floor(($rm1-1)/300)+3)) }
                         & $wsAdd 'Har128' $wsAt 'Write' $wsSrcDone $wsSrcNeed; $wsSrcDone=[math]::Max($wsSrcDone,$wsSrcNeed)
                         if($wsHarNeed -gt $wsHarDone){ & $wsAdd 'Har128' $wsAt 'Read' (6*$wsHarDone) ([math]::Min($tiles60,6*$wsHarNeed+1)) }
                     }
@@ -361,6 +371,8 @@ function New-KokoroGenerator60x16RunSteps {
                 & $wsAdd 'Har256' $wsAt 'Read' ([math]::Max(0,$wsSpan.C0-1)) ([math]::Min($wsSlow,$wsSpan.C1+1)); & $wsAdd 'Source256.Input' $wsAt 'Write' $wsSpan.C0 $wsSpan.C1
                 & $wsSteps 'Source256' $wsAt $wsSpan.R0 $wsSpan.R1 $wsSlow
             }
+            $ringX=if($wsSpan.D1 -gt $wsSpan.D0){@([math]::Max(0,$wsSpan.D0-1),[math]::Min($decTilesAll,$wsSpan.D1+1))}else{@(0,0)}
+            $ringReads.Add([pscustomobject]@{Span=$wsAt;XFirst=$ringX[0];XEnd=$ringX[1];F0First=$(if($two -and $SpanSource){$ringF0[0]}else{0});F0End=$(if($two -and $SpanSource){$ringF0[1]}else{0})})
             if($wsSpan.D1 -gt $wsSpan.D0){
                 & $wsAdd 'x' $wsAt 'Read' ([math]::Max(0,$wsSpan.D0-1)) ([math]::Min($decTilesAll,$wsSpan.D1+1))
                 if($Source){ & $wsAdd 'Source256.Final' $wsAt 'Read' (10*$wsSpan.D0) ([math]::Min($wsSlow,10*$wsSpan.D1)) }
@@ -670,6 +682,18 @@ function New-KokoroGenerator60x16RunSteps {
     $validPcmOffset=$totalInput
     if($ValidPcmSpans){$totalInput+=4}
     if($DocumentStream){$totalInput+=4}
+    # Input ring slots after the rest of the input: per slot the field tiles (32768 bytes each), then the pitch frames.
+    $inputRingLayout=$null
+    if($InputRing){
+        $ringXBytes=32768L*[long](($ringReads | ForEach-Object { $_.XEnd-$_.XFirst } | Measure-Object -Maximum).Maximum)
+        $ringF0Bytes=[long]([math]::Ceiling(4L*[long](($ringReads | ForEach-Object { $_.F0End-$_.F0First } | Measure-Object -Maximum).Maximum)/128)*128)
+        $ringSlotBytes=[long]([math]::Ceiling(($ringXBytes+$ringF0Bytes)/4096)*4096); $ringAt=[long]([math]::Ceiling($totalInput/4096)*4096)
+        $totalInput=$ringAt+$InputRing*$ringSlotBytes
+        $inputRingLayout=[pscustomobject]@{Slots=$InputRing;At=$ringAt;SlotBytes=$ringSlotBytes;XBytes=$ringXBytes;F0Bytes=$ringF0Bytes;SourceInputOffset=$sourceIn;Spans=@($ringReads)}
+    }
+    # A ring immediate: span k's slot address, tagged so the span loop takes it as base + (r16 & (slots - 1)) * slot bytes.
+    $ringSlot={param([int]$k,[long]$within) [long]($ringAt+($k % $InputRing)*$ringSlotBytes+$within)}
+    $ringTag={param([int]$at,[long]$within) $s[$at].Ring=@{Base=($ringAt+$within);SlotBytes=$ringSlotBytes;Slots=$InputRing} }
     # Site tables live in DDR. Only the active site's ratios occupy the existing
     # moments scratch; K/M/S retain their existing addresses and extent.
     $siteByRecord=[Collections.Generic.Dictionary[long,object]]::new()
@@ -1169,7 +1193,7 @@ function New-KokoroGenerator60x16RunSteps {
             $need=& $spanSourceNeed $span; $srcNeed=$need[0]; $harNeed=$need[1]
             if($srcNeed -gt $sourceDone){
                 if($workspace['Har128'] -and $workspace['Har128'].Windowed){ & $wsCheck 'Har128' $span.Index 'Write' $sourceDone $srcNeed }
-                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -HarOrigin (& $wsOrigin 'Har128' $span.Index) -HarPlaneTiles $har60Tiles -F0Window:$WorkspaceWindows -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
+                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -HarOrigin (& $wsOrigin 'Har128' $span.Index) -HarPlaneTiles $har60Tiles -F0Window:$WorkspaceWindows -F0Slot $(if($InputRing){& $ringSlot $span.Index $ringXBytes}else{-1L}) -F0Tag $(if($InputRing){$ringXBytes}else{-1L}) -F0Tagger $(if($InputRing){$ringTag}else{$null}) -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
                 & $sync; $sourceDone=$srcNeed
             }
             if($harNeed -gt $harDone){
@@ -1705,7 +1729,8 @@ function New-KokoroGenerator60x16RunSteps {
         & $wsCheck 'x' $span.Index 'Read' $first $last; if($Source){ & $wsCheck 'Source256.Final' $span.Index 'Read' $t0 $t1 }; & $wsCheck 'Main256.Input' $span.Index 'Write' $t0 $t1
         $pairs=if($d1 -eq $decTiles){[int][math]::Ceiling(($decFrames-32*$d0+1)/2)}else{16*$n}
         & $dma 18 $F.Tables 22 $frontParameterOffset 163840
-        & $dma 18 ($F.Input+($first-$d0+1)*32768L) 20 ($inBase+$first*32768L) (($last-$first)*32768L)
+        if($InputRing){ $ringAtStep=$s.Count; & $dma 18 ($F.Input+($first-$d0+1)*32768L) 20 (& $ringSlot $span.Index 0) (($last-$first)*32768L); & $ringTag $ringAtStep 0 }
+        else { & $dma 18 ($F.Input+($first-$d0+1)*32768L) 20 ($inBase+$first*32768L) (($last-$first)*32768L) }
         & $parallel 'body_leaky_up' @(($F.Input+($first-$d0+1)*32768L),($F.High+($first-$d0+1)*32768L),($F.Low+($first-$d0+1)*32768L)) @($true,$true,$true) (($last-$first)*256) -Strides @(128,128,128)
         if($d0 -eq 0){ & $fill $F.High 2 0x80008000L; & $fill $F.Low 2 0 }
         if($d1 -eq $decTiles){ & $fill ($F.High+($n+1)*32768L) 2 0x80008000L; & $fill ($F.Low+($n+1)*32768L) 2 0 }
@@ -1961,6 +1986,16 @@ function New-KokoroGenerator60x16RunSteps {
             $x=$A[$i]
             if($x.Op -ceq 'lo' -and $i+1 -lt $A.Count -and $A[$i+1].Op -ceq 'hi' -and $A[$i+1].x -eq $x.x){
                 $v=foreach($list in $A,$B,$C){ [long]$list[$i].i -bor ([long]$list[$i+1].i -shl 16) }
+                if($x.Ring){
+                    # A ring slot: base + (r16 & (slots - 1)) * slot bytes, the slot register itself the second scratch.
+                    $rg=$x.Ring
+                    for($q=0;$q -lt 3;$q++){ if($v[$q] -ne (($rg.Base+(($first+$q)%$rg.Slots)*$rg.SlotBytes) -band 0xffffffffL)){throw "Ring immediate at step $i is not its slot."} }
+                    if($x.x -in 14,16){throw 'A ring immediate cannot use r14 or r16.'}
+                    $out.Add(@{Op='lo';x=14;i=(($rg.Slots-1) -band 65535)}); $out.Add(@{Op='hi';x=14;i=0}); $out.Add(@{Op='and';d=14;s=14;t=16})
+                    $out.Add(@{Op='lo';x=$x.x;i=($rg.SlotBytes -band 65535)}); $out.Add(@{Op='hi';x=$x.x;i=($rg.SlotBytes -shr 16)}); $out.Add(@{Op='mpyi';d=14;s=14;t=$x.x})
+                    $out.Add(@{Op='lo';x=$x.x;i=($rg.Base -band 65535)}); $out.Add(@{Op='hi';x=$x.x;i=($rg.Base -shr 16)}); $out.Add(@{Op='add';d=$x.x;s=$x.x;t=14})
+                    $i++; continue
+                }
                 $stride=($v[1]-$v[0]) -band 0xffffffffL
                 if($stride -ne (($v[2]-$v[1]) -band 0xffffffffL)){throw "Immediate at step $i does not advance by one stride."}
                 if($stride -eq 0){ $out.Add($x); $out.Add($A[$i+1]); $i++; continue }
@@ -2353,6 +2388,7 @@ $resultLayout.DmaLedger=@($dmaLedger | Group-Object Section,Span,Class | ForEach
     # Span stage hand-offs: per tensor its producer, consumer, halo, window and the tiles carried into each span.
     $resultLayout.Workspace=@($workspace.Values | Select-Object Tensor,Producer,Consumer,Tiles,TileBytes,HaloBefore,HaloAfter,Windowed,WindowTiles,MaxCarry,InteriorCarries,Carries,Shifts,Origins)
     # The har tensors in the workspace: the 60x planes and the 10x front's phase-major planes.
+    if($inputRingLayout){ $resultLayout.InputRing=$inputRingLayout }
     if($Source){ $resultLayout.Har=[pscustomobject]@{SixtyOffset=$har60At;SixtyBytes=2L*$har60Tiles*4096;PhaseMajorOffset=$harPmAt;PhaseMajorBytes=2L*$harPmTiles*16384} }
     if($Source){ $resultLayout.SourceNoise=[pscustomobject]@{InputOffset=$sourceIn+$sourceLayout.F0Bytes;Bytes=$sourceLayout.HalfwordBytes;Seeded=$SeededNoise.IsPresent} }
     if($ControllerContact){ $resultLayout.ControllerContact=[pscustomobject]@{Offset=$contactOffset;SensitivityBytesPerStage=8L*$Channels;ControllerOffset=$contactOffset+18L*8*$Channels;ControllerBytes=$controllerBytes;Tiles=$tiles} }
@@ -2360,5 +2396,7 @@ $resultLayout.DmaLedger=@($dmaLedger | Group-Object Section,Span,Class | ForEach
     $resultLayout.ConstantPacking=[pscustomobject]@{Frames=$Frames;ParameterBytes=$constantsTableOffset;ConstantsTableOffset=$constantsTableOffset;
         ConstantsBytes=$momentAt;ConstantsParameterBytes=$constantsTableOffset+$momentAt;OutputBytes=$exportOffset;
         MomentSites=$momentSites.ToArray();MomentsBytes=$momentAt;KmBytes=$kmsAt;HostCoefficientsOffset=$(if($HostCoefficients){$hostCoefficientsOffset}else{-1L})}
+    # Ring tags are for the span loop only; the assembler takes no extra fields.
+    if($InputRing){ foreach($step in $s){ if($step.ContainsKey('Ring')){ $step.Remove('Ring') } } }
     [pscustomobject]@{Steps=$s.ToArray();Layout=$resultLayout}
 }

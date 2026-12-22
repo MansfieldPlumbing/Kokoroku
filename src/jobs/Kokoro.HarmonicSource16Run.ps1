@@ -46,6 +46,9 @@ function Add-KokoroHarmonicSource16JobSteps {
         [long]$HarOrigin=0,[int]$HarPlaneTiles=-1,
         # Chunked pieces: load only the pitch frames this piece reads (with margin), not the whole F0, before its chunks.
         [switch]$F0Window,
+        # A windowed piece's frames from InputBase + F0Slot instead (an input ring slot, frame fa first); F0Tagger, given
+        # the step index of that address's immediate and F0Tag, marks it for the span loop.
+        [long]$F0Slot=-1,[long]$F0Tag=-1,[scriptblock]$F0Tagger=$null,
         # -SeededNoise: the input holds the noise seed (uint32) and scale (int32) where z would be; the noise is generated on
         # the DSP (New-KokoroSourceNoiseSteps) into the same VTCM region, from sample 0.
         [switch]$SeededNoise,
@@ -88,7 +91,9 @@ function Add-KokoroHarmonicSource16JobSteps {
         if($F0Window -and $endAt -gt $FirstTile){
             $pm0=[math]::Max(0L,160L*$FirstTile-64); $pm1=[math]::Min(64L*$layout.Blocks,160L*$endAt+64)
             $fa=if($pm0 -lt 150){0}else{[int][math]::Floor(($pm0-150)/300)}; $fb=[math]::Min($L,[int][math]::Floor(($pm1-1)/300)+3)
-            & $dma 18 $reg.F0.Offset $InputBase ($InputOffset+4L*$fa) ([math]::Max(2L,4L*($fb-$fa))); $s.Add(@{Op='syncht'})
+            if($F0Slot -ge 0){ $f0Step=$s.Count; & $dma 18 $reg.F0.Offset $InputBase $F0Slot ([math]::Max(2L,4L*($fb-$fa))); & $F0Tagger $f0Step $F0Tag }
+            else { & $dma 18 $reg.F0.Offset $InputBase ($InputOffset+4L*$fa) ([math]::Max(2L,4L*($fb-$fa))) }
+            $s.Add(@{Op='syncht'})
             $f0At=$reg.F0.Offset-4L*$fa
         }
         for($t0=$FirstTile;$t0 -lt $endAt;$t0+=$ChunkTiles){
