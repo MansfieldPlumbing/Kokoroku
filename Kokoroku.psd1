@@ -67,6 +67,9 @@
             Balanced = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced')
                 About = 'Small decoder, 35.3% off. Preferred by ear for its size.'
                 Open = 'Judged by ear on Heart only' }
+            Streaming = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced', 'DecoderLevels')
+                About = 'Balanced with levels that never move and a text encoder that looks 16 sounds ahead, so nothing in it waits for an end. No difference by ear on three lines of 4 to 9 seconds. docs/results/front-end-stream-20261221.md'
+                Open = 'A line of a word or two spoken alone comes out far from Balanced and has not been judged by ear' }
             Economy = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderEconomy')
                 About = 'Small decoder, 50.3% off.'
                 Open = 'Weaker articulation by ear' }
@@ -171,7 +174,7 @@
         LearnerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentLearner.dll'; Kind = 'Realization'; SHA256 = '69CAE3A53E3BFC2ED1517F321382DFFE7D35801C1C49E83E0F8D71D484E4C437'
             Source = 'StudentRule and StudentLearner in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '874D3229509D90251000496B4B2BC400F6AA393372C03978469537309DBDF38F'
+        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '46285A0E412C0BF246D0F2DE45D3E31B0E8981355B296241F4F75BDBBD7E010C'
             Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         TextKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '05C243F7744D08C1A94281DBADDF71F3747CA34BB14CCEDBDEE9509A56BD0740'
@@ -183,6 +186,9 @@
         DecoderBalanced = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/HeartDecoderBalanced.bin'; Kind = 'Machinery'; SHA256 = 'B8E03B3D88475F5CFBEAEA9B54A35036E6387847CE200B540F6536173CFFD97A'
             Source = 'As Fidelity, narrower'
             Producer = 'Assets small-decoder/scripts' }
+        DecoderLevels = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/HeartDecoderLevels.bin'; Kind = 'Machinery'; SHA256 = 'B81A423F6C66BF158EEF5DAFBCB53290659DED27E35DB0AAFB738F97416B1E1F'
+            Source = 'Averages and spreads of Balanced over 110 random passages of public domain novels in the NLTK Gutenberg selection'
+            Producer = 'student/Measure-DecoderLevels.ps1' }
         DecoderEconomy = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderEconomy.bin'; Kind = 'Machinery'; SHA256 = '8D1A9D631AE3BEE852BD3E6598E4905B45FB172107A1E904A4B8424BE1C0DCAE'
             Source = 'As Balanced, narrower'
             Producer = 'Assets small-decoder/scripts' }

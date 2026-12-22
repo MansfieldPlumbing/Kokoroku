@@ -1992,6 +1992,31 @@ class StudentSmallDecoder {
             [float] $f = $gain[$c] / [MathF]::Sqrt($sum / $frames + [float]0.00001)
             $by[$c] = $f
             $plus[$c] = $shift[$c] - $f * $mean
+            $sums[$c] = $sum / $frames
+        }
+    }
+
+    # The same from a voice's typical average and spread at one place, so nothing about the passage is asked. steady holds the two for
+    # each of the ten places. A place that is still empty is weighed over the passage, and what was found is put there.
+    static [void] Hold([float[][]] $steady, [int] $place, [float[]] $x, [int] $wide, [int] $channels, [int] $frames, [float[]] $gain, [float[]] $shift, [float[]] $sums, [float[]] $means, [float[]] $by, [float[]] $plus) {
+        if ($steady.Length -eq 0) { [StudentSmallDecoder]::Weigh($x, $wide, $channels, $frames, $gain, $shift, $sums, $means, $by, $plus); return }
+        [float[]] $level = $steady[2 * $place]
+        [float[]] $spread = $steady[2 * $place + 1]
+        if ([object]::ReferenceEquals($null, $level)) {
+            [StudentSmallDecoder]::Weigh($x, $wide, $channels, $frames, $gain, $shift, $sums, $means, $by, $plus)
+            $level = [float[]]::new($channels)
+            $spread = [float[]]::new($channels)
+            [Array]::Copy($means, $level, $channels)
+            [Array]::Copy($sums, $spread, $channels)
+            $steady[2 * $place] = $level
+            $steady[2 * $place + 1] = $spread
+            return
+        }
+        if ($level.Length -ne $channels -or $spread.Length -ne $channels) { throw [ArgumentException]::new('Steady levels are for another decoder.') }
+        for ([int] $c = 0; $c -lt $channels; $c++) {
+            [float] $f = $gain[$c] / [MathF]::Sqrt($spread[$c] + [float]0.00001)
+            $by[$c] = $f
+            $plus[$c] = $shift[$c] - $f * $level[$c]
         }
     }
 
@@ -2052,7 +2077,7 @@ class StudentSmallDecoder {
     }
 
     # Run, in tiles. work keeps the buffers between sentences and has fourteen places.
-    static [float[]] Play([float[][]] $parts, [int[]] $shape, [float[]] $text, [int[]] $durations, [float[]] $pitch, [float[]] $noise, [float[][]] $work) {
+    static [float[]] Play([float[][]] $parts, [int[]] $shape, [float[]] $text, [int[]] $durations, [float[]] $pitch, [float[]] $noise, [float[][]] $work, [float[][]] $steady) {
         [int] $frames = 0
         for ([int] $i = 0; $i -lt $durations.Length; $i++) { $frames += $durations[$i] }
         if ($pitch.Length -ne 2 * $frames -or $noise.Length -ne 2 * $frames -or $text.Length -ne 512 * $durations.Length) { throw [ArgumentException]::new('Decoder clock mismatch.') }
@@ -2076,6 +2101,8 @@ class StudentSmallDecoder {
         [float[]] $ends = [StudentSmallDecoder]::Keep($work, 12, 96 * $tiles)
         [float[]] $strip = [StudentSmallDecoder]::Keep($work, 13, 96 + 1096)
         [float[]] $none = [float[]]::new(0)
+        # Whether anything has to be weighed over the whole passage.
+        [bool] $whole = $steady.Length -eq 0 -or [object]::ReferenceEquals($null, $steady[0])
 
         # The two control filters, then each phone's 512 numbers held for its frames, and 64 more made from them.
         for ([int] $q = 0; $q -lt 2; $q++) {
@@ -2131,10 +2158,10 @@ class StudentSmallDecoder {
             [Array]::Clear($sums, 0, 16 * $in)
             for ([int] $k = 0; $k -lt $tiles; $k++) {
                 [int] $have = [Math]::Min(48, $frames - 48 * $k)
-                [StudentSmallDecoder]::Tally($x, $wide * $k, $in, $have, $sums, $none)
+                if ($whole) { [StudentSmallDecoder]::Tally($x, $wide * $k, $in, $have, $sums, $none) }
                 for ([int] $c = 0; $c -lt $in; $c += 128) { [StudentSmallDecoder]::Rows($parts[$p + 7], $thin, $in, $c, [Math]::Min(128, $in - $c), $x, $wide * $k + 48 * $c, $low, 6144 * $k, 48, $have) }
             }
-            [StudentSmallDecoder]::Weigh($x, $wide, $in, $frames, $parts[54 + 4 * $b], $parts[55 + 4 * $b], $sums, $means, $by, $plus)
+            [StudentSmallDecoder]::Hold($steady, 2 * $b, $x, $wide, $in, $frames, $parts[54 + 4 * $b], $parts[55 + 4 * $b], $sums, $means, $by, $plus)
             if ($b -eq 4) { break }
             [int] $few = $shape[$s + 3]
             [int] $mixed = $shape[$s + 4]
@@ -2144,13 +2171,13 @@ class StudentSmallDecoder {
                 [int] $have = [Math]::Min(48, $frames - 48 * $k)
                 [StudentSmallDecoder]::Mix($parts[$p + 1], $mixed, $few, $one, $step, 48 * $k, $have, $two, $panel)
                 [StudentSmallDecoder]::Rows($parts[$p + 2], 1024, $mixed, 0, $mixed, $two, 0, $main, 49152 * $k, 48, $have)
-                [StudentSmallDecoder]::Tally($main, 49152 * $k, 1024, $have, $sums, $none)
+                if ($whole) { [StudentSmallDecoder]::Tally($main, 49152 * $k, 1024, $have, $sums, $none) }
             }
-            [StudentSmallDecoder]::Weigh($main, 49152, 1024, $frames, $parts[56 + 4 * $b], $parts[57 + 4 * $b], $sums, $means, $by, $plus)
+            [StudentSmallDecoder]::Hold($steady, 2 * $b + 1, $main, 49152, 1024, $frames, $parts[56 + 4 * $b], $parts[57 + 4 * $b], $sums, $means, $by, $plus)
             $few = $shape[$s + 8]
             $mixed = $shape[$s + 9]
             [StudentSmallDecoder]::Gather($parts[$p + 3], $few, 1024, $main, 49152, $frames, $by, $plus, $one, $step, $panel)
-            [float[]] $steady = $parts[48 + $b]
+            [float[]] $offset = $parts[48 + $b]
             [System.Numerics.Vector[float]] $h = [System.Numerics.Vector[float]]::new([float]0.70710677)
             for ([int] $k = 0; $k -lt $tiles; $k++) {
                 [int] $have = [Math]::Min(48, $frames - 48 * $k)
@@ -2160,7 +2187,7 @@ class StudentSmallDecoder {
                 [StudentSmallDecoder]::Rows($parts[$p + 5], 1024, $mixed, 0, $mixed, $two, 0, $x, $at, 48, $have)
                 [StudentSmallDecoder]::Rows($parts[$p + 8], 1024, $thin, 0, $thin, $low, 6144 * $k, $side, 0, 48, $have)
                 for ([int] $c = 0; $c -lt 1024; $c++) {
-                    [System.Numerics.Vector[float]] $v = [System.Numerics.Vector[float]]::new([float]($steady[$c] * [float]0.70710677))
+                    [System.Numerics.Vector[float]] $v = [System.Numerics.Vector[float]]::new([float]($offset[$c] * [float]0.70710677))
                     [int] $o = $at + 48 * $c
                     [int] $n = 48 * $c
                     for ([int] $t = 0; $t -lt 48; $t += $lane) {
@@ -2226,9 +2253,9 @@ class StudentSmallDecoder {
             [StudentSmallDecoder]::Rows($parts[$p4 + 2], 512, $out, 0, $out, $panel, 0, $x, 24576 * $k, 48, $have)
             # After the last tick there is nothing, not the upsampling's constant.
             if ($k + 1 -eq $strips) { for ([int] $c = 0; $c -lt 512; $c++) { [int] $o = 24576 * $k + 48 * $c + $have - 1; $x[$o] = $x[$o] - $close[$c] } }
-            [StudentSmallDecoder]::Tally($x, 24576 * $k, 512, $have, $sums, $none)
+            if ($whole) { [StudentSmallDecoder]::Tally($x, 24576 * $k, 512, $have, $sums, $none) }
         }
-        [StudentSmallDecoder]::Weigh($x, 24576, 512, $ticks, $parts[72], $parts[73], $sums, $means, $by, $plus)
+        [StudentSmallDecoder]::Hold($steady, 9, $x, 24576, 512, $ticks, $parts[72], $parts[73], $sums, $means, $by, $plus)
         [int] $few4 = $shape[73]
         [int] $mixed4 = $shape[74]
         [int] $thin4 = $shape[79]
@@ -2238,7 +2265,7 @@ class StudentSmallDecoder {
         [System.Runtime.Intrinsics.Vector128[double]] $root = [System.Runtime.Intrinsics.Vector128]::Create([double][float]0.70710677)
         for ([int] $k = 0; $k -lt $strips; $k++) {
             [int] $have = [Math]::Min(48, $ticks - 48 * $k)
-            [int] $whole = $have - ($have -band 7)
+            [int] $full = $have - ($have -band 7)
             [StudentSmallDecoder]::Mix($parts[$p4 + 4], $mixed4, $few4, $one, $long, 48 * $k, $have, $two, $panel)
             [StudentSmallDecoder]::Rows($parts[$p4 + 5], 512, $mixed4, 0, $mixed4, $two, 0, $main, 0, 48, $have)
             [int] $odd = 24 * ($k -band 1)
@@ -2249,7 +2276,7 @@ class StudentSmallDecoder {
                 [int] $n = $m + $odd
                 [int] $o = $c * $ticks + 48 * $k
                 [System.Runtime.Intrinsics.Vector128[double]] $own = [System.Runtime.Intrinsics.Vector128]::Create([double]$c1[$c])
-                for ([int] $t = 0; $t -lt $whole; $t += 8) {
+                for ([int] $t = 0; $t -lt $full; $t += 8) {
                     [System.Runtime.Intrinsics.Vector128[float]] $held = [System.Runtime.Intrinsics.Vector128]::Create($side, $n + ($t -shr 1))
                     # In double precision until the end, as the sum of three was always taken.
                     [System.Runtime.Intrinsics.Vector128[float]] $made = [System.Runtime.Intrinsics.Vector128]::Create($main, $m + $t)
@@ -2263,7 +2290,7 @@ class StudentSmallDecoder {
                     $late = [System.Runtime.Intrinsics.Vector128]::Multiply([System.Runtime.Intrinsics.Vector128]::Add([System.Runtime.Intrinsics.Vector128]::Add([System.Runtime.Intrinsics.Vector128]::WidenUpper($made), [System.Runtime.Intrinsics.Vector128]::WidenUpper($twice)), $own), $root)
                     [System.Runtime.Intrinsics.Vector128]::CopyTo([System.Runtime.Intrinsics.Vector128]::Narrow($early, $late), $field, $o + $t + 4)
                 }
-                for ([int] $t = $whole; $t -lt $have; $t++) { $field[$o + $t] = ($main[$m + $t] + $side[$n + ($t -shr 1)] + $c1[$c]) * [float]0.70710677 }
+                for ([int] $t = $full; $t -lt $have; $t++) { $field[$o + $t] = ($main[$m + $t] + $side[$n + ($t -shr 1)] + $c1[$c]) * [float]0.70710677 }
             }
         }
         return $field
@@ -2519,7 +2546,7 @@ function Open-StudentSmallDecoder([type] $Kernel, [type] $TextKernel, [byte[]] $
     $directions = $reader.ReadInt32(); $levels = [float[][]]::new(20 * (1 + $directions)); for ($i = 0; $i -lt $levels.Length; $i++) { $levels[$i] = Read-Numbers }
     $shares = Read-Numbers; $text = $reader.ReadBytes($reader.ReadInt32())
     if ($reader.BaseStream.Position -ne $Bytes.Length) { throw 'The small decoder has another length than its header says.' }
-    [pscustomobject]@{ Kernel = $Kernel; Parts = $parts; Shape = $shape; Directions = $directions; Levels = $levels; Shares = $shares; Hold = [float[][]]::new(16); Work = [float[][]]::new(14); Tiled = $Kernel::Plays($shape); Text = Read-StudentText $TextKernel $text }
+    [pscustomobject]@{ Kernel = $Kernel; Parts = $parts; Shape = $shape; Directions = $directions; Levels = $levels; Shares = $shares; Hold = [float[][]]::new(16); Work = [float[][]]::new(14); Tiled = $Kernel::Plays($shape); Steady = [float[][]]::new(0); Sounds = 0; Text = Read-StudentText $TextKernel $text }
 }
 
 # The text encoder's numbers, stored in half precision: a table for the first window, then two windows and two gates.
@@ -2587,11 +2614,23 @@ function Step-StudentTextStream($Stream, [int[]] $Tokens, [switch] $End) {
     , $numbers
 }
 
+# Levels that never move: a voice's typical ones (student/Measure-DecoderLevels.ps1) in place of the passage's own, a voice row chosen
+# for one length instead of the passage's, and a text encoder that looks 16 sounds ahead. No part of the field then waits for an end.
+function Set-StudentSteadyLevels($Decoder, [byte[]] $Bytes) {
+    $reader = [IO.BinaryReader]::new([IO.MemoryStream]::new($Bytes)); if ($reader.ReadString() -cne 'StudentDecoderLevels/1') { throw 'Not decoder levels.' }
+    $sounds = $reader.ReadInt32(); $steady = [float[][]]::new(20)
+    for ($i = 0; $i -lt 20; $i++) { $n = $reader.ReadInt32(); $v = [float[]]::new($n); [Buffer]::BlockCopy($reader.ReadBytes(4 * $n), 0, $v, 0, 4 * $n); $steady[$i] = $v }
+    if ($reader.BaseStream.Position -ne $Bytes.Length) { throw 'The decoder levels have another length than they say.' }
+    $Decoder.Steady = $steady; $Decoder.Sounds = $sounds; $Decoder.Text.Ahead = 16
+}
+
 function Invoke-StudentSmallDecoder($Decoder, [int[]] $Tokens, [int[]] $Durations, [float[]] $Pitch, [float[]] $Noise) {
     $numbers = Get-StudentTextNumbers $Decoder.Text $Tokens; $parts = $Decoder.Parts
-    for ($i = 0; $i -lt 20; $i++) { $parts[54 + $i] = $Decoder.Kernel::Settle($Decoder.Levels, $i, $Decoder.Directions, $Decoder.Shares, ($Tokens.Length - 3) * $Decoder.Directions) }
+    $sounds = $Decoder.Sounds -gt 0 ? $Decoder.Sounds : $Tokens.Length
+    for ($i = 0; $i -lt 20; $i++) { $parts[54 + $i] = $Decoder.Kernel::Settle($Decoder.Levels, $i, $Decoder.Directions, $Decoder.Shares, ($sounds - 3) * $Decoder.Directions) }
+    if ($Decoder.Steady.Length -and !$Decoder.Tiled) { throw 'Steady levels need a decoder that plays in tiles.' }
     # Both give the same field. Tiled is the fast one, and a file with a whole convolution in its blocks needs the other.
-    if ($Decoder.Tiled) { return , $Decoder.Kernel::Play($parts, $Decoder.Shape, $numbers, $Durations, $Pitch, $Noise, $Decoder.Work) }
+    if ($Decoder.Tiled) { return , $Decoder.Kernel::Play($parts, $Decoder.Shape, $numbers, $Durations, $Pitch, $Noise, $Decoder.Work, $Decoder.Steady) }
     , $Decoder.Kernel::Run($parts, $Decoder.Shape, $numbers, $Durations, $Pitch, $Noise, [float[][]]::new(0), $Decoder.Hold)
 }
 # END SMALL DECODER
@@ -5453,7 +5492,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $front = Open-KokorokuPronunciation $System $choose.Pronunciation; $package = Open-KokorokuPackage $System
     $kernel = Open-KokorokuKernel $System 'StudentProsody' 'StudentAcousticField'; $model = Use-KokorokuPart $System 'Model' { Open-StudentHeart $package }
     $split = if ($choose.Pitch -ceq 'Steady' -or $choose.Field -ceq 'Split') { Use-KokorokuPart $System 'Split' { Open-StudentFieldSplit (Open-KokorokuKernel $System 'StudentFieldSplit' 'StudentFieldSplit') $model } }
-    $decoder = if ($choose.Field -cnotin 'Shipping', 'Split', 'Stock') { Use-KokorokuPart $System "Field:$($choose.Field)" { Open-StudentSmallDecoder (Open-KokorokuKernel $System 'SmallDecoderKernel' 'StudentSmallDecoder') (Open-KokorokuKernel $System 'TextKernel' 'StudentTextOperation') (Read-KokorokuResource $System "Decoder$($choose.Field)") } }
+    $decoder = if ($choose.Field -cnotin 'Shipping', 'Split', 'Stock') { Use-KokorokuPart $System "Field:$($choose.Field)" { $d = Open-StudentSmallDecoder (Open-KokorokuKernel $System 'SmallDecoderKernel' 'StudentSmallDecoder') (Open-KokorokuKernel $System 'TextKernel' 'StudentTextOperation') (Read-KokorokuResource $System "Decoder$($choose.Field -ceq 'Streaming' ? 'Balanced' : $choose.Field)"); if ($choose.Field -ceq 'Streaming') { Set-StudentSteadyLevels $d (Read-KokorokuResource $System 'DecoderLevels') }; $d } }
     $styles = Open-KokorokuVoice $System $choose.Voice; & $lap 'Opening'
 
     $read = $front.Pronounce.Invoke($Text); $phones = [string]$read.KokoroPhones; if (!$read.Complete -or !$phones -or $phones.Length -gt 510) { throw 'FAIL_PHONEMIZER' }; & $lap 'Pronunciation'

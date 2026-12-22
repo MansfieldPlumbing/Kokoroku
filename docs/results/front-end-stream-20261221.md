@@ -44,6 +44,35 @@ levels, updated on voiced ticks only, over about 3 s. Tried from this voice's ty
 With voiced ticks alone and no scaling the field is about 300 % off or worse at any speed, because these layers were made with silences
 counted in. With the scaling and 3 s it is still 270 to 790 % off on three test lines, and up to 8 dB quieter.
 
-**Proposal:** steady levels for the decoder. They carry no state, need no voiced flag, make every cut invisible, and drop a pass
-over the data. The 30-second level is the second choice. Nothing is in place: a listener chooses first. This says nothing about the
-generator's own levels, which are a different fit.
+**Chosen: steady levels.** They carry no state, need no voiced flag, make every cut invisible, and drop a pass over the data. Scott
+listened to three fresh lines of 3.7 to 9.3 s, today's levels against steady ones, and heard no difference. This says nothing about
+the generator's own levels, which are a different fit.
+
+## Steady levels, as built
+
+`Field Streaming` is the `Balanced` decoder with three things fixed: the levels (`HeartDecoderLevels.bin`, 76 KB, made by
+`student/Measure-DecoderLevels.ps1` from 110 random passages of public-domain novels), the voice row (the one for 100 sounds), and the
+text encoder's look-ahead (16). `Balanced` is still the default and gives the same bits as before on 97 passages.
+
+```powershell
+$system = (./Kokoroku.ps1 -Mode Api).With('Preferred').With(@{ Field = 'Streaming' })
+```
+
+- On 40 other random passages the field is 19 % off over 8 s (32 passages), 41 % at 4 to 8 s (6) and 59 % under 4 s (2).
+- With the passage cut after 30, 60 and 90 sounds, all but the last 19 ticks are the whole passage's to the last bit.
+- x64 and emulated ARM64 give the same bits. On x64 it takes about as long as `Balanced`. Not timed on a phone.
+
+**Very short lines spoken alone change much more, and are about 1.5 dB quieter.** The passage's own levels are those of one word, and the
+steady ones are those of running speech:
+
+| Line | Field off | Loudness | Peak |
+| --- | --- | --- | --- |
+| No. | 271 % | -28.1 to -29.7 dB | 0.26 to 0.19 |
+| Yes? | 279 % | -27.6 to -29.2 dB | 0.37 to 0.26 |
+| No! | 271 % | -27.6 to -29.1 dB | 0.25 to 0.20 |
+| What is this? | 247 % | -26.7 to -28.0 dB | 0.43 to 0.38 |
+| Woof! | 281 % | -27.4 to -28.9 dB | 0.42 to 0.23 |
+| Yes. | 291 % | -27.0 to -28.6 dB | 0.31 to 0.22 |
+
+Inside a longer text the same "No." is 11 % off and "Yes?" 13 %, no more than the text around them. The short lines alone have not
+been judged by ear.
