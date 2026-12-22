@@ -1,0 +1,25 @@
+#requires -Version 7.4
+# The second accumulator group of a convolution without a low input plane, as one constant per channel. Its accumulator is
+# zero, so its two stores are fixed bytes, w2 = sat_u8(B2 / 2^(L2 + 8)) << 8 | (B2 / 2^L2) & 255 (floors). The constant is
+# the signed window, w2 - 32768, in both halfwords of the channel's word at Rest. The combine adds it with the saturating
+# add that took the stored planes. (Adding it to the first group's bias instead is not exact: that moves the point where
+# the first window clips, and the low byte wraps there.)
+# Table layout per 32 channels: planes 0..5 (group p/2; high, low), each 32 fp16 scale words then 32 int32 biases. The high
+# plane's exponent field is 16 - L.
+function Convert-KokoroFoldedTables {
+    param([Parameter(Mandatory)][byte[]]$Tables, [Parameter(Mandatory)][object[]]$Folds)
+    $out = [byte[]]$Tables.Clone()
+    foreach ($fold in $Folds) {
+        for ($c = 0; $c -lt $fold.Channels; $c++) {
+            [int]$at = $fold.Offset + [math]::Floor($c / 32) * 1536 + 4 * ($c % 32) + 512
+            $scale = [BitConverter]::ToUInt32($Tables, $at)
+            if ($scale -band 0x3FF -or $scale -lt 0x400 -or $scale -gt 0x4000) { throw "Table scale $scale at $at is not a window of shift 0 to 15." }
+            $shift = 16 - [int]($scale -shr 10)
+            [long]$bias = [BitConverter]::ToInt32($Tables, $at + 128)
+            if ([BitConverter]::ToInt32($Tables, $at + 256 + 128) -ne $bias) { throw "The group's two planes differ in bias at $at." }
+            [long]$constant = (([math]::Clamp($bias -shr ($shift + 8), 0L, 255L) -shl 8) -bor (($bias -shr $shift) -band 255)) - 32768
+            [BitConverter]::GetBytes([uint32](($constant -band 0xFFFF) * 0x10001L)).CopyTo($out, [int]$fold.Rest + 4 * $c)
+        }
+    }
+    , $out
+}

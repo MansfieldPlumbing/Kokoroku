@@ -34,6 +34,7 @@ $script:Instructions = @(
     @{ Op='hi';             Pattern='01110010ii1xxxxxPPiiiiiiiiiiiiii'; Rule='Raw'; Asm='r{x}.h = #{i}'; Source='PRM p.145' }
     @{ Op='eq';             Pattern='11110010-00sssssPP-ttttt---000dd'; Asm='p{d} = cmp.eq(r{s},r{t})'; Source='PRM p.157' }
     @{ Op='gtu';            Pattern='11110010-11sssssPP-ttttt---000dd'; Asm='p{d} = cmp.gtu(r{s},r{t})'; Source='PRM p.157' }
+    @{ Op='call-direct'; Pattern='0101101iiiiiiiiiPPiiiiiiiiiiiii0'; Rule='Branch'; Asm='call {Label}'; Source='Hexagon J2_call' }
     @{ Op='jump-p';         Pattern='01011100ii0iiiiiPPi00-uuiiiiiii-'; Rule='Branch'; Asm='if (p{u}) jump:nt {Label}'; Source='PRM p.163' }
     @{ Op='loop0-r';        Pattern='01100000000sssssPP-iiiii---ii---'; Rule='LoopStart'; Asm='loop0({Label},r{s})'; Source='PRM pp.146,195' }
     @{ Op='loop1-r';        Pattern='01100000001sssssPP-iiiii---ii---'; Rule='LoopStart'; Asm='loop1({Label},r{s})'; Source='PRM pp.146,195' }
@@ -54,6 +55,8 @@ $script:Instructions = @(
     @{ Op='conv-w2sf';      Pattern='10001011010sssssPP000000000ddddd'; Asm='r{d} = convert_w2sf(r{s})'; Source='PRM p.242' }
     @{ Op='vload';          Pattern='00101000000sssssPPiiiiii---ddddd'; Rule='VectorOffset'; Asm='v{d} = vmem(r{s}+#{VectorOffset})'; Source='HVX PRM' }
     @{ Op='vload-post';     Pattern='00101001000sssssPPiiiiii---ddddd'; Rule='VectorPost'; Asm='v{d} = vmem(r{s}++#{VectorPost})'; Source='HVX PRM' }
+    @{ Op='vload-tmp';      Pattern='00101000000sssssPPiiiiii010ddddd'; Rule='VectorOffset'; Asm='v{d}.tmp = vmem(r{s}+#{VectorOffset})'; Source='HVX PRM' }
+    @{ Op='vload-tmp-post'; Pattern='00101001000sssssPPiiiiii010ddddd'; Rule='VectorPost'; Asm='v{d}.tmp = vmem(r{s}++#{VectorPost})'; Source='HVX PRM' }
     @{ Op='vstore';         Pattern='00101000001sssssPPiiiiii---ttttt'; Rule='VectorOffset'; Asm='vmem(r{s}+#{VectorOffset}) = v{t}'; Source='HVX PRM' }
     @{ Op='vstore-post';    Pattern='00101001001sssssPPiiiiii---ttttt'; Rule='VectorPost'; Asm='vmem(r{s}++#{VectorPost}) = v{t}'; Source='HVX PRM' }
     @{ Op='vadd-sf';        Pattern='00011111100tttttPP1sssss110ddddd'; Asm='v{d}.sf = vadd(v{s}.sf,v{t}.sf)'; Source='HVX PRM' }
@@ -63,8 +66,10 @@ $script:Instructions = @(
     @{ Op='vconv-qf32-hf';  Pattern='00011110--0--100PP1sssss110ddddd'; Rule='Pairs'; Pairs='s'; Message='QFloat source pair must be even and 0..30'; Asm='v{d}.hf = v{s1}:{s}.qf32'; Source='SDK 19.0.04 +hvx-ieee-fp' }
     @{ Op='vsat-h-w'; Pattern='00011111011tttttPP0sssss011ddddd'; Asm='v{d}.h = vsat(v{s}.w,v{t}.w)'; Source='LLVM 19.1.7 V6_vsatwh' }
     @{ Op='vmpyo-w-h-rnd'; Pattern='00011111010tttttPP0sssss000ddddd'; Asm='v{d}.w = vmpyo(v{s}.w,v{t}.h):<<1:rnd:sat'; Source='LLVM 19.1.7 V6_vmpyowh_rnd' }
+    @{ Op='vshuffe-b'; Pattern='00011111010tttttPP0sssss001ddddd'; Asm='v{d}.b = vshuffe(v{s}.b,v{t}.b)'; Source='LLVM 19.1.7 V6_vshuffeb' }
     @{ Op='vshuffo-b'; Pattern='00011111010tttttPP0sssss010ddddd'; Asm='v{d}.b = vshuffo(v{s}.b,v{t}.b)'; Source='LLVM 19.1.7 V6_vshuffob' }
     @{ Op='vmpy-ww-h-h'; Pattern='00011100000tttttPP0sssss111ddddd'; AsmEvenD=$true; Asm='v{d1}:{d}.w = vmpy(v{s}.h,v{t}.h)'; Source='LLVM 19.1.7 V6_vmpyhv' }
+    @{ Op='phase-pack'; Pattern='00011011ttttt111PP0sssss010ddddd'; Asm='v{d}.h = vasr(v{s}.w,v{t}.w,r7)'; Source='LLVM 19.1.7 V6_vasrwh / Enc_a30110' }
     @{ Op='vshuffe-h';      Pattern='00011111010tttttPP0sssss011ddddd'; Asm='v{d}.h = vshuffe(v{s}.h,v{t}.h)'; Source='SDK 19.0.04' }
     @{ Op='vmpy-sf-qf32';   Pattern='00011111111tttttPP1sssss001ddddd'; Asm='v{d}.qf32 = vmpy(v{s}.sf,v{t}.sf)'; Source='HVX PRM pp.154,250,262' }
     @{ Op='vadd-sf-qf32';   Pattern='00011111101tttttPP1sssss001ddddd'; Asm='v{d}.qf32 = vadd(v{s}.sf,v{t}.sf)'; Source='HVX PRM pp.154,250,262' }
@@ -85,6 +90,8 @@ $script:Instructions = @(
     @{ Op='lsr-i';          Pattern='10001100000sssssPP0iiiii001ddddd'; Rule='Unsigned'; Min=0; Max=31; Message='Word shift out of range'; Asm='r{d} = lsr(r{s},#{i})'; Source='SDK 6.4.0.2' }
     @{ Op='asl-i';          Pattern='10001100000sssssPP0iiiii010ddddd'; Rule='Unsigned'; Min=0; Max=31; Message='Word shift out of range'; Asm='r{d} = asl(r{s},#{i})'; Source='SDK 6.4.0.2' }
     @{ Op='asr-d-i';        Pattern='10000000000sssssPPiiiiii000ddddd'; Rule='PairShift'; Pairs='ds'; Min=0; Max=63; Message='Integer register pair must be even and 0..30'; Asm='r{d1}:{d} = asr(r{s1}:{s},#{i})'; Source='SDK 6.4.0.2' }
+    @{ Op='vasr-w-acc'; Pattern='00011001011tttttPP1sssss101ddddd'; Asm='v{d}.w += vasr(v{s}.w,r{t})'; Source='Hexagon V6_vasrw_acc' }
+    @{ Op='vabs-w'; Pattern='0001111000000000PP0sssss010ddddd'; Asm='v{d}.w = vabs(v{s}.w)'; Source='Hexagon V6_vabsw' }
     @{ Op='vasr-w';         Pattern='00011001011tttttPP0sssss101ddddd'; Asm='v{d}.w = vasr(v{s}.w,r{t})'; Source='SDK 6.4.0.2' }
     @{ Op='vasl-w';         Pattern='00011001011tttttPP0sssss111ddddd'; Asm='v{d}.w = vasl(v{s}.w,r{t})'; Source='SDK 6.4.0.2' }
     @{ Op='vmax-w';         Pattern='00011111001tttttPP0sssss000ddddd'; Asm='v{d}.w = vmax(v{s}.w,v{t}.w)'; Source='SDK 6.4.0.2' }
@@ -119,6 +126,8 @@ $script:Instructions = @(
     @{ Op='pcycle';         Pattern='0110111100011110PP000000000ddddd'; Rule='CounterPair'; Asm='r{d1}:{d} = pcycle'; Source='PRM' }
     @{ Op='hwticks';        Pattern='0110100000011110PP000000000ddddd'; Rule='CounterPair'; Asm='r{d1}:{d} = c31:30'; Source='PRM' }
     @{ Op='upcycle';        Pattern='0110100000001110PP000000000ddddd'; Rule='CounterPair'; Asm='r{d1}:{d} = upcycle'; Source='SDK 6.4.0.2: r7:6 = upcycle -> 0x680EC006; PRM 2.2.9: reads zero unless the RTOS enables user access' }
+    @{ Op='load-locked';    Pattern='10010010000sssssPP000---000ddddd'; Asm='r{d} = memw_locked(r{s})'; Source='V73 PRM 80-N2040-53 Rev. AB, Load locked (p. 311)' }
+    @{ Op='store-locked';   Pattern='10100000101sssssPP-ttttt----00dd'; Asm='memw_locked(r{s},p{d}) = r{t}'; Source='V73 PRM 80-N2040-53 Rev. AB, Store conditional (p. 312)' }
     @{ Op='store-d';        Pattern='10100ii1110sssssPPitttttiiiiiiii'; Rule='Offset'; Scale=8; Min=-8192; Max=8184; Message='Double word offset out of range or unaligned'; Pairs='t'; PairMessage='Store-d source register pair must be even and 0..30'; Asm='memd(r{s}+#{Offset}) = r{t1}:{t}'; Source='SDK 6.4.0.2' }
     @{ Op='mxclracc';       Pattern='1010011011100000PP00000000010001'; Asm='mxclracc'; Source='SDK 6.4.0.2 +hmxv73' }
     @{ Op='mxclracc.hf';    Pattern='1010011011100000PP00000000010011'; Asm='mxclracc.hf'; Source='SDK 6.4.0.2 +hmxv73' }
@@ -143,6 +152,7 @@ $script:Instructions = @(
     @{ Op='mxmem-after-sat-ub'; Pattern='10100110111sssssPP0ttttt00000100'; Rule='Registers'; Fields='st'; Message='Mxmem-cvt base register out of range (0..31)'; Message2='Mxmem-cvt stride register out of range (0..31)'; Asm='mxmem(r{s},r{t}):after:sat.ub = acc'; Source='SDK 6.4.0.2 +hmxv73' }
     @{ Op='mxmem-after-retain-sat-ub'; Pattern='10100110111sssssPP0ttttt00001100'; Rule='Registers'; Fields='st'; Message='Mxmem-cvt base register out of range (0..31)'; Message2='Mxmem-cvt stride register out of range (0..31)'; Asm='mxmem(r{s},r{t}):after:retain:sat.ub = acc'; Source='SDK 6.4.0.2 +hmxv73; :retain keeps the accumulator' }
     @{ Op='mxmem-after-ub'; Pattern='10100110111sssssPP0ttttt00000110'; Rule='Registers'; Fields='st'; Message='Mxmem-cvt base register out of range (0..31)'; Message2='Mxmem-cvt stride register out of range (0..31)'; Asm='mxmem(r{s},r{t}):after.ub = acc'; Source='SDK 6.4.0.2 +hmxv73; .ub without :sat wraps modulo 256' }
+    @{ Op='mxmem-after-retain-ub'; Pattern='10100110111sssssPP0ttttt00001110'; Rule='Registers'; Fields='st'; Message='Mxmem-cvt base register out of range (0..31)'; Message2='Mxmem-cvt stride register out of range (0..31)'; Asm='mxmem(r{s},r{t}):after:retain.ub = acc'; Source='The :after.ub store with the :retain bit of :after:retain:sat.ub; checked on SM8550 by exact PCM' }
     @{ Op='immext';         Pattern='0000iiiiiiiiiiiiPPiiiiiiiiiiiiii'; Source='SDK 6.4.0.2; first word of got-call' }
     @{ Op='add-pc';         Pattern='0110101001001001PP0iiiiii00ddddd'; Rule='Unsigned'; Min=0; Max=63; Message='add(pc) immediate out of range (0..63)'; Asm='r{d} = add(pc,#{i})'; Source='SDK 6.4.0.2' }
     @{ Op='callr';          Pattern='01010000101sssssPP00000000000000'; Asm='callr r{s}'; Source='SDK 6.4.0.2' }
@@ -537,8 +547,12 @@ class HexagonEncoder {
         if ($kind -eq 1) { return [byte[]]::new(0) }
         [HexagonFields] $fields = [HexagonFields]::new()
         $fields.Set('P', 3L)
-        # Pack 1: not the last instruction of its packet (parse bits 01); only single-word plain forms are packed.
-        if ($Step.ContainsKey('Pack') -and $Step.Pack -ne 0) { $fields.Set('P', 1L) }
+        # Pack 1 continues a packet. Pack 2 starts an explicit loop-0 end
+        # packet of independent scalar pointer advances.
+        if ($Step.Pack -eq 2) {
+            if ($Step.Op -ne 'addi') { throw 'A loop-0 pointer packet must start with addi.' }
+            $fields.Set('P', 2L)
+        } elseif ($Step.ContainsKey('Pack') -and $Step.Pack -ne 0) { $fields.Set('P', 1L) }
         foreach ($key in [string[]]@('d','s','t','x','u','e')) { if ($Step.ContainsKey($key)) { $fields.Set($key, $Step.Get($key)) } }
         if ($kind -eq 2) {
             # The required loop-end packet contains only preserving adds.
@@ -601,8 +615,13 @@ class HexagonEncoder {
         }
         elseif ($kind -eq 12) {
             [long] $delta = $Target - $Pc
+            if ($Step.Op -eq 'call-direct') {
+                if ($delta % 4L -ne 0L -or $delta -lt -8388608L -or $delta -gt 8388604L) {throw 'Direct call out of range'}
+                $fields.Set('i', ([long]($delta / 4L)) -band 4194303L)
+            } else {
             if ($delta % 4L -ne 0L -or $delta -lt -65536L -or $delta -gt 65532L) { throw 'Branch out of range' }
             $fields.Set('i', ([long]($delta / 4L)) -band 32767L)
+            }
         }
         elseif ($kind -eq 13) {
             if ($Step.ContainsKey('r')) { $fields.Set('x', [long]$Step.r) }
@@ -757,11 +776,28 @@ foreach ($op in 'vsplat') { $script:PacketClasses[$op] = @{ Kind='Alu'; Slots=@(
 foreach ($op in 'vshuffo-b','vsat-h-w','vadd-w','vadd-h','vadd-h-sat','vsub-h','vand','vor','vxor','vmax-w','vmin-w','vabs-h-sat') { $script:PacketClasses[$op] = @{ Kind='Alu'; Slots=@(3,2,1,0) } }
 foreach ($op in 'addi','add','sub','imm','lo','hi') { $script:PacketClasses[$op] = @{ Kind='Scalar'; Slots=@(3,2,1,0) } }
 
+# Vector operations only the -RoundedKernels generator packs, so that every other build keeps its packets.
+$script:RoundedClasses = @{}
+foreach ($op in 'vmpy-ww-h-h') { $script:RoundedClasses[$op] = @{ Kind='Mpy'; Slots=@(3,2) } }
+foreach ($op in 'vasr-w-acc','vasr-h','phase-pack') { $script:RoundedClasses[$op] = @{ Kind='Shift'; Slots=@(3,2,1,0) } }
+foreach ($op in 'vshuffe-b','vshuffe-h','vabs-w') { $script:RoundedClasses[$op] = @{ Kind='Alu'; Slots=@(3,2,1,0) } }
+
+# Scalar control code (Group-HexagonPackets -Control). A lone load or store takes slot 0, two loads slots 1 and 0. A branch
+# takes slot 3, so it is its packet's first word: branch offsets count from the packet.
+$script:ControlClasses = @{}
+foreach ($op in 'load') { $script:ControlClasses[$op] = @{ Kind='Load'; Slots=@(1,0) } }
+foreach ($op in 'store') { $script:ControlClasses[$op] = @{ Kind='Store'; Slots=@(0) } }
+foreach ($op in 'jump-p') { $script:ControlClasses[$op] = @{ Kind='Jump'; Slots=@(3) } }
+foreach ($op in 'eq','gt','gtu','and','or') { $script:ControlClasses[$op] = @{ Kind='Scalar'; Slots=@(3,2,1,0) } }
+foreach ($op in 'min','max','asl-i','lsr-i') { $script:ControlClasses[$op] = @{ Kind='Scalar'; Slots=@(3,2) } }
+
 function Get-HexagonStepRegisters {
     # Registers a step reads and writes, from its record's assembly template ('v5', 'r3', 'p0').
     param([Parameter(Mandatory)][hashtable]$Step)
     $record = $script:InstructionByOp[$Step.Op]
     if ($Step.Op -eq 'vstore') { return [pscustomobject]@{ Reads=@("r$($Step.s)","v$($Step.t)"); Writes=@() } }
+    if ($Step.Op -eq 'store') { return [pscustomobject]@{ Reads=@("r$($Step.s)","r$($Step.t)"); Writes=@() } }
+    if ($Step.Op -eq 'jump-p') { return [pscustomobject]@{ Reads=@("p$($Step.u)"); Writes=@() } }
     if ($Step.Op -eq 'vload') { return [pscustomobject]@{ Reads=@("r$($Step.s)"); Writes=@("v$($Step.d)") } }
     $asm = [string]$record.Asm; $split = $asm.IndexOf(' = '); $accumulate = $false
     if ($asm.IndexOf(' += ') -ge 0) { $split = $asm.IndexOf(' += '); $accumulate = $true }
@@ -771,11 +807,25 @@ function Get-HexagonStepRegisters {
         $name = $m.Groups[1].Value + $Step[$m.Groups[2].Value]
         if ($m.Index -lt $split) { $writes.Add($name); if ($accumulate -or $m.Groups[3].Success) { $reads.Add($name) } } else { $reads.Add($name) }
     }
+    # A pair destination v{d1}:{d} writes both registers; a register named in the template itself (r7) is read.
+    if ($record.ContainsKey('AsmEvenD')) { $writes.Add("v$($Step.d + 1)"); $writes.Add("v$($Step.d)"); if ($accumulate) { $reads.Add("v$($Step.d + 1)"); $reads.Add("v$($Step.d)") } }
+    foreach ($m in [regex]::Matches($asm.Substring($split), '\br(\d+)\b')) { $reads.Add('r' + $m.Groups[1].Value) }
     [pscustomobject]@{ Reads=$reads.ToArray(); Writes=$writes.ToArray() }
 }
 
 function Group-HexagonPackets {
-    param([Parameter(Mandatory)][object[]]$Steps,[ValidateRange(1,4)][int]$MaxInstructions=4)
+    param([Parameter(Mandatory)][object[]]$Steps,[ValidateRange(1,4)][int]$MaxInstructions=4,
+        # -Latency: a vector operand read early waits for its producer's result. V73 itineraries (LLVM HexagonDepIICHVX.td)
+        # give HVX results at stage 9; multiplies and shifts read their vector sources at stage 5, ALU operations and
+        # accumulators at 7. One thread issues an HVX packet every 2 cycles, so an early reader goes 2 packets after its
+        # producer instead of 1.
+        [switch]$Latency,
+        # -Control: scalar loads, stores, compares and conditional branches join too. Nothing moves across a branch, except
+        # that what stands before it may share its packet.
+        [switch]$Control)
+    $classes = $script:PacketClasses
+    if ($RoundedKernels) { $classes = $classes.Clone(); foreach ($op in $script:RoundedClasses.Keys) { $classes[$op] = $script:RoundedClasses[$op] } }
+    if ($Control) { $classes = $classes.Clone(); foreach ($op in $script:ControlClasses.Keys) { $classes[$op] = $script:ControlClasses[$op] } }
     $out = [Collections.Generic.List[hashtable]]::new()
     $run = [Collections.Generic.List[hashtable]]::new()
     # Slots as the SDK assembler assigns them: most constrained first in program order, vector loads and stores the
@@ -784,7 +834,7 @@ function Group-HexagonPackets {
         param([object[]]$Members)
         $free = [Collections.Generic.HashSet[int]]::new([int[]]@(0,1,2,3)); $ordered = [Collections.Generic.List[object]]::new()
         foreach ($m in ($Members | Sort-Object -Stable { $_.Class.Slots.Count })) {
-            $memory = $m.Class.Kind -in 'VLoad','VStore'
+            $memory = $m.Class.Kind -in 'VLoad','VStore','Load','Store'
             $slot = @($m.Class.Slots | Where-Object { $free.Contains($_) } | Sort-Object -Descending:(-not $memory) | Select-Object -First 1)
             if (-not $slot.Count) { return }
             [void]$free.Remove($slot[0]); $ordered.Add(@{ Slot=$slot[0]; Step=$m.Step })
@@ -793,19 +843,25 @@ function Group-HexagonPackets {
     }
     $flush = {
         if (-not $run.Count) { return }
-        $packets = [Collections.Generic.List[object]]::new(); $lastWrite = @{}; $lastRead = @{}; $lastStore = -1; $lastLoad = -1
+        $packets = [Collections.Generic.List[object]]::new(); $lastWrite = @{}; $lastVector = @{}; $lastRead = @{}; $lastStore = -1; $lastLoad = -1
         foreach ($step in $run) {
-            $class = $script:PacketClasses[$step.Op]; $regs = Get-HexagonStepRegisters $step
+            $class = $classes[$step.Op]; $regs = Get-HexagonStepRegisters $step
             $at = 0
-            foreach ($r in $regs.Reads) { if ($lastWrite.ContainsKey($r)) { $at = [Math]::Max($at, $lastWrite[$r] + 1) } }
+            $early = $Latency -and $class.Kind -in 'Mpy','Shift'
+            # Schedule search only: KOKORO_GAP_EARLY and KOKORO_GAP_LATE override the gaps (2 and 1).
+            $gapEarly = if ($env:KOKORO_GAP_EARLY) { [int]$env:KOKORO_GAP_EARLY } else { 2 }; $gapLate = if ($env:KOKORO_GAP_LATE) { [int]$env:KOKORO_GAP_LATE } else { 1 }
+            foreach ($r in $regs.Reads) { if ($lastWrite.ContainsKey($r)) {
+                $gap = if ($early -and $r -like 'v*' -and $r -notin $regs.Writes -and $lastVector.ContainsKey($r)) { $gapEarly } elseif ($Latency -and $r -like 'v*' -and $lastVector.ContainsKey($r)) { $gapLate } else { 1 }
+                $at = [Math]::Max($at, $lastWrite[$r] + $gap) } }
             foreach ($r in $regs.Writes) {
                 if ($lastWrite.ContainsKey($r)) { $at = [Math]::Max($at, $lastWrite[$r] + 1) }
                 if ($lastRead.ContainsKey($r)) { $at = [Math]::Max($at, $lastRead[$r]) }
             }
-            if ($class.Kind -eq 'VLoad') { $at = [Math]::Max($at, $lastStore + 1) }
-            if ($class.Kind -eq 'VStore') { $at = [Math]::Max($at, [Math]::Max($lastStore, $lastLoad) + 1) }
+            if ($class.Kind -in 'VLoad','Load') { $at = [Math]::Max($at, $lastStore + 1) }
+            if ($class.Kind -eq 'Jump') { $at = [Math]::Max($at, $packets.Count - 1) }
+            if ($class.Kind -in 'VStore','Store') { $at = [Math]::Max($at, [Math]::Max($lastStore, $lastLoad) + 1) }
             while ($true) {
-                if ($at -ge $packets.Count) { $packets.Add([Collections.Generic.List[object]]::new()) }
+                while ($at -ge $packets.Count) { $packets.Add([Collections.Generic.List[object]]::new()) }
                 $members = @($packets[$at]) + @(@{ Step=$step; Class=$class })
                 $kinds = @($members | ForEach-Object { $_.Class.Kind })
                 $count = { param($k) @($kinds | Where-Object { $_ -eq $k }).Count }
@@ -817,9 +873,9 @@ function Group-HexagonPackets {
             }
             $packets[$at].Add(@{ Step=$step; Class=$class })
             foreach ($r in $regs.Reads) { $lastRead[$r] = [Math]::Max($(if ($lastRead.ContainsKey($r)) { $lastRead[$r] } else { -1 }), $at) }
-            foreach ($r in $regs.Writes) { $lastWrite[$r] = $at }
-            if ($class.Kind -eq 'VStore') { $lastStore = [Math]::Max($lastStore, $at) }
-            if ($class.Kind -eq 'VLoad') { $lastLoad = [Math]::Max($lastLoad, $at) }
+            foreach ($r in $regs.Writes) { $lastWrite[$r] = $at; if ($class.Kind -ne 'Scalar') { $lastVector[$r] = $true } else { [void]$lastVector.Remove($r) } }
+            if ($class.Kind -in 'VStore','Store') { $lastStore = [Math]::Max($lastStore, $at) }
+            if ($class.Kind -in 'VLoad','Load') { $lastLoad = [Math]::Max($lastLoad, $at) }
         }
         foreach ($packet in $packets) {
             $slots = & $assign @($packet); $sorted = @($slots | Sort-Object { $_.Slot } -Descending)
@@ -831,7 +887,7 @@ function Group-HexagonPackets {
         $run.Clear()
     }
     foreach ($step in $Steps) {
-        if ($script:PacketClasses.ContainsKey($step.Op) -and -not $step.ContainsKey('Pack')) { $run.Add($step) }
+        if ($classes.ContainsKey($step.Op) -and -not $step.ContainsKey('Pack')) { $run.Add($step); if ($classes[$step.Op].Kind -eq 'Jump') { & $flush } }
         else { & $flush; $out.Add($step) }
     }
     & $flush
@@ -1779,11 +1835,13 @@ if ($ReferenceAssembly) {
     $asm=@('.text','.p2align 2',".global $symbol",".type $symbol,@function","${symbol}:")
     # Steps marked Pack join the next step's packet.
     $packet=[Collections.Generic.List[string]]::new()
+    $packetSuffix=''
     foreach($step in $steps){
         $text=ConvertTo-HexagonAssembly $step
         if(-not ($step.ContainsKey('Pack') -and $step.Pack) -and -not $packet.Count){ $asm+=$text; continue }
         $packet.Add($text.Substring(2,$text.Length-4))
-        if(-not ($step.ContainsKey('Pack') -and $step.Pack)){ $asm+="{`n`t$($packet -join "`n`t")`n}"; $packet.Clear() }
+        if($step.Pack -eq 2){ $packetSuffix=':endloop0' }
+        if(-not ($step.ContainsKey('Pack') -and $step.Pack)){ $asm+="{`n`t$($packet -join "`n`t")`n}$packetSuffix"; $packet.Clear(); $packetSuffix='' }
     }
     Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'probe-reference.s') ([Text.Encoding]::UTF8.GetBytes(($asm -join "`n")+"`n")) -AllowOverwrite:$Force
 }

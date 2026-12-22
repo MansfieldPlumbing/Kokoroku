@@ -110,9 +110,13 @@ function New-KokoroTailSpectrum16Steps {
     }
     # Phase: P (v4, v5) in Q24 turns with the quarter turn; 16-bit fractional turn of both rows in v10.
     & $rows 1 18 19 4 5
-    $s.Add(@{Op='vlsr-uw';d=10;s=4;t=9}); $s.Add(@{Op='vand';d=10;s=10;t=29})
-    $s.Add(@{Op='vasl-w';d=11;s=5;t=9}); $s.Add(@{Op='vand';d=11;s=11;t=30})
-    $s.Add(@{Op='vor';d=10;s=10;t=11})
+    if($RoundedKernels){
+        $s.Add(@{Op='vlsr-uw';d=10;s=4;t=9}); $s.Add(@{Op='vlsr-uw';d=11;s=5;t=9}); $s.Add(@{Op='vshuffe-h';d=10;s=11;t=10})
+    } else {
+        $s.Add(@{Op='vlsr-uw';d=10;s=4;t=9}); $s.Add(@{Op='vand';d=10;s=10;t=29})
+        $s.Add(@{Op='vasl-w';d=11;s=5;t=9}); $s.Add(@{Op='vand';d=11;s=11;t=30})
+        $s.Add(@{Op='vor';d=10;s=10;t=11})
+    }
     # -cos(2 pi P) = sin(pi/2 u), u = 4|g| - 1 (as Kokoro.AdaInSnakeTurns.ps1), Q14; a = 2 * that, Q15.
     $s.Add(@{Op='vabs-h-sat';d=10;s=10}); $s.Add(@{Op='vsub-h';d=10;s=10;t=28}); $s.Add(@{Op='vasl-h';d=10;s=10;t=10})
     & $mpy 11 10 10
@@ -134,7 +138,8 @@ function New-KokoroTailSpectrum16Steps {
         $s.Add(@{Op='vasr-wv';d=2;s=2;t=8}); $s.Add(@{Op='vasr-wv';d=3;s=3;t=9})
         $s.Add(@{Op='vadd-w';d=2;s=2;t=21}); $s.Add(@{Op='vadd-w';d=3;s=3;t=21})
         $s.Add(@{Op='vasr-w';d=2;s=2;t=10}); $s.Add(@{Op='vasr-w';d=3;s=3;t=10})
-        $s.Add(@{Op='vand';d=2;s=2;t=29}); $s.Add(@{Op='vasl-w';d=3;s=3;t=8}); $s.Add(@{Op='vor';d=2;s=2;t=3})
+        if($RoundedKernels){ $s.Add(@{Op='vshuffe-h';d=2;s=3;t=2}) }
+        else { $s.Add(@{Op='vand';d=2;s=2;t=29}); $s.Add(@{Op='vasl-w';d=3;s=3;t=8}); $s.Add(@{Op='vor';d=2;s=2;t=3}) }
         & $c 3 24; $s.Add(@{Op='vand';d=4;s=2;t=3}); $s.Add(@{Op='vxor';d=4;s=4;t=31})
         $s.Add(@{Op='vasl-h';d=5;s=2;t=9})
         foreach($plane in 0,1){

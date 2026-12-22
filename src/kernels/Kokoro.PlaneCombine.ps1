@@ -18,13 +18,15 @@ function New-KokoroPlaneCombineSteps {
     param(
         [ValidateSet('Conv','Residual')][string] $Mode = 'Conv',
         [ValidateSet(64, 128, 256)][int] $Channels = 128,
-        [ValidateSet(2,3)][int] $Groups = 2,
+        [ValidateSet(1,2,3)][int] $Groups = 2,
         [switch] $Group3Shifts,
         [Parameter(Mandatory)][ValidateRange(2048, 1073741824)][long] $PlaneStride,
         [string] $LabelPrefix = 'planecombine',
         [switch] $NoReturn,
         # Residual: read R from r5 instead of the output tiles r1 (the residual of another ring, written to r1).
         [switch] $FirstBlockOnly, [switch] $SeparateResidual,
+        # The second group's bytes are in the even positions of planes 2 and 3 (Kokoro.HmxConvPlanes.ps1 -OnePass).
+        [switch] $OnePass,
         # The noise convolution starts with R = 0. Its destination can be written directly.
         [switch] $ZeroResidual
     )
@@ -58,6 +60,7 @@ function New-KokoroPlaneCombineSteps {
         for ($b = 0; $b -lt $ob; $b++) { $s.Add(@{Op='addi';d=6;s=2;i=(1024+128*$b)}); $s.Add(@{Op='vload';d=($shiftBase+$b);s=6;Offset=0}) }
     }
     $s.Add(@{Op='addi';d=15;s=3;i=0})
+    $hardwareRowLoop = $RoundedKernels -and $Groups -le 2 -and !$NoReturn
     $tile = "${LabelPrefix}_tile"
     $s.Add(@{Op='label';Name=$tile})
     for ($b = 0; $b -lt $ob; $b++) {
@@ -65,14 +68,19 @@ function New-KokoroPlaneCombineSteps {
         $width=if($Group3Shifts -and $shiftBase -lt 16){1}else{4}
         $s.Add(@{Op='imm';d=14;i=(16/$width)})
         $pair = "${LabelPrefix}_b${b}"
+        # -Groups 1: the second group's signed window is one constant per channel, at r2 + 1024 in both modes.
+        if ($Groups -eq 1) { $s.Add(@{Op='addi';d=6;s=2;i=(1024+128*$b)}); $s.Add(@{Op='vload';d=24;s=6;Offset=0}) }
+        if ($hardwareRowLoop) { $s.Add(@{Op='loop0-r';s=14;Label=$pair}) }
         $s.Add(@{Op='label';Name=$pair})
         # Planes: r0 (A1 high), r0+S (A1 low), r0+2S (A2 high), r0+3S (A2 low).
         $innerStart=$s.Count
         $s.Add(@{Op='vload';d=0;s=0;Offset=0})
         $s.Add(@{Op='add';d=11;s=0;t=10}); $s.Add(@{Op='vload';d=1;s=11;Offset=0})
-        $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='vload';d=2;s=11;Offset=0})
-        $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='vload';d=3;s=11;Offset=0})
-        $pairs = @(@(0,1),@(2,3))
+        if ($Groups -gt 1) {
+            $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='vload';d=2;s=11;Offset=0})
+            $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='vload';d=3;s=11;Offset=0})
+        }
+        $pairs = @(if ($Groups -eq 1) { ,@(0,1) } else { @(0,1),@(2,3) })
         if ($Groups -eq 3) {
             # Low x low group: only its low plane (r0+5S) is read; the byte is its whole signed window.
             $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='add';d=11;s=11;t=10}); $s.Add(@{Op='vload';d=6;s=11;Offset=0})
@@ -80,10 +88,10 @@ function New-KokoroPlaneCombineSteps {
             else { $s.Add(@{Op='vasr-h';d=6;s=6;t=8}) }                     # sign-extend the odd byte
         }
         foreach ($g in $pairs) {
-            $s.Add(@{Op='vshuffo-b';d=$g[0];s=$g[0];t=$g[1]})
+            $s.Add(@{Op=$(if ($OnePass -and $g[0] -eq 2) { 'vshuffe-b' } else { 'vshuffo-b' });d=$g[0];s=$g[0];t=$g[1]})
             $s.Add(@{Op='vxor';d=$g[0];s=$g[0];t=29})                 # signed window
         }
-        $s.Add(@{Op='vadd-h-sat';d=4;s=0;t=2})                        # value, int16
+        $s.Add(@{Op='vadd-h-sat';d=4;s=0;t=$(if ($Groups -eq 1) { 24 } else { 2 })})   # value, int16
         if ($Groups -eq 3) { $s.Add(@{Op='vadd-h-sat';d=4;s=4;t=6}) }
         if ($Mode -eq 'Residual') {
             $s.Add(@{Op='vmpy-h-rnd-sat';d=4;s=4;t=($ratioBase+$b)})          # O = v * ratio_c
@@ -116,11 +124,17 @@ function New-KokoroPlaneCombineSteps {
                 }
             }
         }
-        $s.Add(@{Op='addi';d=0;s=0;i=(128*$width)}); $s.Add(@{Op='addi';d=1;s=1;i=(128*$width)})
-        if ($SeparateResidual) { $s.Add(@{Op='addi';d=5;s=5;i=(128*$width)}) }
-        $s.Add(@{Op='addi';d=14;s=14;i=-1})
-        $s.Add(@{Op='gtu';d=0;s=14;t=7})
-        $s.Add(@{Op='jump-p';u=0;Label=$pair})
+        if ($hardwareRowLoop) {
+            $s.Add(@{Op='addi';d=0;s=0;i=(128*$width);Pack=2})
+            $s.Add(@{Op='addi';d=1;s=1;i=(128*$width);Pack=[int][bool]$SeparateResidual})
+            if ($SeparateResidual) { $s.Add(@{Op='addi';d=5;s=5;i=(128*$width);Pack=0}) }
+        } else {
+            $s.Add(@{Op='addi';d=0;s=0;i=(128*$width)}); $s.Add(@{Op='addi';d=1;s=1;i=(128*$width)})
+            if ($SeparateResidual) { $s.Add(@{Op='addi';d=5;s=5;i=(128*$width)}) }
+            $s.Add(@{Op='addi';d=14;s=14;i=-1})
+            $s.Add(@{Op='gtu';d=0;s=14;t=7})
+            $s.Add(@{Op='jump-p';u=0;Label=$pair})
+        }
     }
     $s.Add(@{Op='addi';d=15;s=15;i=-1})
     $s.Add(@{Op='gtu';d=0;s=15;t=7})

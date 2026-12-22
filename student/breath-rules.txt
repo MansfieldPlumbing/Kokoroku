@@ -5,6 +5,7 @@
 # start: the points everywhere. small: the word before is one readers pass over (Small in context-types.txt).
 # before, after: words of the run on each side, 1 to 12 and more. next: the word after the breath. last: the word before it, which often needs what follows (during, the, about).
 # rest: ms, by words on the shorter side, 1 to 8 and more: the middle reader. hold: the word before, in % of what the tables give it at a comma.
+# found: what student/Find-Distinctions.ps1 found that the rest of this file missed, with its evidence in breath-distinctions.txt.
 start | -2
 small | -1.2
 before | -1.2 -1.1 -0.9 -0.8 -0.6 -0.5 -0.3 -0.3 -0.2 -0.1 -0.1 0
@@ -70,3 +71,11 @@ last | 0.8 | exclaimed ship step length months art silence
 last | 0.9 | up earth saying position
 last | 1.1 | me us
 last | 1.4 | him them
+found | 1.13 | words since the same next word at most 2
+found | -0.51 | the ending of the word before is ing
+found | -0.33 | the ending of the word before is ed
+found | -2.5 | words since the same next word at most 2; the word two before is as
+found | -0.21 | the word two before is the
+found | 0.49 | the mark after the run is !
+found | -1.12 | the ending of the word before is 's
+found | -2.32 | the next word is him

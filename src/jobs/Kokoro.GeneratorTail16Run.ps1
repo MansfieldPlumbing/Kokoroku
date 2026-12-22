@@ -160,7 +160,10 @@ function Add-KokoroGeneratorTail16JobSteps {
         & $ptr 0 18 (& $spectrumAt 0 $startTile $base); & $ptr 1 18 (& $spectrumAt 1 $startTile $base); & $ptr 2 18 ($reg.Weights.Offset+114688); & $ptr 3 18 ($reg.Tables.Offset+4096); & $imm 4 $count; & $ptr 5 18 $reg.Planes.Offset
         & $call 'body_conv_istft'
         $s.Add(@{Op='syncht'})
-        if($EmitParallel){
+        $packHere=$RoundedKernels -and $EmitParallel  # each thread packs the samples it combined
+        if($packHere){
+            & $EmitParallel 'body_pcm_combine_pack' @($reg.Planes.Offset,$reg.Pcm.Offset,$reg.Input.Offset) @(4096,4096,320) $count
+        } elseif($EmitParallel){
             & $EmitParallel 'body_pcm_combine' @($reg.Planes.Offset,$reg.Pcm.Offset,0) @(4096,4096,0) $count
         } else {
             & $ptr 0 18 $reg.Planes.Offset; & $ptr 1 18 $reg.Pcm.Offset; & $imm 3 $count
@@ -168,6 +171,7 @@ function Add-KokoroGeneratorTail16JobSteps {
         }
         $s.Add(@{Op='syncht'})
         # Copy: frame m, lane r (word lane r of the row pair holds frames m (low) and m + 1 (high)) -> samples 5m + r.
+        if(-not $packHere){
         & $ptr 4 18 $reg.Pcm.Offset; & $ptr 5 18 $reg.Input.Offset; & $imm 12 0x80008000L
         & $imm 6 $count; $s.Add(@{Op='imm';d=8;i=0})
         $tl=& $label; $pl=& $label
@@ -181,6 +185,7 @@ function Add-KokoroGeneratorTail16JobSteps {
         $s.Add(@{Op='addi';d=7;s=7;i=-1}); $s.Add(@{Op='gtu';d=0;s=7;t=8}); $s.Add(@{Op='jump-p';u=0;Label=$pl})
         $s.Add(@{Op='addi';d=4;s=4;i=2048})
         $s.Add(@{Op='addi';d=6;s=6;i=-1}); $s.Add(@{Op='gtu';d=0;s=6;t=8}); $s.Add(@{Op='jump-p';u=0;Label=$tl})
+        }
         $s.Add(@{Op='syncht'}); & $dma $PcmBase ($PcmOffset+320L*$startTile) 18 $reg.Input.Offset (320L*$count)
         if($startTile -eq 0){ for($r=0;$r -lt 5;$r++){ & $edgeSample ($reg.Pcm.Offset+4*$r) $false $r $r } }
         if($lastTile -ge $startTile -and $lastTile -lt $startTile+$count){
@@ -190,6 +195,39 @@ function Add-KokoroGeneratorTail16JobSteps {
     }
 }
 
+function New-KokoroOutputPackSteps {
+    $s=[Collections.Generic.List[hashtable]]::new()
+    $s.Add(@{Op='addi';d=4;s=0;i=0})
+    $s.Add(@{Op='addi';d=5;s=1;i=0})
+    $s.Add(@{Op='addi';d=6;s=2;i=0})
+    $s.Add(@{Op='lo';x=12;i=32768})
+    $s.Add(@{Op='hi';x=12;i=32768})
+    $s.Add(@{Op='imm';d=8;i=0})
+        $tl='pack_output_tile'; $pl='pack_output_pair'
+        $s.Add(@{Op='label';Name=$tl}); $s.Add(@{Op='imm';d=7;i=16})
+        $s.Add(@{Op='label';Name=$pl})
+        for($r=0;$r -lt 5;$r++){
+            $s.Add(@{Op='load';d=0;s=4;Offset=(4*$r)}); $s.Add(@{Op='xor';d=0;s=0;t=12})
+            $s.Add(@{Op='store-h';s=5;t=0;Offset=(2*$r)}); $s.Add(@{Op='asr-i';d=1;s=0;i=16}); $s.Add(@{Op='store-h';s=5;t=1;Offset=(10+2*$r)})
+        }
+        $s.Add(@{Op='addi';d=4;s=4;i=128}); $s.Add(@{Op='addi';d=5;s=5;i=20})
+        $s.Add(@{Op='addi';d=7;s=7;i=-1}); $s.Add(@{Op='gtu';d=0;s=7;t=8}); $s.Add(@{Op='jump-p';u=0;Label=$pl})
+        $s.Add(@{Op='addi';d=4;s=4;i=2048})
+        $s.Add(@{Op='addi';d=6;s=6;i=-1}); $s.Add(@{Op='gtu';d=0;s=6;t=8}); $s.Add(@{Op='jump-p';u=0;Label=$tl})
+    $s.Add(@{Op='return'})
+    $s.ToArray()
+}
+function New-KokoroCombinedOutputPackSteps {
+    param([long]$PlaneStride)
+    @{Op='allocframe';Bytes=16}
+    foreach($r in 1,2,3){ @{Op='store';s=29;t=$r;Offset=(4*($r-1))} }
+    $combinePackets=Group-HexagonPackets @(New-KokoroPlaneCombineSteps -Mode Conv -Channels 64 -Groups 3 -PlaneStride $planeStride -LabelPrefix 't16pcm_pack' -FirstBlockOnly -NoReturn)
+    foreach($packet in $combinePackets){$packet}
+    foreach($r in 0,1,2){ @{Op='load';d=$r;s=29;Offset=(4*$r)} }
+    $pack=@(New-KokoroOutputPackSteps)
+    $pack[0..($pack.Count-2)]
+    @{Op='dealloc-return'}
+}
 function Get-KokoroGeneratorTail16Bodies {
     param([Parameter(Mandatory)][long]$PlaneStride)
     $planeStride=$PlaneStride
@@ -198,9 +236,10 @@ function Get-KokoroGeneratorTail16Bodies {
         @('body_conv_post',@(New-KokoroHmxConvPlanesSteps -LowByteOnlyGroup3 -InputChannels 128 -OutputChannels 64 -Kernel 7 -Dilation 1 -WeightPlanes 2 -PlaneStride $planeStride -LabelPrefix 't16post')),
         @('body_combine',@(New-KokoroPlaneCombineSteps -Mode Conv -Channels 64 -Groups 3 -PlaneStride $planeStride -LabelPrefix 't16combine')),
         @('body_pcm_combine',@(New-KokoroPlaneCombineSteps -Mode Conv -Channels 64 -Groups 3 -PlaneStride $planeStride -LabelPrefix 't16pcm' -FirstBlockOnly)),
+        $(if($RoundedKernels){ ,@('body_pcm_combine_pack',@(New-KokoroCombinedOutputPackSteps -PlaneStride $planeStride)) })
         @('body_spectrum',@(New-KokoroTailSpectrum16Steps)),
         @('body_conv_istft',@(New-KokoroHmxConvPlanesSteps -LowByteOnlyGroup3 -InputChannels 64 -OutputChannels 64 -Kernel 7 -Dilation 1 -WeightPlanes 2 -PlaneStride $planeStride -FirstOutputBlockOnly -ActivePanels (4..11) -LabelPrefix 't16istft')))
-    $bodies
+    @($bodies | Where-Object { $_ })
 }
 
 function New-KokoroGeneratorTail16RunSteps {

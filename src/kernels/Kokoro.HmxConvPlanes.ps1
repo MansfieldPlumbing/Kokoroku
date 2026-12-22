@@ -36,6 +36,13 @@ function New-KokoroHmxConvPlanesSteps {
         # m - TapDelay + reach, so with TapDelay >= reach the convolution reads only rows at or before m (backward).
         # Each product retains its original weight panel; output row m is the centred output at row m - TapDelay.
         [switch] $LowByteOnlyGroup3, [switch] $FirstOutputBlockOnly,
+        # One weight plane, one pass: each input halfword holds the high byte (zero point 128) in its odd position and the
+        # low byte (zero point 0) in its even one, so one accumulation computes both groups (r1 is not read). Group 0's
+        # planes keep their values in odd bytes as before; group 1's are in the even bytes of planes 2 and 3.
+        [switch] $OnePass,
+        # One weight plane without a low input plane: the second group is one constant per channel, which the
+        # combine reads from the record (Kokoro.FoldedTables.ps1), so it is neither accumulated nor stored.
+        [switch] $FirstGroupOnly,
         [int[]] $ActivePanels, [ValidateRange(0, 32)][int] $TapDelay = 0
     )
     [int]$cb = $InputChannels / 32; [int]$ob = $OutputChannels / 32; [int]$groups = $OutputChannels / 64
@@ -43,6 +50,7 @@ function New-KokoroHmxConvPlanesSteps {
     $tableStride = if ($TableGroups) { $TableGroups } else { $accGroups }
     if ($FirstOutputBlockOnly -and $groups -ne 1) { throw 'FirstOutputBlockOnly requires a 64-channel output.' }
     if ($tableStride -lt $accGroups) { throw 'Table stride must cover every accumulator group' }
+    if ($OnePass -and $WeightPlanes -ne 1) { throw 'One pass takes one weight plane.' }
     $wlOffset = $groups * $Kernel * $cb * 2048
     [int]$half = ($Kernel - 1) / 2
     if ($Dilation * $half -gt 31) { throw 'Tap shift exceeds one crouton' }
@@ -85,42 +93,56 @@ function New-KokoroHmxConvPlanesSteps {
         }
     }
     $compact=($groups -gt 1 -and -not $NoReturn)
-    if($compact){ $s.Add(@{Op='allocframe';Bytes=8}); $s.Add(@{Op='store';s=29;t=28;Offset=0}) }
+    # With one weight plane the low input plane adds nothing outside the 256-channel section ($RoundedKernels).
+    $lowPlane=-not $RoundedKernels -or $WeightPlanes -ne 1 -or $LabelPrefix -like '*_c256'
+    if($compact -and -not $RoundedKernels){ $s.Add(@{Op='allocframe';Bytes=8}); $s.Add(@{Op='store';s=29;t=28;Offset=0}) }
     $s.Add(@{Op='label'; Name="${LabelPrefix}_tile"})
-    if($compact){ $s.Add(@{Op='imm';d=28;i=$groups}); $s.Add(@{Op='label';Name="${LabelPrefix}_group"}) }
+    if($compact -and -not $RoundedKernels){ $s.Add(@{Op='imm';d=28;i=$groups}); $s.Add(@{Op='label';Name="${LabelPrefix}_group"}) }
+    elseif($compact){
+        $s.Add(@{Op='imm';d=15;i=$groups})
+        $s.Add(@{Op='loop0-r';s=15;Label="${LabelPrefix}_group"})
+        $s.Add(@{Op='label';Name="${LabelPrefix}_group"})
+    }
     for ($g = 0; $g -lt $groups; $g++) {
         if($compact -and $g -gt 0){break}
         $gw = $g * $Kernel * $cb * 2048
         foreach ($group in 0..($accGroups - 1)) {
+            if (($OnePass -or $FirstGroupOnly) -and $group -gt 0) { continue }
             $s.Add(@{Op='mxclracc'})
             if ($group -eq 0) {
                 & $imm 15 $gw; $s.Add(@{Op='add'; d=13; s=2; t=15}); & $macs 0 13
             } elseif ($group -eq 1) {
-                & $imm 15 $gw; $s.Add(@{Op='add'; d=13; s=2; t=15}); & $macs 1 13
+                & $imm 15 $gw; $s.Add(@{Op='add'; d=13; s=2; t=15}); if ($lowPlane) { & $macs 1 13 }
                 if ($WeightPlanes -eq 2) { & $imm 15 ($wlOffset + $gw); $s.Add(@{Op='add'; d=13; s=2; t=15}); & $macs 0 13 }
             } else {
-                & $imm 15 ($wlOffset + $gw); $s.Add(@{Op='add'; d=13; s=2; t=15}); & $macs 1 13
+                & $imm 15 ($wlOffset + $gw); $s.Add(@{Op='add'; d=13; s=2; t=15}); if ($lowPlane) { & $macs 1 13 }
             }
             foreach ($h in 0, 1) {
                 if($FirstOutputBlockOnly -and $h -gt 0){continue}
                 $o = 2 * $g + $h
-                foreach ($plane in 0, 1) {
+                foreach ($plane in $(if ($OnePass) { 0..3 } else { 0, 1 })) {
                     if($group -eq 2 -and $plane -eq 0 -and $LowByteOnlyGroup3){continue}
                     $p = 2 * $group + $plane
                     $s.Add(@{Op='addi'; d=14; s=3; i=(512 * $tableStride * $o + 256 * $p)})
                     $s.Add(@{Op='bias-mxmem2'; s=14})
                     & $imm 15 ($p * $PlaneStride + 2048 * $o)
                     $s.Add(@{Op='add'; d=14; s=5; t=15})
-                    $s.Add(@{Op=$(if ($plane -eq 0) { 'mxmem-after-retain-sat-ub' } else { 'mxmem-after-ub' }); s=14; t=11})
+                    # Only an output half's last store releases the accumulator.
+                    $s.Add(@{Op=$(if ($plane % 2 -eq 0) { 'mxmem-after-retain-sat-ub' } elseif ($OnePass -and $plane -eq 1) { 'mxmem-after-retain-ub' } else { 'mxmem-after-ub' }); s=14; t=11})
                 }
             }
         }
     }
     if($compact){
         & $imm 15 ($Kernel*$cb*2048); $s.Add(@{Op='add';d=2;s=2;t=15})
-        $s.Add(@{Op='addi';d=3;s=3;i=(1024*$tableStride)})
-        $s.Add(@{Op='addi';d=5;s=5;i=4096})
-        $s.Add(@{Op='addi';d=28;s=28;i=-1}); $s.Add(@{Op='gtu';d=0;s=28;t=11}); $s.Add(@{Op='jump-p';u=0;Label="${LabelPrefix}_group"})
+        if($RoundedKernels){
+            $s.Add(@{Op='addi';d=3;s=3;i=(1024*$tableStride);Pack=2})
+            $s.Add(@{Op='addi';d=5;s=5;i=4096;Pack=0})
+        } else {
+            $s.Add(@{Op='addi';d=3;s=3;i=(1024*$tableStride)})
+            $s.Add(@{Op='addi';d=5;s=5;i=4096})
+            $s.Add(@{Op='addi';d=28;s=28;i=-1}); $s.Add(@{Op='gtu';d=0;s=28;t=11}); $s.Add(@{Op='jump-p';u=0;Label="${LabelPrefix}_group"})
+        }
         & $imm 15 (-$groups*$Kernel*$cb*2048); $s.Add(@{Op='add';d=2;s=2;t=15}); $s.Add(@{Op='addi';d=3;s=3;i=(-1024*$groups*$tableStride)})
     }
     if ($dy -le 32767) { $s.Add(@{Op='addi'; d=0; s=0; i=$dy}); $s.Add(@{Op='addi'; d=1; s=1; i=$dy}) }
@@ -129,7 +151,7 @@ function New-KokoroHmxConvPlanesSteps {
     $s.Add(@{Op='addi'; d=4; s=4; i=-1})
     $s.Add(@{Op='gtu'; d=0; s=4; t=11})
     $s.Add(@{Op='jump-p'; u=0; Label="${LabelPrefix}_tile"})
-    if($compact){$s.Add(@{Op='load';d=28;s=29;Offset=0});$s.Add(@{Op='dealloc-return'})} elseif (-not $NoReturn) { $s.Add(@{Op='return'}) }
+    if($compact -and -not $RoundedKernels){ $s.Add(@{Op='load';d=28;s=29;Offset=0}); $s.Add(@{Op='dealloc-return'}) } elseif (-not $NoReturn) { $s.Add(@{Op='return'}) }
     $s.ToArray()
 }
 
@@ -193,9 +215,9 @@ function New-KokoroHmxConvPlanesLoopSteps {
         $s.Add(@{Op='mxclracc'})
         if ($group -eq 0) { & $macs 0 7 }
         elseif ($group -eq 1) {
-            & $macs 1 7
+            if (-not $RoundedKernels -or $WeightPlanes -ne 1 -or $LabelPrefix -like '*_c256') { & $macs 1 7 }
             if ($WeightPlanes -eq 2) { & $addc 13 7 $wlOffset; & $macs 0 13 }
-        } else { & $addc 13 7 $wlOffset; & $macs 1 13 }
+        } else { & $addc 13 7 $wlOffset; if (-not $RoundedKernels -or $WeightPlanes -ne 1 -or $LabelPrefix -like '*_c256') { & $macs 1 13 } }
         foreach ($h in 0, 1) {
             foreach ($plane in 0, 1) {
                 $p = 2 * $group + $plane

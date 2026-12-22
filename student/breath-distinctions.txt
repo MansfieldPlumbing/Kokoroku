@@ -1,0 +1,233 @@
+# What makes it more or less likely that a reader breathes here. Found by student/Find-Distinctions.ps1, in the order it found them.
+# 8 kept, 218 put to sleep, 79 s. Start -3.48 points.
+# tested: log loss 0.1079, 0.1086 before, 0.1358 knowing only how often; 985,907 rows
+# unseen: log loss 0.1082, 0.1089 before, 0.1340 knowing only how often; 315,643 rows
+# sealed: log loss 0.1094, 0.1099 before, 0.1348 knowing only how often; 158,615 rows
+# number | points | sigma among those who tested it | bits saved over 1,000 rows | how many tested it | when
+0 | +1.13 | 3.3 | 0.15 | 465 | words since the same next word at most 2
+1 | -0.51 | 6.3 | 0.14 | 488 | the ending of the word before is ing
+2 | -0.33 | 4.7 | 0.14 | 488 | the ending of the word before is ed
+3 | -2.50 | 17.5 | 0.15 | 349 | words since the same next word at most 2; the word two before is as
+4 | -0.21 | 3.3 | 0.10 | 487 | the word two before is the
+5 | +0.49 | 3.0 | 0.15 | 378 | the mark after the run is !
+6 | -1.12 | 3.6 | 0.04 | 447 | the ending of the word before is 's
+7 | -2.32 | 16.1 | 0.08 | 432 | the next word is him
+# asleep: sigma | bits | when
+# 2.7 | 0.3 | the word two before is (other)
+# 0.6 | 0.0 | the next word is all
+# 0.8 | 0.0 | the ending of the next word is ly
+# -0.4 | -0.0 | the next word is every
+# 1.9 | 0.1 | the mark after the run is (start)
+# -0.3 | -0.0 | the next word is any
+# 0.4 | 0.0 | the next word is only
+# 2.5 | 0.1 | the ending of the word before is ion
+# 2.2 | 0.1 | the next word is the
+# 2.6 | 0.0 | the next word is ever
+# 1.3 | 0.0 | the next word is always
+# 0.9 | 0.1 | words since the last rest at most 13
+# 0.9 | 0.1 | words since the last rest at most 14
+# 1.0 | 0.1 | words since the last rest at most 16
+# 1.0 | 0.1 | words since the last rest at most 15
+# 0.9 | 0.1 | words since the last rest at most 12
+# 1.0 | 0.1 | words since the last rest at most 17
+# 1.1 | 0.1 | words since the last rest at most 18
+# 1.1 | 0.1 | words since the last rest at most 19
+# 0.9 | 0.1 | words since the last rest at most 11
+# 1.1 | 0.1 | words since the last rest at most 20
+# 1.0 | 0.1 | words since the last rest at most 22
+# 1.1 | 0.1 | words since the last rest at most 21
+# 1.0 | 0.1 | words since the last rest at most 23
+# 1.0 | 0.1 | words since the last rest at most 24
+# 1.0 | 0.1 | words since the last rest at most 25
+# 0.9 | 0.1 | words since the last rest at most 26
+# 0.9 | 0.1 | words since the last rest at most 10
+# 0.9 | 0.1 | words since the last rest at most 27
+# 0.9 | 0.1 | words since the last rest at most 28
+# 1.0 | 0.1 | the mark after the run is .
+# 0.9 | 0.1 | words since the last rest at most 29
+# 1.0 | 0.1 | words since the last rest at most 9
+# 0.9 | 0.1 | words since the last rest at most 30
+# 0.9 | 0.1 | words since the last rest at most 31
+# 0.9 | 0.1 | words since the last rest at most 32
+# 1.3 | 0.1 | the word after next is the
+# 0.9 | 0.1 | words since the last rest at most 33
+# 0.9 | 0.1 | words since the last rest at most 34
+# 0.9 | 0.1 | words since the last rest at most 35
+# 0.9 | 0.1 | words since the last rest at most 36
+# 0.9 | 0.1 | words since the last rest at most 37
+# 0.9 | 0.1 | words since the last rest at most 38
+# 1.0 | 0.0 | the ending of the word before is s
+# 0.6 | 0.0 | words since the last rest at most 8
+# 0.7 | 0.1 | words since the last rest at most 39
+# 0.7 | 0.1 | words since the last rest at most 40
+# 0.7 | 0.1 | words since the last rest at most 41
+# 0.7 | 0.0 | words since the last rest at most 42
+# 0.7 | 0.0 | words since the last rest at most 43
+# 0.7 | 0.1 | words since the last rest at most 45
+# 0.7 | 0.1 | words since the last rest at most 44
+# 0.7 | 0.1 | words since the last rest at most 46
+# 0.7 | 0.1 | words since the last rest at most 47
+# 0.7 | 0.1 | words since the last rest at most 48
+# 0.7 | 0.1 | words since the last rest at most 49
+# 0.7 | 0.1 | words since the last rest at most 50
+# 0.7 | 0.1 | words since the last rest at most 51
+# 0.7 | 0.1 | words since the last rest at most 52
+# 0.7 | 0.1 | words since the last rest at most 53
+# 0.7 | 0.1 | words since the last rest at most 54
+# 0.7 | 0.1 | words since the last rest at most 55
+# 0.7 | 0.1 | words since the last rest at most 56
+# 0.7 | 0.1 | words since the last rest at most 57
+# 0.7 | 0.0 | words since the last rest at most 58
+# 0.7 | 0.0 | words since the last rest at most 59
+# 0.6 | 0.0 | words since the last rest at most 60
+# 1.1 | 0.1 | the word before is (other)
+# 0.0 | 0.0 | the mark before the run is ,
+# 1.2 | 0.0 | the ending of the next word is ing
+# 2.3 | 0.0 | the word two before is of
+# 0.5 | 0.0 | words after at most 32
+# 0.5 | 0.0 | words after at most 31
+# 0.5 | 0.0 | words after at most 34
+# 0.5 | 0.0 | words after at most 35
+# 0.5 | 0.0 | words after at most 36
+# 0.5 | 0.0 | words after at most 33
+# 0.5 | 0.0 | words after at most 37
+# 1.0 | 0.0 | words since the same next word at most 2; the word two before is (other)
+# 0.5 | 0.0 | words after at most 30
+# 0.5 | 0.0 | words before at most 36
+# 0.5 | 0.0 | words before at most 33
+# 0.5 | 0.0 | words before at most 34
+# 0.5 | 0.0 | words before at most 35
+# 0.5 | 0.0 | words of the sentence before at most 65
+# 0.5 | 0.0 | words of the sentence before at most 64
+# 0.5 | 0.0 | words before at most 37
+# 0.5 | 0.0 | words before at most 32
+# 0.5 | 0.0 | words on the shorter side at most 18
+# 0.5 | 0.0 | words after at most 28
+# 0.5 | 0.0 | words of the sentence before at most 63
+# 0.5 | 0.0 | words before at most 31
+# 0.5 | 0.0 | words after at most 25
+# 0.5 | 0.0 | words of the sentence before at most 60
+# 0.5 | 0.0 | words of the sentence before at most 59
+# 0.5 | 0.0 | words on the shorter side at most 17
+# 0.5 | 0.0 | words of the sentence before at most 61
+# 0.5 | 0.0 | words after at most 29
+# 0.5 | 0.0 | words before at most 28
+# 0.5 | 0.0 | letters in the next word at most 13
+# 0.5 | 0.0 | words before at most 25
+# 0.5 | 0.0 | words after at most 27
+# 0.5 | 0.0 | words of the sentence before at most 62
+# 0.5 | 0.0 | words before at most 30
+# 0.5 | 0.0 | words after at most 26
+# 0.5 | 0.0 | words on the shorter side at most 16
+# 2.1 | 0.0 | the word after next is is
+# 0.5 | 0.0 | words before at most 29
+# 0.5 | 0.0 | words after at most 24
+# 0.5 | 0.0 | words of the sentence before at most 58
+# 0.3 | 0.0 | words after at most 11
+# 0.5 | 0.0 | words after at most 22
+# 0.5 | 0.0 | words before at most 27
+# 0.5 | 0.0 | words after at most 23
+# 0.5 | 0.0 | words after at most 21
+# 0.5 | 0.0 | words before at most 26
+# 0.5 | 0.0 | words before at most 24
+# 0.5 | 0.0 | words on the shorter side at most 15
+# 0.4 | 0.0 | words after at most 17
+# 0.5 | 0.0 | words after at most 20
+# 0.5 | 0.0 | words of the sentence before at most 57
+# 0.5 | 0.0 | letters in the next word at most 12
+# 0.5 | 0.0 | words on the shorter side at most 14
+# 0.5 | 0.0 | words after at most 19
+# 0.5 | 0.0 | letters in the word before at most 13
+# 0.5 | 0.0 | words of the sentence before at most 56
+# 0.4 | 0.0 | words after at most 18
+# 0.4 | 0.0 | words after at most 16
+# 0.5 | 0.0 | words of the sentence before at most 55
+# 1.9 | 0.0 | the next word is a
+# 0.5 | 0.0 | words of the sentence before at most 54
+# 0.5 | 0.0 | words before at most 23
+# 0.4 | 0.0 | words after at most 15
+# 0.4 | 0.0 | words after at most 12
+# 0.5 | 0.0 | words on the shorter side at most 13
+# 0.5 | 0.0 | words of the sentence before at most 53
+# 0.1 | 0.0 | the next word is almost
+# 0.5 | 0.0 | words of the sentence before at most 52
+# 0.5 | 0.0 | words before at most 21
+# 2.6 | 0.0 | words since the same next word at most 2; the next word is the
+# 0.5 | 0.0 | words before at most 22
+# 0.5 | 0.0 | words before at most 20
+# 0.5 | 0.0 | words of the sentence before at most 50
+# 0.5 | 0.0 | words of the sentence before at most 51
+# 0.4 | 0.0 | words after at most 14
+# 0.5 | 0.0 | words of the sentence before at most 49
+# 0.5 | 0.0 | letters in the next word at most 11
+# 0.7 | 0.0 | words since the last rest at most 7
+# 0.5 | 0.0 | words on the shorter side at most 12
+# 0.5 | 0.0 | words before at most 19
+# 0.5 | 0.0 | words of the sentence before at most 48
+# 0.5 | 0.0 | letters in the word before at most 12
+# 0.5 | 0.0 | words of the sentence before at most 47
+# 1.3 | 0.1 | the next word was said already is yes
+# 1.3 | 0.1 | words since the same next word at most 60
+# 1.1 | 0.0 | the word two before is at
+# 0.3 | 0.0 | words before at most 8
+# 0.4 | 0.0 | words after at most 10
+# 1.3 | 0.1 | words since the same next word at most 57
+# 0.5 | 0.0 | words after at most 9
+# 1.3 | 0.1 | words since the same next word at most 59
+# 0.5 | 0.0 | words after at most 13
+# 1.3 | 0.1 | words since the same next word at most 58
+# 1.4 | 0.1 | words since the same next word at most 56
+# 0.5 | 0.0 | words before at most 18
+# 0.5 | 0.0 | letters in the next word at most 10
+# 0.5 | 0.0 | words of the sentence before at most 46
+# 1.2 | 0.0 | the next word is was
+# 0.5 | 0.0 | words of the sentence before at most 45
+# 0.5 | 0.0 | words of the sentence before at most 44
+# 0.4 | 0.0 | words before at most 11
+# 0.5 | 0.0 | words of the sentence before at most 43
+# 0.5 | 0.0 | words on the shorter side at most 11
+# 1.4 | 0.1 | words since the same next word at most 55
+# 0.4 | 0.0 | words before at most 9
+# 0.5 | 0.0 | words of the sentence before at most 42
+# 0.4 | 0.0 | words before at most 17
+# 1.4 | 0.1 | words since the same next word at most 53
+# 1.4 | 0.1 | words since the same next word at most 54
+# 0.5 | 0.0 | words of the sentence before at most 41
+# 0.7 | 0.0 | words since the same next word at most 2; letters in the word before at most 2
+# 0.5 | 0.0 | words of the sentence before at most 40
+# 1.5 | 0.1 | words since the same next word at most 52
+# 1.5 | 0.1 | words since the same next word at most 51
+# 0.5 | 0.0 | words before at most 10
+# 0.2 | 0.0 | the ending of the next word is ed
+# 0.4 | 0.0 | words before at most 16
+# 0.4 | 0.0 | words before at most 13
+# 0.4 | 0.0 | words before at most 14
+# 1.5 | 0.1 | words since the same next word at most 50
+# 0.4 | 0.0 | letters in the word before at most 11
+# 0.5 | 0.0 | words of the sentence before at most 39
+# 1.5 | 0.1 | words since the same next word at most 49
+# 0.5 | 0.0 | letters in the next word at most 9
+# 0.5 | 0.0 | words on the shorter side at most 10
+# 0.5 | 0.0 | words before at most 15
+# 1.5 | 0.1 | words since the same next word at most 27
+# 1.5 | 0.1 | words since the same next word at most 44
+# 1.4 | 0.1 | words since the same next word at most 42
+# 1.5 | 0.1 | words since the same next word at most 46
+# 1.5 | 0.1 | words since the same next word at most 31
+# 1.4 | 0.1 | words since the same next word at most 43
+# 1.5 | 0.1 | words since the same next word at most 40
+# 0.5 | 0.0 | words of the sentence before at most 38
+# 1.6 | 0.1 | words since the same next word at most 26
+# 1.5 | 0.1 | words since the same next word at most 45
+# 0.5 | 0.0 | words before at most 12
+# 1.5 | 0.1 | words since the same next word at most 29
+# 1.5 | 0.1 | words since the same next word at most 41
+# 0.2 | 0.0 | words before at most 6
+# 1.5 | 0.1 | words since the same next word at most 30
+# 1.4 | 0.0 | words since the same next word at most 19
+# 1.5 | 0.1 | words since the same next word at most 48
+# 0.4 | 0.0 | words after at most 8
+# 1.6 | 0.1 | words since the same next word at most 25
+# 1.5 | 0.1 | words since the same next word at most 32
+# 1.5 | 0.1 | words since the same next word at most 28
+# 1.5 | 0.0 | words since the same next word at most 23
