@@ -1,0 +1,28 @@
+# When the voice goes off in t, s, k, th and their like, found by StudentDiscovery in the original Heart: 73,414 of these sounds in 6,005 lines of 14 novels.
+# Points add up, and above 0 the voice is off. Read by StudentVoicing in Kokoroku.ps1. See student/ContextTypes.md.
+start | -1.49
+found | 3.2 | what comes next is a mark
+found | 2.56 | what comes next is a voiceless consonant
+found | -1.64 | ticks at most 2
+found | 1.98 | the sound after is (mark)
+found | -1.13 | ticks of the next at most 1
+found | -3.18 | the sound after is ˈ
+found | 1.64 | what came before is a voiceless consonant
+found | -1.37 | its place in the word is first
+found | 2.95 | what comes next is a voiceless consonant; the sound before is (space)
+found | 1.36 | the sound after next is (mark)
+found | 0.97 | the sound after is (space)
+found | -1.26 | ticks at most 1
+found | 1.64 | the sound after is s
+found | 4.43 | ticks at most 1; the sound after is ɜ
+found | -2.36 | the sound after next is h
+found | 1.41 | the sound is ʧ
+found | -0.55 | ticks of the next at most 2
+found | 1.06 | the sound after is (space)
+found | -1.43 | ticks of the next at most 2; what comes next is a vowel
+found | -1.25 | ticks of the next at most 2; ticks of the one before at most 1
+found | -3.26 | the sound after is (space); the sound after next is m
+found | 2.21 | ticks of the next at most 2; the sound after next is I
+found | -0.66 | the sound after next is ə
+found | 1.03 | the sound after is p
+found | 1.11 | what comes next is a voiceless consonant; what came before is a voiceless consonant

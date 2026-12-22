@@ -58,7 +58,7 @@ Known to be worse than before: "betrayal" and Alice's drawn-out "oop". A rule wa
 
 ## Listed words that were wrong
 
-`student/word-corrections.csv` holds 2,892 words, each with the reading of the stock Kokoro dictionary (Misaki) where Wiktionary gives the same one and the front end said something else. Differences of stress or of a weak vowel alone are left out. The reading comes from Misaki; Wiktionary's text is not copied. Every row names its witnesses.
+`student/word-corrections.csv` holds 3,005 words (113 were added on 2026-12-22 from the 16,000 commonest, 37 of them on the stock dictionary alone because Wiktionary lists no such form; a last column of `stock` says so). The first 2,892 were chosen this way: each has the reading of the stock Kokoro dictionary (Misaki) where Wiktionary gives the same one and the front end said something else. Differences of stress or of a weak vowel alone are left out. The reading comes from Misaki; Wiktionary's text is not copied. Every row names its witnesses.
 
 A private check against Oxford, on the 165 of these differences it lists: it sides with the correction 130 times, with the old reading 29 times and with neither 6 times. Words where it sides with the old reading are not corrected. Most of those 29 are two good readings, such as "era" and "almond".
 

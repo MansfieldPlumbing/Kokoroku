@@ -50,10 +50,10 @@
             Steady = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'The same curve without its tick-to-tick jitter. The ear heard no flutter in two blind clips.'
                 Open = '3 to 6 semitones from stock on six sentences' }
-            Learned = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody'); Range = 1.0
+            Learned = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody', 'VoiceRules', 'EnergyDips'); Range = 1.0
                 About = 'Pitch and energy from the contexts of each word, learned from how the original Heart reads. Needs Pronunciation Objects.'
                 Open = 'Heard and liked with its breaths. Its range is narrower than hers' }
-            Lively = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody'); Range = 1.3
+            Lively = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody', 'VoiceRules', 'EnergyDips'); Range = 1.3
                 About = 'As Learned, with as wide a range as hers.'
                 Open = 'Sounds the same as Learned to the ear so far' }
             Stock = @{ Status = 'Reference'; Needs = @('StockCheckpoint', 'StockConfig', 'StockList', 'StockKernel')
@@ -215,6 +215,10 @@
             Source = 'What readers of LibriTTS-R do at commas (Helsinki Prosody Corpus and LibriTTS-R alignments, CC BY 4.0). See student/ContextTypes.md' }
         BreathRules = @{ Pack = $true; In = 'Repository'; File = 'student/breath-rules.txt'; Kind = 'Relationship'; SHA256 = '9BE3856CD874C32242A0695BA7869316D0C143EB7C29EF64AE34DA05B59D38A9'
             Source = 'What readers of LibriTTS-R do where no mark is written (Helsinki Prosody Corpus and LibriTTS-R alignments, CC BY 4.0). See student/ContextTypes.md' }
+        EnergyDips = @{ Pack = $true; In = 'Repository'; File = 'student/energy-dips.txt'; Kind = 'Relationship'; SHA256 = '12E9BEB8CE0F22DB859CFD05DDEFAF8F6D67AE36D03003E4A8E0E05B6CEF37E9'
+            Source = 'Energy of the original Heart against the learned melody, 2,003 stretches of 14 novels. See student/ContextTypes.md' }
+        VoiceRules = @{ Pack = $true; In = 'Repository'; File = 'student/voice-rules.txt'; Kind = 'Relationship'; SHA256 = 'FAF3AA10A547089138890B405ECEE99B990A5111ED63D57994EC3951B11CEE3E'
+            Source = 'What StudentDiscovery found in the original Heart reading stretches of 14 novels. See student/ContextTypes.md' }
         PassageClues = @{ Pack = $true; In = 'Repository'; File = 'student/passage-clues.txt'; Kind = 'Relationship'; SHA256 = 'CFCA0192E7578034997DE0E9394F43ADA1DBA22EE8234DCD9B6AA464D57F851A'
             Source = 'Words that point to one meaning of bass, bow and lead'
             Producer = 'student/Learn-PassageClues.ps1' }
@@ -224,7 +228,7 @@
         WordStress = @{ Pack = $true; In = 'Repository'; File = 'student/word-stress.txt'; Kind = 'Relationship'; SHA256 = 'C35B99A88A2E830857AAB8C27E59B85132DEEB7146644B8CDABD7AF93FAB53B4'
             Source = 'Stress rules by ending, and the words they miss, from Webster 1913 and Moby'
             Producer = 'student/Read-WordSources.ps1' }
-        WordCorrections = @{ Pack = $true; In = 'Repository'; File = 'student/word-corrections.csv'; Kind = 'Relationship'; SHA256 = '8D773B02B2D477BA1298BE9A9BB5E1433D4901A7A566A9FBB9160006BF672C03'
+        WordCorrections = @{ Pack = $true; In = 'Repository'; File = 'student/word-corrections.csv'; Kind = 'Relationship'; SHA256 = 'E924CBC52381A9FB4297E062C5D6B428EB4E96F9D139C1B6E55CBAB1500F0DF8'
             About = 'Words the front end said wrong, with the reading the stock Kokoro dictionary gives and Wiktionary confirms'
             Producer = 'student/Learning.md' }
         ReadingRules = @{ Pack = $true; In = 'Repository'; File = 'student/reading-rules.txt'; Kind = 'Relationship'; SHA256 = '521A5841CD12D47D01E4CE51EFD4EFA4705570B77BBA64B8176AEB7F82B5AD50'

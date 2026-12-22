@@ -11,7 +11,7 @@ line of work. It knows nothing about speech, so any table of things that happene
 ./student/Find-Distinctions.ps1 -Kernel StudentDiscovery.dll -Facts breath.facts -Out found.txt
 #>
 param([Parameter(Mandatory)][string] $Kernel, [Parameter(Mandatory)][string] $Facts, [string] $Out, [int] $Seconds = 300, [int] $Least = 300, [double] $Price = 12, [double] $Sigma = 3, [int] $Refusals = 40, [switch] $Open)
-$ErrorActionPreference = 'Stop'; $clock = [Diagnostics.Stopwatch]::StartNew()
+$ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false); $clock = [Diagnostics.Stopwatch]::StartNew()
 $type = [Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $Kernel).Path).GetType('StudentDiscovery', $true)
 $file = [IO.File]::OpenRead((Resolve-Path -LiteralPath $Facts).Path); $take = { param([int] $n) $b = [byte[]]::new($n); $file.ReadExactly($b, 0, $n); , $b }
 try {
