@@ -326,8 +326,9 @@ Phone, SM8550, timing profile, 1-second limit, 9 runs a row, every run's PCM `44
 | 3 | continuous fill | 76.37 ms |
 | 4 | matrix thread | **75.10 ms** |
 
-In the claiming stretches HMX convolves for 21.8 of 23.2 ms, **94%**. The 128-channel lockstep time is 32.4 ms, down from 34.4;
-about 9 ms of it lies outside those stretches. A simulation had predicted 30.3 ms.
+In the claiming stretches HMX convolves for 21.8 of 23.2 ms, **94%**. The lockstep time is 32.4 ms, down from 34.4.
+About 9 ms of it lies outside those stretches, nearly all in the 256-channel sound source, which keeps the old schedule; HMX
+convolves for about 2.9 ms there. A simulation had predicted 30.3 ms.
 
 **A fault found before release.** The first version (libraries `F10D72BB` and `1EA8FA54`, never published here) could wait
 forever: with HMX far enough behind, a list slot was reused before the HMX thread saw its old tile finish. Two phone runs
@@ -372,4 +373,5 @@ inside a kernel is not covered.
 ## Next
 
 - **256-channel section:** the 8-tile blocks and the continuous fill in the document stream, then the story chapter end to end.
-- **128-channel sections:** the 9 ms outside the claiming stretches, the early exit for valid PCM, then a thread for weight copies.
+- **128-channel sections:** the early exit for valid PCM, then a thread for weight copies.
+- **256-channel sound source:** about 9 ms, HMX busy for about a third of it. Find out what its hands spend that time on.
