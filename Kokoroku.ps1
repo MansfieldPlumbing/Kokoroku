@@ -271,8 +271,19 @@ function Read-HeartResource([Reflection.Assembly] $Package, [string] $Name) {
 # Load an assembly PSC compiled, with its long methods marked for full optimization. PSC cannot ask for that yet. Without it .NET
 # runs each new method in a slow first form and puts off the fast one while anything else is still being compiled, so several busy
 # workers stay in the slow form for whole chapters. Only the mark in the copy in memory changes: no instruction does.
-function Import-StudentKernel([byte[]] $Bytes) {
-    if (!('Reflection.Metadata.PEReaderExtensions' -as [type])) { return [Reflection.Assembly]::Load($Bytes) }
+# .NET treats every load from bytes as another assembly and compiles it again, so all runspaces of a process share one load, found by
+# its content. A kernel shared this way may not keep changing state in static fields.
+function Import-StudentKernel([byte[]] $Bytes, [bool] $Full = $true) {
+    $process = [AppDomain]::CurrentDomain; $key = "Kokoroku.Kernel.$Full.$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Bytes)))"
+    [Threading.Monitor]::Enter($process)
+    try {
+        $assembly = $process.GetData($key)
+        if ($null -eq $assembly) { $assembly = [Reflection.Assembly]::Load(($Full ? (Set-StudentKernelMarks $Bytes) : $Bytes)); $process.SetData($key, $assembly) }
+    } finally { [Threading.Monitor]::Exit($process) }
+    $assembly
+}
+function Set-StudentKernelMarks([byte[]] $Bytes) {
+    if (!('Reflection.Metadata.PEReaderExtensions' -as [type])) { return , $Bytes }
     $image = [byte[]]$Bytes.Clone(); $file = [Reflection.PortableExecutable.PEReader]::new([IO.MemoryStream]::new($Bytes, $false))
     try {
         $reader = [Reflection.Metadata.PEReaderExtensions]::GetMetadataReader($file); $methods = [Reflection.Metadata.Ecma335.TableIndex]::MethodDef
@@ -284,18 +295,23 @@ function Import-StudentKernel([byte[]] $Bytes) {
             if ($body -and [Reflection.Metadata.PEReaderExtensions]::GetMethodBody($file, $body).Size -ge 256) { $image[$row + 5] = $image[$row + 5] -bor 2 }
         }
     } finally { $file.Dispose() }
-    [Reflection.Assembly]::Load($image)
+    , $image
 }
 
 function Open-StudentPronunciation([Reflection.Assembly] $Package) {
-    $assembly = Import-StudentKernel (Read-HeartResource $Package 'Phonemizer.dll')
+    # Most of its long methods run a few times at the start, where compiling them in full costs more than it saves.
+    $assembly = Import-StudentKernel (Read-HeartResource $Package 'Phonemizer.dll') $false
     $phonics = $assembly.GetType('CorePhonics', $true)
     $flags = [Reflection.BindingFlags]'Public,NonPublic,Static'
-    if (!$phonics.GetField('Loaded', $flags).GetValue($null)) {
+    # The statistics and the small tables are static: fill them once, before any runspace speaks. After that they are only read.
+    [Threading.Monitor]::Enter($assembly)
+    try { if (!$phonics.GetField('Loaded', $flags).GetValue($null)) {
+        foreach ($name in 'Weak', 'Strong', 'Letters', 'Units', 'Abbreviations') { $null = $assembly.GetType('CorePolish', $true).GetMethod($name, $flags).Invoke($null, $null) }
+        $null = $assembly.GetType('CoreDriver', $true).GetMethod('Corrections', $flags).Invoke($null, $null)
         $statistics = [Text.Encoding]::UTF8.GetString((Read-HeartResource $Package 'PhonicsStatistics.txt')).TrimStart([char]0xFEFF)
         $null = $phonics.GetMethod('LoadStatistics').Invoke($null, [object[]]@($statistics))
         if (!$phonics.GetField('Loaded', $flags).GetValue($null)) { throw 'Phonics statistics unavailable' }
-    }
+    } } finally { [Threading.Monitor]::Exit($assembly) }
     [pscustomobject]@{
         Pronounce = $assembly.GetType('CoreDriver', $true).GetMethod('Run').CreateDelegate([Func[string,object]])
         Vocab = ([Text.Encoding]::UTF8.GetString((Read-HeartResource $Package 'config.json')) | ConvertFrom-Json -AsHashtable).vocab
