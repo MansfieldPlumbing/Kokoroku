@@ -247,6 +247,10 @@ function New-KokoroGenerator60x16RunSteps {
         # DSP waits, for at most InputRingWaitMs, until produced > k; after span k it publishes done = k + 1. The host
         # refills slot k mod InputRing once done >= k - InputRing + 1 (Layout.InputRing has each span's ranges).
         [switch]$InputRingMailbox,[ValidateRange(1,60000)][int]$InputRingWaitMs=2000,
+        # The PCM goes out through the ring too: span k's tail writes its PCM to PCM slot k mod InputRing (in the input
+        # buffer, after the input slots) instead of the output, and waits before span k until the consumer has taken
+        # span k - InputRing (mailbox byte 4, the host's line: consumed span count).
+        [switch]$PcmRing,
         # Power lifecycle records and context (src/jobs/Kokoro.HmxConvRun.ps1); the defaults emit exactly as before.
         [string[]]$PowerVotes,[ValidateSet('PerVote','Shared')][string]$PowerContext='PerVote')
 
@@ -343,6 +347,7 @@ function New-KokoroGenerator60x16RunSteps {
     }
     # The 128-channel span front's piece: the 256-channel mean tiles of one x tile (ups[0] makes 10 of each).
     $frontPieceTiles=10
+    if($PcmRing -and (-not $InputRingMailbox -or $ValidPcmSpans -or $DocumentStream)){ throw 'The PCM ring needs -InputRingMailbox, without -ValidPcmSpans or -DocumentStream.' }
     if($InputRingMailbox -and (-not $InputRing -or $InputRingSelfFeed)){ throw 'The ring mailbox needs -InputRing without -InputRingSelfFeed.' }
     if($InputRing -and -not ($SpanSource -and $WorkspaceWindows -and $SeededNoise)){ throw 'The input ring needs -SpanSource -WorkspaceWindows -SeededNoise.' }
     if($WorkspaceWindows -and (-not $spanMode -or $ExportFrontTensors)){ throw 'Workspace windows are a span option without exported front tensors.' }
@@ -742,7 +747,13 @@ function New-KokoroGenerator60x16RunSteps {
         $ringSlotBytes=[long]([math]::Ceiling(($ringXBytes+$ringF0Bytes)/4096)*4096); $ringReg=20
         $ringMailboxAt=-1L
         if(-not $InputRingSelfFeed){ $ringAt=[long]([math]::Ceiling(($totalInput+$(if($InputRingMailbox){256}else{0}))/4096)*4096); $totalInput=$ringAt+$InputRing*$ringSlotBytes; if($InputRingMailbox){ $ringMailboxAt=$ringAt-256 } }
-        $inputRingLayout=[pscustomobject]@{Slots=$InputRing;At=$ringAt;SlotBytes=$ringSlotBytes;XBytes=$ringXBytes;F0Bytes=$ringF0Bytes;SourceInputOffset=$sourceIn;MailboxAt=$ringMailboxAt;Spans=@($ringReads)}
+        $pcmRingAt=-1L; $pcmSlotBytes=0L
+        if($PcmRing){
+            $pcmSlotBytes=[long]([math]::Ceiling((320L*(($spans | ForEach-Object { $_.T1-$_.T0 } | Measure-Object -Maximum).Maximum))/4096)*4096)
+            $pcmRingAt=$totalInput; $totalInput+=$InputRing*$pcmSlotBytes
+        }
+        $inputRingLayout=[pscustomobject]@{Slots=$InputRing;At=$ringAt;SlotBytes=$ringSlotBytes;XBytes=$ringXBytes;F0Bytes=$ringF0Bytes;SourceInputOffset=$sourceIn;MailboxAt=$ringMailboxAt;PcmAt=$pcmRingAt;PcmSlotBytes=$pcmSlotBytes
+            PcmSpans=@($(if($PcmRing){ foreach($one in $spans){ [pscustomobject]@{T0=$one.T0;T1=$one.T1} } }));Spans=@($ringReads)}
     }
     # Self-feed copies: whole input to span k's slot at a given place, in pieces through VTCM at 0.
     $feedPiece=65536L
@@ -2278,7 +2289,16 @@ function New-KokoroGenerator60x16RunSteps {
                 $s.Add(@{Op='store';s=6;t=5;Offset=100})
             }
         }
-        Add-KokoroGeneratorTail16JobSteps -BeforePcmBatch $beforeBatch -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $Frames -InputBase 25 -InputOffset $finalOffset -WeightsBase 21 -WeightsOffset $tailWeightOffset -TablesBase 22 -TablesOffset $tailParameterOffset -PcmBase 23 -PcmOffset $pcmOffset -FirstTile $t0 -EndTile $t1 -LabelPrefix "t16r$t0"
+        $tailPcm=@{PcmBase=23;PcmOffset=$pcmOffset}
+        if($PcmRing){
+            # Span k's PCM at the front of PCM slot k mod InputRing; each batch's address is tagged for the span loop.
+            $pcmSlotAt=$pcmRingAt+($span.Index % $InputRing)*$pcmSlotBytes
+            $tailPcm=@{PcmBase=20;PcmOffset=($pcmSlotAt-320L*$t0);PcmTagger={param([int]$from,[long]$value)
+                $hits=@(for($q=$from;$q+1 -lt $s.Count;$q++){ if($s[$q].Op -ceq 'lo' -and $s[$q+1].Op -ceq 'hi' -and $s[$q+1].x -eq $s[$q].x -and ((([long]$s[$q].i -band 65535) -bor (([long]$s[$q+1].i -band 65535) -shl 16)) -eq ($value -band 0xffffffffL))){ $q } })
+                if($hits.Count -ne 1){throw "A PCM batch address is not one immediate ($($hits.Count)) from $from of $($s.Count): $(($s[$from..([math]::Min($s.Count-1,$from+7))] | ForEach-Object { "$($_.Op):$($_.x):$($_.i)" }) -join " ") want $value"}
+                $s[$hits[0]].Ring=@{Base=($pcmRingAt+$value-$pcmSlotAt);SlotBytes=$pcmSlotBytes;Slots=$InputRing} }}
+        }
+        Add-KokoroGeneratorTail16JobSteps -BeforePcmBatch $beforeBatch -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $Frames -InputBase 25 -InputOffset $finalOffset -WeightsBase 21 -WeightsOffset $tailWeightOffset -TablesBase 22 -TablesOffset $tailParameterOffset @tailPcm -FirstTile $t0 -EndTile $t1 -LabelPrefix "t16r$t0"
         if($DocumentStream){$s.Add(@{Op='load';d=23;s=29;Offset=60})}
     }
     # Spans ($spans): per span the 256-channel front and section, then the 128-channel front, section and tail. A
@@ -2316,11 +2336,16 @@ function New-KokoroGenerator60x16RunSteps {
             $ringReady=& $label; $ringPoll=& $label; $ringLate=& $label
             & $ptr 4 20 $ringMailboxAt; & $imm 5 $span.Index; $s.Add(@{Op='hwticks';d=6})
             $s.Add(@{Op='label';Name=$ringPoll}); $s.Add(@{Op='dcinva';s=4}); $s.Add(@{Op='syncht'}); $s.Add(@{Op='load';d=7;s=4;Offset=0})
-            $s.Add(@{Op='gtu';d=0;s=7;t=5}); $s.Add(@{Op='jump-p';u=0;Label=$ringReady})
             # hwticks fills a register pair: r6:r7 at the start, r8:r9 here (the low words count).
-            $s.Add(@{Op='hwticks';d=8}); $s.Add(@{Op='sub';d=8;s=8;t=6}); & $imm 3 (19200L*$InputRingWaitMs)
-            $s.Add(@{Op='gtu';d=0;s=8;t=3}); $s.Add(@{Op='jump-p';u=0;Label=$ringLate})
-            $s.Add(@{Op='pause';i=$poolPause}); & $jump $ringPoll
+            $ringTimeout={ $s.Add(@{Op='hwticks';d=8}); $s.Add(@{Op='sub';d=8;s=8;t=6}); & $imm 3 (19200L*$InputRingWaitMs)
+                $s.Add(@{Op='gtu';d=0;s=8;t=3}); $s.Add(@{Op='jump-p';u=0;Label=$ringLate}); $s.Add(@{Op='pause';i=$poolPause}); & $jump $ringPoll }
+            $ringFed=if($PcmRing){& $label}else{$ringReady}
+            $s.Add(@{Op='gtu';d=0;s=7;t=5}); $s.Add(@{Op='jump-p';u=0;Label=$ringFed}); & $ringTimeout
+            if($PcmRing){
+                # And PCM slot k mod InputRing is free: consumed + InputRing > k.
+                $s.Add(@{Op='label';Name=$ringFed}); $s.Add(@{Op='load';d=7;s=4;Offset=4}); $s.Add(@{Op='addi';d=7;s=7;i=$InputRing})
+                $s.Add(@{Op='gtu';d=0;s=7;t=5}); $s.Add(@{Op='jump-p';u=0;Label=$ringReady}); & $ringTimeout
+            }
             # A span that gave up waiting counts itself in mailbox byte 132, on the DSP's line.
             $s.Add(@{Op='label';Name=$ringLate}); & $ptr 4 20 ($ringMailboxAt+128); $s.Add(@{Op='load';d=8;s=4;Offset=4}); $s.Add(@{Op='addi';d=8;s=8;i=1}); $s.Add(@{Op='store';s=4;t=8;Offset=4})
             $s.Add(@{Op='label';Name=$ringReady})

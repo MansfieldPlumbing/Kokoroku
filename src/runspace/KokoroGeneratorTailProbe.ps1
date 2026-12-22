@@ -615,22 +615,35 @@ try {
                 $ringSpans = @(foreach ($one in ([string]$kv.RingSpans).Split(',')) { , [long[]]@($one.Split(':') | ForEach-Object { [long]$_ }) })
                 $ringClear = [byte[]]::new([long]$kv.RingAt + [long]$kv.RingSlots * [long]$kv.RingSlotBytes - [long]$kv.RingMailbox)
                 $ringSpace = [runspacefactory]::CreateRunspace([initialsessionstate]::CreateDefault2()); $ringSpace.Open()
+                # RingPcmAt >= 0: the PCM comes back through the ring as well, and the feeder takes each span's PCM out of
+                # its slot once the span is done, writes junk over the slot and publishes consumed = k + 1.
+                $ringPcm = if ([long]$kv.RingPcmAt -ge 0) { , [byte[]]::new(2 * $samples) } else { $null }
                 $ringFeeder = {
-                    param($Base, $Act, $Slots, $At, $SlotBytes, $XBytes, $Source, $Mailbox, $Spans)
+                    param($Base, $Act, $Slots, $At, $SlotBytes, $XBytes, $Source, $Mailbox, $Spans, $PcmAt, $PcmSlotBytes, $Pcm)
                     $M = [Runtime.InteropServices.Marshal]; $waits = 0; $clock = [Diagnostics.Stopwatch]::StartNew(); $jitter = [Random]::new(20261222)
-                    foreach ($span in $Spans) {
-                        $k = [int]$span[0]; $wait = [Diagnostics.Stopwatch]::StartNew()
-                        # Slot k mod Slots is free once span k - Slots is done.
-                        while ($M::ReadInt32([IntPtr]::Add($Base, [int]($Mailbox + 128))) -lt $k - $Slots + 1) {
-                            if ($wait.Elapsed.TotalSeconds -gt 10) { throw "The DSP did not finish span $($k - $Slots)." }
-                            $waits++; [Threading.Thread]::Sleep(0)
+                    $n = $Spans.Count; $p = 0; $c = if ($Pcm) { 0 } else { $n }; $wait = [Diagnostics.Stopwatch]::StartNew()
+                    $junk = if ($Pcm) { $j = [byte[]]::new($PcmSlotBytes); [Array]::Fill($j, [byte]0xA5); , $j } else { $null }
+                    while ($p -lt $n -or $c -lt $n) {
+                        $done = $M::ReadInt32([IntPtr]::Add($Base, [int]($Mailbox + 128)))
+                        if ($c -lt $n -and $done -gt $c) {
+                            if ($jitter.Next(4) -eq 0) { [Threading.Thread]::Sleep($jitter.Next(1, 20)) }
+                            $span = $Spans[$c]; $slot = [IntPtr]::Add($Base, [int]($PcmAt + ($c % $Slots) * $PcmSlotBytes))
+                            $length = [math]::Min(320L * ($span[6] - $span[5]), $Pcm.Length - 320L * $span[5])
+                            if ($length -gt 0) { $M::Copy($slot, $Pcm, [int](320L * $span[5]), [int]$length) }
+                            $M::Copy($junk, 0, $slot, $junk.Length)
+                            [Threading.Thread]::MemoryBarrier(); $M::WriteInt32([IntPtr]::Add($Base, [int]($Mailbox + 4)), $c + 1); $c++; $wait.Restart(); continue
                         }
-                        # A short random delay, so that the DSP waits for some spans.
-                        if ($jitter.Next(3) -eq 0) { [Threading.Thread]::Sleep($jitter.Next(1, 30)) }
-                        $slot = [IntPtr]::Add($Base, [int]($At + ($k % $Slots) * $SlotBytes))
-                        if ($span[2] -gt $span[1]) { $M::Copy($Act, [int](32768L * $span[1]), $slot, [int](32768L * ($span[2] - $span[1]))) }
-                        if ($span[4] -gt $span[3]) { $M::Copy($Act, [int]($Source + 4L * $span[3]), [IntPtr]::Add($slot, [int]$XBytes), [int](4L * ($span[4] - $span[3]))) }
-                        [Threading.Thread]::MemoryBarrier(); $M::WriteInt32([IntPtr]::Add($Base, [int]$Mailbox), $k + 1)
+                        # Input slot p mod Slots is free once span p - Slots is done.
+                        if ($p -lt $n -and $done -ge $p - $Slots + 1) {
+                            # A short random delay, so that the DSP waits for some spans.
+                            if ($jitter.Next(3) -eq 0) { [Threading.Thread]::Sleep($jitter.Next(1, 30)) }
+                            $span = $Spans[$p]; $slot = [IntPtr]::Add($Base, [int]($At + ($p % $Slots) * $SlotBytes))
+                            if ($span[2] -gt $span[1]) { $M::Copy($Act, [int](32768L * $span[1]), $slot, [int](32768L * ($span[2] - $span[1]))) }
+                            if ($span[4] -gt $span[3]) { $M::Copy($Act, [int]($Source + 4L * $span[3]), [IntPtr]::Add($slot, [int]$XBytes), [int](4L * ($span[4] - $span[3]))) }
+                            [Threading.Thread]::MemoryBarrier(); $M::WriteInt32([IntPtr]::Add($Base, [int]$Mailbox), $p + 1); $p++; $wait.Restart(); continue
+                        }
+                        if ($wait.Elapsed.TotalSeconds -gt 10) { throw "The ring stalled: produced $p, consumed $c, done $done." }
+                        $waits++; [Threading.Thread]::Sleep(0)
                     }
                     "RingFeedWaits=$waits RingFeedMs=$($clock.Elapsed.TotalMilliseconds.ToString('F1'))"
                 }
@@ -655,7 +668,7 @@ try {
             # Fresh mailbox and slots each run, then the feeder starts before the call.
             $Marshal::Copy($ringClear, 0, [IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox), $ringClear.Length)
             $ringShell = [powershell]::Create(); $ringShell.Runspace = $ringSpace
-            $null = $ringShell.AddScript($ringFeeder).AddArgument($ringInput.Pointer).AddArgument($act).AddArgument([int]$kv.RingSlots).AddArgument([long]$kv.RingAt).AddArgument([long]$kv.RingSlotBytes).AddArgument([long]$kv.RingXBytes).AddArgument([long]$kv.RingSource).AddArgument([long]$kv.RingMailbox).AddArgument($ringSpans)
+            $null = $ringShell.AddScript($ringFeeder).AddArgument($ringInput.Pointer).AddArgument($act).AddArgument([int]$kv.RingSlots).AddArgument([long]$kv.RingAt).AddArgument([long]$kv.RingSlotBytes).AddArgument([long]$kv.RingXBytes).AddArgument([long]$kv.RingSource).AddArgument([long]$kv.RingMailbox).AddArgument($ringSpans).AddArgument([long]$kv.RingPcmAt).AddArgument([long]$kv.RingPcmSlotBytes).AddArgument($ringPcm)
             $ringWorking = $ringShell.BeginInvoke()
         }
         $invokeEntry = $phaseClock.ElapsedTicks
@@ -681,6 +694,7 @@ try {
         $pcmBytes = [byte[]]::new(2 * $samples)
         if ($useSharedWorkspace) { $Marshal::Copy([IntPtr]::Add($workspace,$pcmOffset), $pcmBytes, 0, $pcmBytes.Length) }
         else { [Buffer]::BlockCopy($out, $pcmOffset, $pcmBytes, 0, $pcmBytes.Length) }
+        if ($ringFeed -and $ringPcm) { [Buffer]::BlockCopy($ringPcm, 0, $pcmBytes, 0, $pcmBytes.Length) }
         $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($pcmBytes))
         if ($kv.ContainsKey('ExpectedPcmSHA256') -and $hash -cne $kv.ExpectedPcmSHA256) {
             throw 'Baseline PCM mismatch; stopping before playback.'

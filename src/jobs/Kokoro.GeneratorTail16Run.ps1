@@ -44,6 +44,8 @@ function Add-KokoroGeneratorTail16JobSteps {
         # conv_post and the spectrum run one tile past each side of the range, inside the tensor, so every output tile
         # sees exactly what the whole run gives it; the PCM goes to its samples' place.
         [int]$FirstTile=0,[int]$EndTile=-1,
+        # Given the step index where a PCM batch's DMA begins and its destination offset, marks that address (a PCM ring).
+        [scriptblock]$PcmTagger=$null,
         # Prefix of this call's labels (one per call when a job runs several ranges).
         [string]$LabelPrefix='t16',
         # Diagnosis: DMA the 16-bit logits (64-channel croutons) to DumpBase + DumpOffset after conv_post, then the
@@ -92,6 +94,8 @@ function Add-KokoroGeneratorTail16JobSteps {
         $s.Add(@{Op='add-d';d=10;s=10;t=14}); $s.Add(@{Op='asr-d-i';d=10;s=10;i=14})
         & $imm 12 -32768; & $imm 13 32767; $s.Add(@{Op='max';d=10;s=10;t=12}); $s.Add(@{Op='min';d=10;s=10;t=13})
         & $ptr 5 $PcmBase ($PcmOffset+2*$sampleIndex); $s.Add(@{Op='store-h';s=5;t=10;Offset=0})
+        # Into a PCM ring the host reads during the run: clean the line out of the DSP's cache (batches arrive by DMA).
+        if($PcmTagger){ $s.Add(@{Op='dccleana';s=5}) }
     }
     if($DumpBase -ge 0 -and ($FirstTile -ne 0 -or $EndTile -ne $tiles)){throw 'The logits dump covers the whole tail.'}
     & $dma 18 $reg.Weights.Offset $WeightsBase $WeightsOffset 172032
@@ -186,7 +190,8 @@ function Add-KokoroGeneratorTail16JobSteps {
         $s.Add(@{Op='addi';d=4;s=4;i=2048})
         $s.Add(@{Op='addi';d=6;s=6;i=-1}); $s.Add(@{Op='gtu';d=0;s=6;t=8}); $s.Add(@{Op='jump-p';u=0;Label=$tl})
         }
-        $s.Add(@{Op='syncht'}); & $dma $PcmBase ($PcmOffset+320L*$startTile) 18 $reg.Input.Offset (320L*$count)
+        $s.Add(@{Op='syncht'}); $pcmStep=$s.Count; & $dma $PcmBase ($PcmOffset+320L*$startTile) 18 $reg.Input.Offset (320L*$count)
+        if($PcmTagger){ & $PcmTagger $pcmStep ($PcmOffset+320L*$startTile) }
         if($startTile -eq 0){ for($r=0;$r -lt 5;$r++){ & $edgeSample ($reg.Pcm.Offset+4*$r) $false $r $r } }
         if($lastTile -ge $startTile -and $lastTile -lt $startTile+$count){
             $pairOff=($lastTile-$startTile)*4096+128*[int][math]::Floor(($lastFrame%32)/2)

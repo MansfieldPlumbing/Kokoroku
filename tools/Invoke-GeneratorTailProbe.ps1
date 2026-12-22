@@ -136,7 +136,7 @@ if ($RingFeed) {
     $ring = @{}; for ($i = 0; $i -lt $h.Count; $i += 2) { $ring[$h[$i]] = [long]$h[$i + 1] }
     if ($ring.MailboxAt -lt 0) { throw 'The emission has no ring mailbox.' }
     [IO.File]::AppendAllLines($spec, [string[]]@('RingFeed=True', "RingSlots=$($ring.Slots)", "RingAt=$($ring.At)", "RingSlotBytes=$($ring.SlotBytes)", "RingXBytes=$($ring.XBytes)",
-        "RingSource=$($ring.SourceInputOffset)", "RingMailbox=$($ring.MailboxAt)", "RingSpans=$((@($ringLines | Select-Object -Skip 1 | Where-Object { $_ }) | ForEach-Object { $_ -replace ' ', ':' }) -join ',')"))
+        "RingSource=$($ring.SourceInputOffset)", "RingMailbox=$($ring.MailboxAt)", "RingPcmAt=$(if ($ring.ContainsKey('PcmAt')) { $ring.PcmAt } else { -1 })", "RingPcmSlotBytes=$([long]$ring.PcmSlotBytes)", "RingSpans=$((@($ringLines | Select-Object -Skip 1 | Where-Object { $_ }) | ForEach-Object { $_ -replace ' ', ':' }) -join ',')"))
 }
 if ($Serve) { [IO.File]::AppendAllText($spec, "Serve=True`n") }
 if ($Speech) { [IO.File]::AppendAllText($spec, "Speech=True`n") }
