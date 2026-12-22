@@ -137,6 +137,19 @@ It is a choice of the Pitch stage: `Learned`, and `Lively`, which is the same wi
 `Preferred` uses `Learned`: Scott heard it with the learned commas and breaths on 2026-12-22 and liked it. Pitch is measured from one fixed middle, 196.7 Hz, so nothing waits for the end of a passage.
 It looks ahead to the end of the sentence, and up to 40 words back.
 
+## Breath under the consonants
+
+Scott heard "erss" for *Earth*. The sounds asked for were right. The learned melody draws energy as lines between averages, which loses the quick drop into some consonants: before a *th* the original
+goes to about 0 and the lines stopped near 4, on 501 lines held back. `energy-dips.txt` holds, for each sound and each step into it, how far the original goes from those lines, from 2,003 lines. On the lines held back *th* then
+reaches 0.0 against her -0.3, and *k* 1.3 against 0.4 (it was 2.2).
+
+A sound is heard about 5 or 6 steps of 12.5 ms before its place in the durations, in the original as in ours. A measurement that forgets this compares the wrong sounds.
+
+`voice-rules.txt` is when the voice goes off in t, s, k, th and their like. `StudentDiscovery` found the 25 rules in two seconds from 73,414 sounds: log loss 0.478 to 0.171 on lines it never saw. Alone it changed the sound little.
+
+On 13 *th* sounds in six test lines, against the original at the clearest 25 ms of each: too much or too little hiss by 9.8 dB before and 5.9 after, hum by 7.1 before and 5.0 after. So part of the gap is left,
+and *Earth come* still hisses. With the decoder of the original and our own timing, pitch and energy much of it was there too, so most of it is not the decoder.
+
 ## Tried and left out
 
 Lengths learned the same way explain much of the spread (0.81), but in whole ticks of 25 ms they are no nearer to hers than the

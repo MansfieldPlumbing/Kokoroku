@@ -1,6 +1,10 @@
 # Words the front end said wrong, each with the reading two outside dictionaries give independently of each other.
 # The reading is the stock Kokoro dictionary's (Misaki, Apache 2.0). Wiktionary, and Oxford where it lists the word, only confirm it.
+# "stock" alone: Wiktionary does not list the word (mostly endings such as -s and -ed), and the old reading has another main vowel or stress.
 # word,phones,witnesses
+'cause,kˈʌz,stock+Wiktionary
+'tis,tˈɪz,stock+Wiktionary
+'twas,twˈʌz,stock+Wiktionary
 aardwolves,ˈɑɹdwˌʊlvz,stock+Wiktionary
 abaca,ˈæbəkˌɑ,stock+Wiktionary
 abalienate,əbˈAliənˌAt,stock+Wiktionary
@@ -57,6 +61,7 @@ adios,ˌɑdiˈOs,stock+Wiktionary
 adjoint,ˈæʤˌYnt,stock+Wiktionary
 adjudicator,əʤˈudəkˌAɾəɹ,stock+Wiktionary
 admonish,ədmˈɑnɪʃ,stock+Wiktionary
+admonished,ədmˈɑnɪʃt,stock
 adobo,ədˈObˌO,stock+Wiktionary
 adolescence,ˌædəlˈɛsəns,stock+Wiktionary+Oxford
 adolescent,ˌædəlˈɛsənt,stock+Wiktionary+Oxford
@@ -130,6 +135,7 @@ alveoli,ælvˈiəlˌI,stock+Wiktionary
 amateur,ˈæməɾəɹ,stock+Wiktionary
 ambivalent,æmbˈɪvələnt,stock+Wiktionary
 ambuscade,ˈæmbəskˌAd,stock+Wiktionary
+amen,ˌɑmˈɛn,stock+Wiktionary
 ament,ˈAmˌɛnt,stock+Wiktionary
 americium,ˌæməɹˈɪsiəm,stock+Wiktionary
 amicus,əmˈikəs,stock+Wiktionary
@@ -148,6 +154,7 @@ anandamide,ənˈændəmˌId,stock+Wiktionary
 anaphor,ˈænəfˌɔɹ,stock+Wiktionary
 ancho,ˈɑnʧO,stock+Wiktionary
 ancones,ˌæŋkˈOniz,stock+Wiktionary
+anderson,ˈændəɹsən,stock+Wiktionary
 andouillette,ˌɑndujˈɛt,stock+Wiktionary
 androstenedione,ˌændɹəstindˈIOn,stock+Wiktionary
 anecdotally,ˌænəkdˈOɾəli,stock+Wiktionary
@@ -157,6 +164,7 @@ anime,ˈænəmA,stock+Wiktionary
 ankh,ˈɑŋk,stock+Wiktionary
 ankylosaurus,ˌæŋkəlOsˈɔɹəs,stock+Wiktionary
 annatto,ənˈɑɾO,stock+Wiktionary
+anne,ˈæn,stock+Wiktionary
 annexing,ˈænɛksɪŋ,stock+Wiktionary
 annexure,ænˈɛkʃəɹ,stock+Wiktionary
 annotate,ˈænətˌAt,stock+Wiktionary
@@ -187,6 +195,7 @@ archvillain,ˌɑɹʧvˈɪlən,stock+Wiktionary
 argumentum,ˌɑɹɡjumˈɛntəm,stock+Wiktionary
 ariary,ˌɑɹiˈɑɹi,stock+Wiktionary
 aromantic,ˌAɹOmˈæntɪk,stock+Wiktionary
+arrears,əɹˈɪɹz,stock+Wiktionary
 arriviste,ˌɑɹivˈist,stock+Wiktionary
 arroz,əɹˈOs,stock+Wiktionary
 arsine,ˈɑɹsˌin,stock+Wiktionary
@@ -220,6 +229,7 @@ atrabiliousness,ˌætɹəbˈɪliəsnəs,stock+Wiktionary
 atrazine,ˈætɹəzˌin,stock+Wiktionary
 attemperate,ətˈɛmpəɹət,stock+Wiktionary
 attila,ətˈɪlə,stock+Wiktionary
+attributed,ətɹˈɪbjˌuɾɪd,stock+Wiktionary
 attrit,ətɹˈɪt,stock+Wiktionary
 aubade,Obˈɑd,stock+Wiktionary
 auberge,Obˈɛɹʒ,stock+Wiktionary
@@ -281,6 +291,7 @@ batard,bətˈɑɹd,stock+Wiktionary
 battered,bˈæɾəɹd,stock+Wiktionary
 baulk,bˈɔlk,stock+Wiktionary
 bazoom,bəzˈum,stock+Wiktionary
+beatrice,bˈiətɹɪs,stock+Wiktionary
 beaux,bˈO,stock+Wiktionary
 bebathe,bɪbˈAð,stock+Wiktionary
 bebusy,bɪbˈɪzi,stock+Wiktionary
@@ -293,11 +304,13 @@ begirt,bɪɡˈɜɹt,stock+Wiktionary
 begripe,bɪɡɹˈIp,stock+Wiktionary
 behelp,bɪhˈɛlp,stock+Wiktionary
 behove,bɪhˈOv,stock+Wiktionary
+behoved,bɪhˈOvd,stock
 beignet,bɛnjˈA,stock+Wiktionary
 bejesus,bəʤˈizəs,stock+Wiktionary
 bejuggle,bɪʤˈʌɡəl,stock+Wiktionary
 bekilted,bɪkˈɪltɪd,stock+Wiktionary
 beknown,bɪnˈOn,stock+Wiktionary
+bela,bˈɛlə,stock
 belap,bɪlˈæp,stock+Wiktionary
 belletrism,bˌɛllˈɛtɹɪzəm,stock+Wiktionary
 bemingle,bɪmˈɪŋɡəl,stock+Wiktionary
@@ -305,6 +318,7 @@ benet,bˈɛnɪt,stock+Wiktionary
 benison,bˈɛnəsən,stock+Wiktionary
 benzocaine,bˈɛnzəkˌAn,stock+Wiktionary
 benzodiazepine,bˌɛnzOdˌIˈæzəpˌin,stock+Wiktionary
+bernard,bɜɹnˈɑɹd,stock+Wiktionary
 berob,bɪɹˈɑb,stock+Wiktionary
 berouged,bɪɹˈuʒd,stock+Wiktionary
 beshackle,bɪʃˈækəl,stock+Wiktionary
@@ -418,6 +432,7 @@ calyces,kˈAləsiz,stock+Wiktionary
 camelid,kˈæməlɪd,stock+Wiktionary
 camo,kˈæmO,stock+Wiktionary
 camped,kˈæmpt,stock+Wiktionary
+canada,kˈænədə,stock+Wiktionary
 canaliculus,kˌænəlˈɪkjələs,stock+Wiktionary
 cannabidiol,kˌænəbədˈIˌɑl,stock+Wiktionary
 cannoli,kənˈOli,stock+Wiktionary
@@ -436,6 +451,7 @@ cardinalate,kˈɑɹdənələt,stock+Wiktionary
 cardiologist,kˌɑɹdiˈɑləʤɪst,stock+Wiktionary
 carfax,kˈɑɹfæks,stock+Wiktionary
 carmine,kˈɑɹmIn,stock+Wiktionary
+carnegie,kˈɑɹnəɡi,stock+Wiktionary
 carnitas,kɑɹnˈiɾəz,stock+Wiktionary
 caroline,kˈɛɹəlˌIn,stock+Wiktionary
 carrageenan,kˌɛɹəɡˈinən,stock+Wiktionary
@@ -467,6 +483,7 @@ chalazion,kəlˈAziən,stock+Wiktionary
 chalcid,kˈælsɪd,stock+Wiktionary
 challah,hˈɑlə,stock+Wiktionary
 chalupa,ʧəlˈupə,stock+Wiktionary
+chandeliers,ʃˌændəlˈɪɹz,stock
 chanteuse,ʃˌɑntˈuz,stock+Wiktionary
 chap,ʧˈæp,stock+Wiktionary
 chaparral,ʃˌæpəɹˈæl,stock+Wiktionary
@@ -509,6 +526,8 @@ cholent,ʧˈOlənt,stock+Wiktionary
 cholesterol,kəlˈɛstəɹˌɔl,stock+Wiktionary+Oxford
 chonky,ʧˈɑŋki,stock+Wiktionary
 chowry,ʧˈWɹi,stock+Wiktionary
+christian,kɹˈɪsʧən,stock+Wiktionary
+christians,kɹˈɪsʧənz,stock
 chromatically,kɹOmˈæɾəkəli,stock+Wiktionary
 chromosomal,kɹˌOməsˈOməl,stock+Wiktionary
 chukar,ʧˈʌkəɹ,stock+Wiktionary
@@ -551,6 +570,7 @@ collaboratively,kəlˈæbəɹəɾəvli,stock+Wiktionary
 collate,kˈOlˌAt,stock+Wiktionary
 collation,kəlˈAʃən,stock+Wiktionary
 collecting,kəlˈɛktɪŋ,stock+Wiktionary
+colorado,kˌɑləɹˈɑdO,stock+Wiktionary
 colorate,kˈʌləɹˌAt,stock+Wiktionary
 colorimetry,kˌʌləɹˈɪmətɹi,stock+Wiktionary
 colubrine,kˈɑljəbɹˌIn,stock+Wiktionary
@@ -610,6 +630,9 @@ conservator,kənsˈɜɹvəɾəɹ,stock+Wiktionary
 considerations,kənsˌɪdəɹˈAʃənz,stock+Wiktionary
 consigliere,kˌɔnsəliˈɛɹi,stock+Wiktionary
 consociation,kˌɑnsˌOsiˈAʃən,stock+Wiktionary
+consoled,kənsˈOld,stock
+consoling,kənsˈOlɪŋ,stock
+constantinople,kˌɑnstˌæntənˈOpəl,stock+Wiktionary
 contemper,kəntˈɛmpəɹ,stock+Wiktionary
 contemperature,kəntˈɛmpəɹəʧəɹ,stock+Wiktionary
 contessa,kəntˈɛsə,stock+Wiktionary
@@ -621,6 +644,8 @@ contrivedly,kəntɹˈIvɪdli,stock+Wiktionary
 conversate,kˈɑnvəɹsˌAt,stock+Wiktionary
 convicted,kənvˈɪktɪd,stock+Wiktionary
 coochie,kˈuʧi,stock+Wiktionary
+cook,kˈʊk,stock+Wiktionary
+cooks,kˈʊks,stock+Wiktionary
 coolibah,kˈuləbˌɑ,stock+Wiktionary
 cooptate,kOˈɑptAt,stock+Wiktionary
 coos,kˈuz,stock+Wiktionary
@@ -673,6 +698,7 @@ csardas,ʧˈɑɹdɑʃ,stock+Wiktionary
 cunnilingus,kˌʌnəlˈɪŋɡəs,stock+Wiktionary
 curation,kjʊɹˈAʃən,stock+Wiktionary
 curcumin,kˈɜɹkjəmɪn,stock+Wiktionary
+cures,kjˈʊɹz,stock
 cyberchondriac,sˌIbəɹkˈɑndɹiˌæk,stock+Wiktionary
 cyclocross,sˈIklOkɹɔs,stock+Wiktionary
 cyclogenesis,sˌIklOʤˈɛnəsɪs,stock+Wiktionary
@@ -715,6 +741,7 @@ designedly,dəzˈInədli,stock+Wiktionary
 desirable,dəzˈIɹəbəl,stock+Wiktionary+Oxford
 desman,dˈɛzmən,stock+Wiktionary
 desmid,dˈɛzmɪd,stock+Wiktionary
+despicable,dəspˈɪkəbəl,stock+Wiktionary
 detachedly,dətˈæʧədli,stock+Wiktionary
 determinist,dətˈɜɹmənɪst,stock+Wiktionary
 deterministic,dətˌɜɹmənˈɪstɪk,stock+Wiktionary
@@ -730,6 +757,7 @@ diazepam,dIˈæzəpˌæm,stock+Wiktionary
 dictated,dˈɪktˌAɾɪd,stock+Wiktionary
 didanosine,dIdˈænəsˌin,stock+Wiktionary
 dideoxyinosine,dˌIdiˌɑksiˈɪnəsin,stock+Wiktionary
+didn't,dˈɪdənt,stock+Wiktionary
 diegesis,dˌIəʤˈisɪs,stock+Wiktionary
 diegetic,dˌIəʤˈɛɾɪk,stock+Wiktionary
 diethylstilbestrol,dIˌɛθəlstɪlbˈɛstɹɔl,stock+Wiktionary
@@ -766,12 +794,15 @@ documents,dˈɑkjəmənts,stock+Wiktionary
 domestique,dəmˌɛstˈik,stock+Wiktionary
 donative,dˈOnəɾɪv,stock+Wiktionary
 donna,dˈɑnə,stock+Wiktionary
+donned,dˈɑnd,stock
 doomsayer,dˈumsˌAəɹ,stock+Wiktionary
 dopamine,dˈOpəmˌin,stock+Wiktionary
 doping,dˈOpɪŋ,stock+Wiktionary
 dorgi,dˈɔɹɡi,stock+Wiktionary
 dormition,dɔɹmˈɪʃən,stock+Wiktionary
 doter,dˈOɾəɹ,stock+Wiktionary
+downhill,dˌWnhˈɪl,stock+Wiktionary
+downstairs,dˌWnstˈɛɹz,stock+Wiktionary
 doxycycline,dˌɑksisˈIklin,stock+Wiktionary
 draconian,dɹəkˈOniən,stock+Wiktionary
 draconic,dɹəkˈɑnɪk,stock+Wiktionary
@@ -802,10 +833,12 @@ ectoparasite,ˌɛktəpˈɛɹəsIt,stock+Wiktionary
 edamame,ˌɛdəmˈɑmˌA,stock+Wiktionary
 edematous,ədˈɛməɾəs,stock+Wiktionary
 edification,ˌɛdəfəkˈAʃən,stock+Wiktionary
+edinburgh,ˈɛdənbəɹə,stock+Wiktionary
 educated,ˈɛʤəkˌAɾɪd,stock+Wiktionary+Oxford
 educator,ˈɛʤəkˌAɾəɹ,stock+Wiktionary
 educrat,ˈɛʤəkɹˌæt,stock+Wiktionary
 edutainment,ˌɛʤətˈAnmənt,stock+Wiktionary
+effect,əfˈɛkt,stock+Wiktionary
 egomaniac,ˌiɡOmˈAniˌæk,stock+Wiktionary
 eish,ˈAʃ,stock+Wiktionary
 eisteddfod,Istˈɛðvˌɑd,stock+Wiktionary
@@ -835,12 +868,14 @@ endocrinology,ˌɛndəkɹənˈɑləʤi,stock+Wiktionary
 endogenic,ˌɛndOʤˈɛnɪk,stock+Wiktionary
 endometrium,ˌɛndəmˈitɹiəm,stock+Wiktionary
 endophora,ɛndˈɑfəɹə,stock+Wiktionary
+energetically,ˌɛnəɹʤˈɛɾəkəli,stock
 enfire,ɛnfˈIəɹ,stock+Wiktionary
 enfranchisement,ənfɹˈænʧˌIzmənt,stock+Wiktionary
 engild,ɛŋɡˈɪld,stock+Wiktionary
 engore,ɛŋɡˈɔɹ,stock+Wiktionary
 engrail,ɛŋɡɹˈAl,stock+Wiktionary
 engrieve,ɛŋɡɹˈiv,stock+Wiktionary
+enthusiastically,ɛnθˌuziˈæstəkəli,stock
 entirety,ɪntˈIɹəɾi,stock+Wiktionary
 entomophagy,ˌɛntəmˈɑfəʤi,stock+Wiktionary
 entourage,ˈɑntəɹˌɑʒ,stock+Wiktionary
@@ -854,6 +889,7 @@ epiphenomena,ˌɛpəfənˈɑmənə,stock+Wiktionary
 epiphenomenal,ˌɛpəfənˈɑmənəl,stock+Wiktionary
 equipoise,ˈɛkwəpˌYz,stock+Wiktionary
 equipollence,ˌikwəpˈɑləns,stock+Wiktionary
+era,ˈɛɹə,stock+Wiktionary
 erg,ˈɜɹɡ,stock+Wiktionary
 ergonomist,əɹɡˈɑnəmɪst,stock+Wiktionary
 eros,ˈɛɹˌɑs,stock+Wiktionary
@@ -879,6 +915,7 @@ ethanol,ˈɛθənˌɔl,stock+Wiktionary
 ethchlorvynol,ˌɛθklˌɔɹvˈInˌɔl,stock+Wiktionary
 etic,ˈɛɾɪk,stock+Wiktionary
 etyma,ˈɛɾəmə,stock+Wiktionary
+eugene,juʤˈin,stock+Wiktionary
 eukaryote,jukˈɛɹiˌOt,stock+Wiktionary
 evapotranspiration,ɪvˌæpOtɹˌænspəɹˈAʃən,stock+Wiktionary
 excerption,ɛksˈɜɹpʃən,stock+Wiktionary
@@ -896,9 +933,12 @@ exoplanet,ˈɛksOplˌænət,stock+Wiktionary
 exorcistical,ˌɛksəɹsˈɪstɪkəl,stock+Wiktionary
 exoticize,ɪɡzˈɑɾəsˌIz,stock+Wiktionary
 expat,ˈɛkspˌæt,stock+Wiktionary
+expert,ˈɛkspˌɜɹt,stock+Wiktionary
 expertly,ˈɛkspˌɜɹtli,stock+Wiktionary
 exponential,ˌɛkspənˈɛnʧəl,stock+Wiktionary
+exquisitely,ɛkskwˈɪzətli,stock
 extenuate,ɪkstˈɛnjəwˌAt,stock+Wiktionary
+extraordinarily,ɪkstɹˈɔɹdnˌɛɹəli,stock
 extraterritorial,ˌɛkstɹətˌɛɹətˈɔɹiəl,stock+Wiktionary
 extrinsic,ɪkstɹˈɪnzɪk,stock+Wiktionary
 extrovert,ˈɛkstɹəvˌɜɹt,stock+Wiktionary+Oxford
@@ -913,6 +953,7 @@ falconer,fˈælkənəɹ,stock+Wiktionary
 falconet,fˈælkənət,stock+Wiktionary
 fanaticism,fənˈæɾəsˌɪzəm,stock+Wiktionary
 fanfaronade,fˌænfˌɛɹənˈAd,stock+Wiktionary
+fantastically,fæntˈæstəkəli,stock
 farer,fˈɛɹəɹ,stock+Wiktionary
 farfalle,fˌɑɹfˈɑlA,stock+Wiktionary
 fashionista,fˌæʃənˈistə,stock+Wiktionary
@@ -986,6 +1027,7 @@ furosemide,fjʊɹˈOsəmˌId,stock+Wiktionary
 fusarium,fjuzˈɛɹiəm,stock+Wiktionary
 fuselage,fjˈusəlˌɑʒ,stock+Wiktionary
 futon,fˈutˌɑn,stock+Wiktionary
+gabriel,ɡˈAbɹiəl,stock+Wiktionary
 gadolinium,ɡˌædəlˈɪniəm,stock+Wiktionary
 galette,ɡəlˈɛt,stock+Wiktionary
 gallamine,ɡˈæləmˌin,stock+Wiktionary
@@ -1008,6 +1050,7 @@ gelatin,ʤˈɛlətən,stock+Wiktionary
 gematria,ɡəmˈAtɹiə,stock+Wiktionary
 generative,ʤˈɛnəɹəɾɪv,stock+Wiktionary
 generically,ʤənˈɛɹəkəli,stock+Wiktionary
+genial,ʤˈinjəl,stock+Wiktionary
 geniting,ʤˈɛnɪɾɪŋ,stock+Wiktionary
 genocidal,ʤˌɛnəsˈIdəl,stock+Wiktionary
 gentamicin,ʤˌɛntəmˈIsən,stock+Wiktionary
@@ -1050,10 +1093,12 @@ goombah,ɡˈʊmbɑ,stock+Wiktionary
 gosht,ɡˈOʃt,stock+Wiktionary
 gotcha,ɡˈɑʧə,stock+Wiktionary
 gourmand,ɡˈʊɹmˌɑnd,stock+Wiktionary
+graham,ɡɹˈæm,stock+Wiktionary
 grappa,ɡɹˈɑpə,stock+Wiktionary
 graves,ɡɹˈAvz,stock+Wiktionary
 gravitas,ɡɹˈævətˌɑs,stock+Wiktionary
 gravlax,ɡɹˈɑvlˌɑks,stock+Wiktionary
+greenwich,ɡɹˈɛnɪʧ,stock+Wiktionary
 gregarian,ɡɹɛɡˈɛɹiən,stock+Wiktionary
 grenadine,ɡɹˈɛnədˌin,stock+Wiktionary
 griding,ɡɹˈIdɪŋ,stock+Wiktionary
@@ -1065,6 +1110,7 @@ grody,ɡɹˈOdi,stock+Wiktionary
 grosz,ɡɹˈɔʃ,stock+Wiktionary
 grough,ɡɹˈʌf,stock+Wiktionary
 groundskeeper,ɡɹˈWndzkˌipəɹ,stock+Wiktionary
+gruffly,ɡɹˈʌfli,stock
 grumly,ɡɹˈʌmli,stock+Wiktionary
 guaifenesin,ɡwˌIfˈɛnəsɪn,stock+Wiktionary
 guanaco,ɡwənˈɑkO,stock+Wiktionary
@@ -1135,6 +1181,7 @@ hibakusha,hˌibəkˈuʃə,stock+Wiktionary
 hic,hˈɪk,stock+Wiktionary
 hikikomori,hˌɪkikOmˈɔɹi,stock+Wiktionary
 hinder,hˈɪndəɹ,stock+Wiktionary+Oxford
+hindered,hˈɪndəɹd,stock
 hinoki,hɪnˈOki,stock+Wiktionary
 hir,hˈɪɹ,stock+Wiktionary
 hiya,hˈIjə,stock+Wiktionary
@@ -1153,6 +1200,7 @@ homozygous,hˌOmOzˈIɡəs,stock+Wiktionary
 honcho,hˈɑnʧO,stock+Wiktionary
 hongi,hˈɑŋi,stock+Wiktionary
 honing,hˈOnɪŋ,stock+Wiktionary
+honored,ˈɑnəɹd,stock
 hooptie,hˈupti,stock+Wiktionary
 hoping,hˈOpɪŋ,stock+Wiktionary
 horrendous,həɹˈɛndəs,stock+Wiktionary
@@ -1161,6 +1209,7 @@ hosted,hˈOstɪd,stock+Wiktionary
 houngan,hˈuŋɡən,stock+Wiktionary
 hours,ˈWəɹz,stock+Wiktionary
 hubristic,hjubɹˈɪstɪk,stock+Wiktionary
+hue,hjˈu,stock+Wiktionary
 huitlacoche,wˌitləkˈOʧA,stock+Wiktionary
 hukou,hˈukˌO,stock+Wiktionary
 hussar,həzˈɑɹ,stock+Wiktionary
@@ -1194,6 +1243,7 @@ imband,ɪmbˈænd,stock+Wiktionary
 imburse,ɪmbˈɜɹs,stock+Wiktionary
 imine,ˈɪmˌin,stock+Wiktionary
 immaterial,ˌɪmətˈɪɹiəl,stock+Wiktionary
+immature,ˌɪmətˈʊɹ,stock+Wiktionary
 immiserate,ɪmmˈɪzəɹˌAt,stock+Wiktionary
 impair,ɪmpˈɛɹ,stock+Wiktionary
 impaired,ɪmpˈɛɹd,stock+Wiktionary
@@ -1213,6 +1263,7 @@ incrustate,ɪŋkɹˈʌstAt,stock+Wiktionary
 incubous,ˈɪŋkjʊbəs,stock+Wiktionary
 indica,ˈɪndəkə,stock+Wiktionary
 inerrancy,ɪnˈɛɹənsi,stock+Wiktionary
+inexplicable,ˌɪnɛksplˈɪkəbəl,stock+Wiktionary
 infangthief,ˈɪnfəŋθˌif,stock+Wiktionary
 infantilize,ɪnfˈæntəlˌIz,stock+Wiktionary
 infelt,ɪnfˈɛlt,stock+Wiktionary
@@ -1232,6 +1283,8 @@ insides,ɪnsˈIdz,stock+Wiktionary
 instincts,ˈɪnstɪŋkts,stock+Wiktionary
 insufflate,ˈɪnsəflˌAt,stock+Wiktionary
 integrative,ˈɪntəɡɹˌAɾɪv,stock+Wiktionary
+intellectual,ˌɪntəlˈɛkʧəwəl,stock+Wiktionary
+intellectually,ˌɪntəlˈɛkʧəwəli,stock
 intercessor,ˈɪntəɹsˌɛsəɹ,stock+Wiktionary
 intercontinental,ˌɪntəɹkˌɑntənˈɛntəl,stock+Wiktionary
 intercrural,ˌɪntəɹkɹˈʊɹəl,stock+Wiktionary
@@ -1260,11 +1313,14 @@ isomerase,IsˈɑməɹAs,stock+Wiktionary
 isometric,ˌIsOmˈɛtɹɪk,stock+Wiktionary
 isomorphism,ˌIsOmˈɔɹfˌɪzəm,stock+Wiktionary
 isoprenaline,ˌIsəpɹˈɛnəlˌin,stock+Wiktionary
+it'll,ˈɪɾəl,stock+Wiktionary
 itinerary,Itˈɪnəɹˌɛɹi,stock+Wiktionary+Oxford
+ivan,ˈIvən,stock+Wiktionary
 ivermectin,ˌIvəɹmˈɛktɪn,stock+Wiktionary
 jabberwocky,ʤˈæbəɹwˌɑki,stock+Wiktionary
 jabroni,ʤəbɹˈOni,stock+Wiktionary
 jackalope,ʤˈækəlˌOp,stock+Wiktionary
+jacob,ʤˈAkəb,stock+Wiktionary
 jaleo,hɑlˈAO,stock+Wiktionary
 jessamy,ʤˈɛsæmi,stock+Wiktionary
 jicama,hˈɪkəmə,stock+Wiktionary
@@ -1274,6 +1330,7 @@ journalese,ʤˌɜɹnəlˈiz,stock+Wiktionary
 journalistic,ʤˌɜɹnəlˈɪstɪk,stock+Wiktionary
 judgmental,ʤˌʌʤmˈɛntəl,stock+Wiktionary
 jugaad,ʤˌuɡˈɑd,stock+Wiktionary
+juliet,ʤˌuliˈɛt,stock+Wiktionary
 jumbotron,ʤˈʌmbOtɹˌɑn,stock+Wiktionary
 junkyard,ʤˈʌŋkjˌɑɹd,stock+Wiktionary
 jus,ʒˈus,stock+Wiktionary
@@ -1304,6 +1361,7 @@ kinesis,kənˈisɪs,stock+Wiktionary
 kiosk,kˈiˌɑsk,stock+Wiktionary
 kiting,kˈItɪŋ,stock+Wiktionary
 knavess,nˈAvɛs,stock+Wiktionary
+knoweth,nˈOəθ,stock
 koji,kˈOʤi,stock+Wiktionary
 kolkhoz,kəlkˈɔz,stock+Wiktionary
 kratom,kɹˈAɾəm,stock+Wiktionary
@@ -1329,6 +1387,8 @@ largesse,lɑɹʤˈɛs,stock+Wiktionary
 lasagna,ləzˈɑnjə,stock+Wiktionary
 launce,lˈɔns,stock+Wiktionary
 launcher,lˈɔnʧəɹ,stock+Wiktionary
+lawyer,lˈYəɹ,stock+Wiktionary
+lawyers,lˈYəɹz,stock+Wiktionary
 leaded,lˈɛdɪd,stock+Wiktionary
 leadman,lˈidmən,stock+Wiktionary
 leatherback,lˈɛðəɹbˌæk,stock+Wiktionary
@@ -1420,11 +1480,13 @@ mantelletta,mˌæntəlˈɛɾə,stock+Wiktionary
 mantilla,mæntˈijə,stock+Wiktionary
 manyfold,mˈɛnifˌOld,stock+Wiktionary
 marantic,mæɹˈæntɪk,stock+Wiktionary
+mare,mˈɛɹ,stock+Wiktionary
 mares,mˈɛɹz,stock+Wiktionary
 marksman,mˈɑɹksmən,stock+Wiktionary
 marksmanship,mˈɑɹksmənʃˌɪp,stock+Wiktionary
 marmalade,mˈɑɹməlˌAd,stock+Wiktionary
 marquess,mˈɑɹkwəs,stock+Wiktionary
+marquis,mɑɹkˈi,stock+Wiktionary
 marriage,mˈɛɹɪʤ,stock+Wiktionary+Oxford
 mascot,mˈæskˌɑt,stock+Wiktionary+Oxford
 masque,mˈæsk,stock+Wiktionary
@@ -1509,6 +1571,7 @@ misgovern,mˌɪsɡˈʌvəɹn,stock+Wiktionary
 misogynoir,məsˌɑʤənwˈɑɹ,stock+Wiktionary
 misophonia,mˌɪsəfˈOniə,stock+Wiktionary
 missable,mˈɪsəbəl,stock+Wiktionary
+missouri,məzˈʊɹi,stock+Wiktionary
 mitochondrial,mˌIɾəkˈɑndɹiəl,stock+Wiktionary
 mitochondrion,mˌIɾəkˈɑndɹiən,stock+Wiktionary
 mitzvah,mˈɪtsvə,stock+Wiktionary
@@ -1560,6 +1623,7 @@ mulligatawny,mˌʌləɡətˈɔni,stock+Wiktionary
 multimeter,mˈʌltimˌiɾəɹ,stock+Wiktionary
 multitrack,mˈʌltitɹˌæk,stock+Wiktionary
 musher,mˈʌʃəɹ,stock+Wiktionary
+mustn't,mˈʌsənt,stock+Wiktionary
 mycologist,mIkˈɑləʤɪst,stock+Wiktionary
 mylar,mˈIlˌɑɹ,stock+Wiktionary
 myocardial,mˌIOkˈɑɹdiəl,stock+Wiktionary
@@ -1582,6 +1646,7 @@ narcolepsy,nˈɑɹkəlˌɛpsi,stock+Wiktionary
 nauplii,nˈɔpliˌI,stock+Wiktionary
 navarch,nˈævɑɹk,stock+Wiktionary
 nduja,əndˈujə,stock+Wiktionary
+nebraska,nəbɹˈæskə,stock+Wiktionary
 necrophilia,nˌɛkɹOfˈɪliə,stock+Wiktionary
 nectareal,nɛktˈɛɹiəl,stock+Wiktionary
 nectarean,nɛktˈɛɹiən,stock+Wiktionary
@@ -1614,6 +1679,7 @@ nocebo,nOsˈibO,stock+Wiktionary
 noes,nˈOz,stock+Wiktionary
 nonage,nˈOnɪʤ,stock+Wiktionary
 nonagon,nˈɑnəɡˌɑn,stock+Wiktionary
+none,nˈʌn,stock+Wiktionary
 noogie,nˈʊɡi,stock+Wiktionary
 noosphere,nˈOəsfˌɪɹ,stock+Wiktionary
 nootropic,nˌOətɹˈɑpɪk,stock+Wiktionary
@@ -1658,6 +1724,7 @@ odontocete,Odˈɑntəsˌit,stock+Wiktionary
 oenophile,ˈinəfˌIl,stock+Wiktionary
 oeuvre,ˈʊvɹə,stock+Wiktionary
 ohana,Ohˈɑnə,stock+Wiktionary
+ohio,OhˈIO,stock+Wiktionary
 okay,ˌOkˈA,stock+Wiktionary
 oleum,ˈOliəm,stock+Wiktionary
 oligomer,əlˈɪɡəməɹ,stock+Wiktionary
@@ -1707,7 +1774,9 @@ ouabain,wˈɑbˌAn,stock+Wiktionary
 ours,ˈWəɹz,stock+Wiktionary
 outcant,Wtkˈænt,stock+Wiktionary
 outperform,ˌWtpəɹfˈɔɹm,stock+Wiktionary
+outrageous,WtɹˈAʤəs,stock+Wiktionary
 outreach,ˈWtɹˌiʧ,stock+Wiktionary
+outside,ˌWtsˈId,stock+Wiktionary
 outwardness,ˈWtwəɹdnəs,stock+Wiktionary
 overbrimming,ˌOvəɹbɹˈɪmɪŋ,stock+Wiktionary
 overcooked,ˌOvəɹkˈʊkt,stock+Wiktionary
@@ -1724,6 +1793,7 @@ overpopulated,ˌOvəɹpˈɑpjəlˌAɾɪd,stock+Wiktionary
 overset,ˌOvəɹsˈɛt,stock+Wiktionary
 overwear,ˈOvəɹwˌɛɹ,stock+Wiktionary
 ovoviviparous,OvˌOvəvˈɪpəɹəs,stock+Wiktionary
+owen,ˈOɪn,stock+Wiktionary
 oxidation,ˌɑksədˈAʃən,stock+Wiktionary
 oxidative,ˈɑksədˌAɾɪv,stock+Wiktionary
 oxidization,ˌɑksədəzˈAʃən,stock+Wiktionary
@@ -1737,7 +1807,9 @@ pagination,pˌæʤənˈAʃən,stock+Wiktionary
 paideia,pIdˈAə,stock+Wiktionary
 painstakingly,pˈAnstˌAkɪŋli,stock+Wiktionary
 paisa,pˈIsə,stock+Wiktionary
+paler,pˈAləɹ,stock
 pales,pˈAlz,stock+Wiktionary
+palestine,pˈæləstˌIn,stock+Wiktionary
 palette,pˈælət,stock+Wiktionary
 palliament,pˈæliəmənt,stock+Wiktionary
 palmistry,pˈɑlməstɹi,stock+Wiktionary
@@ -1766,11 +1838,13 @@ paralogous,pəɹˈæləɡəs,stock+Wiktionary
 parenchymatous,pˌɛɹənkˈɪməɾəs,stock+Wiktionary
 parergon,pəɹˈɜɹɡˌɑn,stock+Wiktionary
 parfum,pɑɹfˈum,stock+Wiktionary
+parisian,pəɹˈiʒən,stock+Wiktionary
 parkour,pˌɑɹkˈɔɹ,stock+Wiktionary
 parky,pˈɑɹki,stock+Wiktionary
 parmesan,pˈɑɹməzˌɑn,stock+Wiktionary
 paroxysmal,pˌɛɹəksˈɪzməl,stock+Wiktionary
 parsing,pˈɑɹsɪŋ,stock+Wiktionary
+partiality,pˌɑɹʃiˈæləɾi,stock+Wiktionary
 participatory,pɑɹtˈɪsəpətˌɔɹi,stock+Wiktionary
 pasha,pˈɑʃə,stock+Wiktionary
 passementerie,pˌæsəmˈɛntəɹi,stock+Wiktionary
@@ -1799,7 +1873,9 @@ penne,pˈɛnA,stock+Wiktionary
 pentamidine,pɛntˈæmədˌin,stock+Wiktionary
 penurious,pənˈʊɹiəs,stock+Wiktionary
 peon,pˈiˌɑn,stock+Wiktionary
+perched,pˈɜɹʧt,stock
 perchlorate,pəɹklˈɔɹˌAt,stock+Wiktionary
+perfected,pəɹfˈɛktɪd,stock
 peridotite,pəɹˈɪdətˌIt,stock+Wiktionary
 perihelium,pˌɛɹɪhˈiliəm,stock+Wiktionary
 perilla,pəɹˈɪlə,stock+Wiktionary
@@ -1822,6 +1898,7 @@ petroglyphic,pˌɛtɹəɡlˈɪfɪk,stock+Wiktionary
 phablet,fˈæblət,stock+Wiktionary
 phalange,fəlˈænʤ,stock+Wiktionary
 phantom,fˈæntəm,stock+Wiktionary+Oxford
+phantoms,fˈæntəmz,stock
 pharmacologist,fˌɑɹməkˈɑləʤɪst,stock+Wiktionary
 pharmacovigilance,fˌɑɹməkOvˈɪʤələns,stock+Wiktionary
 pharyngealize,fəɹˈɪnʤiəlˌIz,stock+Wiktionary
@@ -1836,6 +1913,7 @@ philology,fəlˈɑləʤi,stock+Wiktionary
 phimosis,fImˈOsɪs,stock+Wiktionary
 phishing,fˈɪʃɪŋ,stock+Wiktionary
 phlogiston,flOʤˈɪstən,stock+Wiktionary
+phone,fˈOn,stock+Wiktionary
 phonemic,fOnˈimɪk,stock+Wiktionary
 phoning,fˈOnɪŋ,stock+Wiktionary
 phonological,fˌɑnəlˈɑʤəkəl,stock+Wiktionary
@@ -1844,6 +1922,7 @@ phoretic,fəɹˈɛɾɪk,stock+Wiktionary
 photocopy,fˈOɾəkˌɑpi,stock+Wiktionary+Oxford
 photog,fətˈɑɡ,stock+Wiktionary
 photograph,fˈOɾəɡɹˌæf,stock+Wiktionary+Oxford
+photographs,fˈOɾəɡɹˌæfz,stock+Wiktionary
 photometer,fətˈɑməɾəɹ,stock+Wiktionary
 photometric,fˌOɾəmˈɛtɹɪk,stock+Wiktionary
 phragmites,fɹæɡmˈIɾˌiz,stock+Wiktionary
@@ -1912,6 +1991,7 @@ populist,pˈɑpjəlɪst,stock+Wiktionary
 populous,pˈɑpjələs,stock+Wiktionary
 porchetta,pɔɹkˈɛɾə,stock+Wiktionary
 portmanteaux,pɔɹtmˈæntOz,stock+Wiktionary
+portugal,pˈɔɹʧəɡəl,stock+Wiktionary
 posology,pəzˈɑləʤi,stock+Wiktionary
 possessionate,pəzˈɛʃənət,stock+Wiktionary
 postilion,pəstˈɪljən,stock+Wiktionary
@@ -1988,6 +2068,7 @@ prosopopoeia,pɹəsˌOpəpˈiə,stock+Wiktionary
 prosthetic,pɹɑsθˈɛɾɪk,stock+Wiktionary
 protease,pɹˈOɾiˌAz,stock+Wiktionary
 protest,pɹˈOtˌɛst,stock+Wiktionary+Oxford
+protesting,pɹˈOtˌɛstɪŋ,stock
 protonation,pɹˌOtənˈAʃən,stock+Wiktionary
 protractive,pɹətɹˈæktɪv,stock+Wiktionary
 protrude,pɹətɹˈud,stock+Wiktionary
@@ -2042,6 +2123,7 @@ quark,kwˈɑɹk,stock+Wiktionary
 quaternary,kwˈɑɾəɹnˌɛɹi,stock+Wiktionary
 quattrocento,kwˌɑtɹˌOʧˈɛntO,stock+Wiktionary
 querulous,kwˈɛɹjələs,stock+Wiktionary
+query,kwˈɪɹi,stock+Wiktionary
 queso,kˈAsO,stock+Wiktionary
 quetzal,kɛtsˈɑl,stock+Wiktionary
 quietude,kwˈIətˌud,stock+Wiktionary
@@ -2055,6 +2137,7 @@ quinone,kwˈɪnˌOn,stock+Wiktionary
 quinquennial,kwɪŋkwˈɛniəl,stock+Wiktionary
 quinquennium,kwɪŋkwˈɛniəm,stock+Wiktionary
 quintary,kwˈɪntəɹi,stock+Wiktionary
+quinton,kwˈɪntən,stock+Wiktionary
 quintuplet,kwɪntˈuplət,stock+Wiktionary
 quinzhee,kwˈɪnzi,stock+Wiktionary
 quixotry,kwˈɪksətɹi,stock+Wiktionary
@@ -2062,6 +2145,7 @@ quodlibetarian,kwˌɑdləbətˈɛɹiən,stock+Wiktionary
 quoin,kwˈYn,stock+Wiktionary
 quokka,kwˈɑkə,stock+Wiktionary
 quoll,kwˈɑl,stock+Wiktionary
+rachel,ɹˈAʧəl,stock+Wiktionary
 radiogram,ɹˈAdiəɡɹˌæm,stock+Wiktionary
 radiologist,ɹˌAdiˈɑləʤɪst,stock+Wiktionary
 rager,ɹˈAʤəɹ,stock+Wiktionary
@@ -2092,6 +2176,8 @@ recent,ɹˈisənt,stock+Wiktionary+Oxford
 recently,ɹˈisəntli,stock+Wiktionary+Oxford
 receptor,ɹəsˈɛptəɹ,stock+Wiktionary
 recluse,ɹˈɛklˌus,stock+Wiktionary
+recognizable,ɹˌɛkəɡnˈIzəbəl,stock
+recognizes,ɹˈɛkəɡnˌIzɪz,stock
 recreancy,ɹˈɛkɹiənsi,stock+Wiktionary
 recriminate,ɹəkɹˈɪmənˌAt,stock+Wiktionary
 recrudescent,ɹˌikɹudˈɛsənt,stock+Wiktionary
@@ -2128,11 +2214,13 @@ renminbi,ɹˈɛnmɪnbi,stock+Wiktionary
 reno,ɹˈɛnO,stock+Wiktionary
 replicator,ɹˈɛpləkˌAɾəɹ,stock+Wiktionary
 reprimand,ɹˈɛpɹəmˌænd,stock+Wiktionary+Oxford
+research,ɹˈisˌɜɹʧ,stock+Wiktionary
 resentful,ɹəzˈɛntfəl,stock+Wiktionary+Oxford
 reserpine,ɹəsˈɜɹpən,stock+Wiktionary
 reservoir,ɹˈɛzəɹvwˌɑɹ,stock+Wiktionary+Oxford
 resorcinol,ɹəzˈɔɹsənˌɑl,stock+Wiktionary
 restenosis,ɹˌistənˈOsɪs,stock+Wiktionary
+resting,ɹˈɛstɪŋ,stock+Wiktionary
 result,ɹəzˈʌlt,stock+Wiktionary+Oxford
 resultative,ɹəzˈʌltəɾɪv,stock+Wiktionary
 resulting,ɹəzˈʌltɪŋ,stock+Wiktionary
@@ -2149,7 +2237,9 @@ rhabdomyolysis,ɹˌæbdOmˌIˈɑləsɪs,stock+Wiktionary
 rhebok,ɹˈibˌɑk,stock+Wiktionary
 ribonuclease,ɹˌIbOnˈukliˌAz,stock+Wiktionary
 ribose,ɹˈIbˌOz,stock+Wiktionary
+richard,ɹˈɪʧəɹd,stock+Wiktionary
 richer,ɹˈɪʧəɹ,stock+Wiktionary
+riches,ɹˈɪʧɪz,stock
 richly,ɹˈɪʧli,stock+Wiktionary
 rickets,ɹˈɪkəts,stock+Wiktionary
 ridic,ɹədˈɪk,stock+Wiktionary
@@ -2163,6 +2253,8 @@ ripper,ɹˈɪpəɹ,stock+Wiktionary
 ristorante,ɹˌɪstəɹˈɑntA,stock+Wiktionary
 rivalrous,ɹˈIvəlɹəs,stock+Wiktionary
 riverside,ɹˈɪvəɹsˌId,stock+Wiktionary
+robert,ɹˈɑbəɹt,stock+Wiktionary
+roberts,ɹˈɑbəɹts,stock
 robot,ɹˈObˌɑt,stock+Wiktionary+Oxford
 rodomontade,ɹˌɑdəməntˈAd,stock+Wiktionary
 roentgenium,ɹɛntɡˈɛniəm,stock+Wiktionary
@@ -2177,6 +2269,8 @@ roses,ɹˈOzɪz,stock+Wiktionary
 rotationally,ɹOtˈAʃənəli,stock+Wiktionary
 rouille,ɹˈui,stock+Wiktionary
 row,ɹˈO,stock+Wiktionary+Oxford
+rowing,ɹˈOɪŋ,stock+Wiktionary
+roy,ɹˈY,stock+Wiktionary
 rubberneck,ɹˈʌbəɹnˌɛk,stock+Wiktionary
 rubbernecker,ɹˈʌbəɹnˌɛkəɹ,stock+Wiktionary
 rueful,ɹˈufəl,stock+Wiktionary
@@ -2192,6 +2286,7 @@ sagitta,səʤˈɪɾə,stock+Wiktionary
 saison,sˌAzˈɑn,stock+Wiktionary
 salbutamol,sælbjˈutəmɔl,stock+Wiktionary
 saline,sˈAlˌin,stock+Wiktionary
+salisbury,sˈɔlzbˌɛɹi,stock+Wiktionary
 salivary,sˈæləvˌɛɹi,stock+Wiktionary
 salsify,sˈælsəfi,stock+Wiktionary
 salumeria,səlˌuməɹˈiə,stock+Wiktionary
@@ -2200,6 +2295,7 @@ salve,sˈælv,stock+Wiktionary
 salves,sˈælvz,stock+Wiktionary
 sammich,sˈæmɪʧ,stock+Wiktionary
 sampler,sˈæmpələɹ,stock+Wiktionary
+samuel,sˈæmjəwəl,stock+Wiktionary
 samurai,sˈæməɹˌI,stock+Wiktionary
 san,sˈæn,stock+Wiktionary
 sankha,sˈæŋkə,stock+Wiktionary
@@ -2243,6 +2339,7 @@ scrim,skɹˈɪm,stock+Wiktionary
 scrimshaw,skɹˈɪmʃˌɔ,stock+Wiktionary
 scriptory,skɹˈɪptəɹi,stock+Wiktionary
 scripture,skɹˈɪpʧəɹ,stock+Wiktionary
+scriptures,skɹˈɪpʧəɹz,stock
 scrivening,skɹˈɪvənɪŋ,stock+Wiktionary
 scrofula,skɹˈɔfjələ,stock+Wiktionary
 scrofulous,skɹˈɔfjələs,stock+Wiktionary
@@ -2280,13 +2377,16 @@ serai,səɹˈI,stock+Wiktionary
 serigraphy,səɹˈɪɡɹəfi,stock+Wiktionary
 serow,səɹˈO,stock+Wiktionary
 serpent,sˈɜɹpənt,stock+Wiktionary
+serpents,sˈɜɹpənts,stock
 seventeenth,sˌɛvəntˈinθ,stock+Wiktionary+Oxford
+severed,sˈɛvəɹd,stock
 sewed,sˈOd,stock+Wiktionary
 sexcapade,sˈɛkskəpˌAd,stock+Wiktionary
 sexennium,sɛksˈɛniəm,stock+Wiktionary
 sextet,sɛkstˈɛt,stock+Wiktionary
 shabbos,ʃˈɑbəs,stock+Wiktionary
 shadoof,ʃədˈuf,stock+Wiktionary
+shakespeare,ʃˈAkspˌɪɹ,stock+Wiktionary
 shakshuka,ʃˌɑkʃˈukə,stock+Wiktionary
 shakuhachi,ʃˌɑkuhˈɑʧi,stock+Wiktionary
 sham,ʃˈæm,stock+Wiktionary
@@ -2379,6 +2479,7 @@ sowed,sˈOd,stock+Wiktionary
 sown,sˈOn,stock+Wiktionary
 spaad,spˈɑd,stock+Wiktionary
 spacetime,spˈAstˌIm,stock+Wiktionary
+spasmodically,spæzmˈɑdəkəli,stock
 spearmint,spˈɪɹmˌɪnt,stock+Wiktionary
 spelk,spˈɛlk,stock+Wiktionary
 spikenard,spˈIknˌɑɹd,stock+Wiktionary
@@ -2450,9 +2551,12 @@ superimposition,sˌupəɹəmpəzˈɪʃən,stock+Wiktionary
 supernovae,sˌupəɹnˈOvˌi,stock+Wiktionary
 superspreader,sˈupəɹspɹˌɛdəɹ,stock+Wiktionary
 superstar,sˈupəɹstˌɑɹ,stock+Wiktionary+Oxford
+supped,sˈʌpt,stock
 surgeoncy,sˈɜɹʤənsi,stock+Wiktionary
 surly,sˈɜɹli,stock+Wiktionary
+surveyed,səɹvˈAd,stock
 swad,swˈɑd,stock+Wiktionary
+sweden,swˈidən,stock+Wiktionary
 sweeper,swˈipəɹ,stock+Wiktionary
 switcheroo,swˌɪʧəɹˈu,stock+Wiktionary
 swivet,swˈɪvət,stock+Wiktionary
@@ -2500,6 +2604,7 @@ taxon,tˈæksˌɑn,stock+Wiktionary
 tchotchke,ʧˈɑʧkə,stock+Wiktionary
 teapoy,tˈipˌY,stock+Wiktionary
 tearful,tˈɪɹfəl,stock+Wiktionary
+tears,tˈɪɹz,stock+Wiktionary
 technobabble,tˈɛknObˌæbəl,stock+Wiktionary
 teetotaler,tˈitˌOɾələɹ,stock+Wiktionary
 teetotaling,tˈitOɾəlɪŋ,stock+Wiktionary
@@ -2562,6 +2667,7 @@ thyrocalcitonin,θˌIɹOkˌælsətˈOnən,stock+Wiktionary
 tiered,tˈɪɹd,stock+Wiktionary
 tightlier,tˈItliəɹ,stock+Wiktionary
 tigon,tˈIɡən,stock+Wiktionary
+tigris,tˈIɡɹəs,stock+Wiktionary
 tilapia,təlˈɑpiə,stock+Wiktionary
 tilde,tˈɪldə,stock+Wiktionary
 tildes,tˈɪldəz,stock+Wiktionary
@@ -2647,6 +2753,7 @@ triphthong,tɹˈɪfθˌɔŋ,stock+Wiktionary
 tripoli,tɹˈɪpəli,stock+Wiktionary
 triskaidekaphobia,tɹˌɪskIdˌɛkəfˈObiə,stock+Wiktionary
 triticale,tɹˌɪɾəkˈAli,stock+Wiktionary
+triumph,tɹˈIəmf,stock+Wiktionary
 trivial,tɹˈɪviəl,stock+Wiktionary+Oxford
 trivialize,tɹˈɪviəlˌIz,stock+Wiktionary
 trivium,tɹˈɪviəm,stock+Wiktionary
@@ -2666,6 +2773,7 @@ tularemia,tˌuləɹˈimiə,stock+Wiktionary
 tulsi,tˈʊlsi,stock+Wiktionary
 tur,tˈʊɹ,stock+Wiktionary
 turbulence,tˈɜɹbjələns,stock+Wiktionary
+tuskegee,təskˈiɡi,stock+Wiktionary
 twat,twˈɑt,stock+Wiktionary
 tweenager,twˈinˌAʤəɹ,stock+Wiktionary
 tyne,tˈIn,stock+Wiktionary
@@ -2804,6 +2912,7 @@ voguish,vˈOɡɪʃ,stock+Wiktionary
 volleyball,vˈɑlibˌɔl,stock+Wiktionary+Oxford
 vongole,vˈɑŋɡəlˌA,stock+Wiktionary
 wackadoodle,hwˈækədˌudəl,stock+Wiktionary
+wading,wˈAdɪŋ,stock
 wahine,wɑhˈini,stock+Wiktionary
 wainscot,wˈAnskˌOt,stock+Wiktionary
 waistcoat,wˈAstkˌOt,stock+Wiktionary
@@ -2817,9 +2926,11 @@ wasabi,wəsˈɑbi,stock+Wiktionary
 washbasin,wˈɔʃbˌAsən,stock+Wiktionary
 washeteria,wˌɔʃətˈɪɹiə,stock+Wiktionary
 wassup,hwəsˈʌp,stock+Wiktionary
+watson,wˈɑtsən,stock+Wiktionary
 wavicle,wˈAvəkəl,stock+Wiktionary
 webinar,wˈɛbənˌɑɹ,stock+Wiktionary
 welk,wˈɛlk,stock+Wiktionary
+wellington,wˈɛlɪŋtən,stock+Wiktionary
 welp,wˈɛlp,stock+Wiktionary
 weltanschauung,vˈɛltɑnʃˌWʊŋ,stock+Wiktionary
 welwitschia,wɛlwˈɪʧiə,stock+Wiktionary
@@ -2827,6 +2938,7 @@ whataboutism,wˌʌɾəbˈWɾɪzəm,stock+Wiktionary
 whatcha,wˈʌʧə,stock+Wiktionary
 whatchamacallit,wˈʌʧəməkˌɔlɪt,stock+Wiktionary
 wherefore,wˈɛɹfˌɔɹ,stock+Wiktionary
+whining,wˈInɪŋ,stock
 whosever,hˌuzˈɛvəɹ,stock+Wiktionary
 wildfire,wˈIldfˌIəɹ,stock+Wiktionary
 winded,wˈɪndɪd,stock+Wiktionary
@@ -2839,7 +2951,9 @@ wolverine,wˌʊlvəɹˈin,stock+Wiktionary
 wontedly,wˈɔntɪdli,stock+Wiktionary
 wonton,wˈɑntˌɑn,stock+Wiktionary
 woodie,wˈʊdi,stock+Wiktionary
+woolen,wˈʊlən,stock+Wiktionary
 worthiness,wˈɜɹðinəs,stock+Wiktionary
+wringing,ɹˈɪŋɪŋ,stock
 wristlet,ɹˈɪstlət,stock+Wiktionary
 wryly,ɹˈIli,stock+Wiktionary
 wunderkind,wˈʊndəɹkˌɪnd,stock+Wiktionary

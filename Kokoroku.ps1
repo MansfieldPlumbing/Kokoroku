@@ -3255,10 +3255,17 @@ function ConvertTo-StudentLabelWords([string] $Digits) {
 #   t between vowels is flapped, d is not: "freedom", "media" and "ladies" came out with the t of "writer". The stock dictionary
 #   has 47,687 words without a t and none of them has a flap.
 #   the stress stays on the word before -ing, -ed and -es: "tugging" and "grunted" came out with it on the ending.
+#   ch and j are one sound each and have one sign: "touching" and "wretched" were written with two. In courtship they are two.
+#   the vowel before ng is short: 68 of the 16,000 commonest words, such as talking and waiting, came out with "eeng".
+#   -ate has a full vowel only in a verb: to graduate, but a graduate.
 #   an accented letter is read as its letter: "Sandríne" was spelled out letter by letter, as if it were initials.
 function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
     $laws = @(
         @('one piece', { param($w, $p) ($w -cmatch "^[A-Za-z]+$") ? $p.Replace(' ', '') : $p }),
+        @('ch and j are one sound each', { param($w, $p) ($w -match 'tsh|dzh') ? $p : $p.Replace('tʃ', 'ʧ').Replace('dʒ', 'ʤ') }),
+        @('no ee before ng', { param($w, $p) $p.Replace('iŋ', 'ɪŋ') }),
+        @('-ings ends in z', { param($w, $p) ($w -cmatch 'ings$') ? [regex]::Replace($p, 'ŋs$', 'ŋz') : $p }),
+        @('-ate is weak in a noun or adjective: graduate, separate', { param($w, $p) ($w -cmatch 'ates?$') ? [regex]::Replace($p, '(?<=[ˈ].*[AIOWYaeiouæɑɔəɛɜɪʊʌᵻ].*)ˌɪ(?=ts?$)', 'ə') : $p }),
         @('no oh before r', { param($w, $p) [regex]::Replace($p, 'O(ˈ|ˌ)?ɹ', { param($m) 'ɔ' + $m.Groups[1].Value + 'ɹ' }) }),
         @('air is air', { param($w, $p) ($w -cmatch '^[Aa]ir[a-z]') ? [regex]::Replace($p, '^([ˈˌ]?)[ʌɜ]ɹ', '$1ɛɹ') : $p }),
         @('oy is one sound', { param($w, $p) [regex]::Replace($p, 'Oj(?=[^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]|$)', 'Y') }),
@@ -4595,6 +4602,14 @@ function Open-StudentPhrases($Frontend, [type] $Lexicon) {
             }
             $i = $j
         }
+        # "That" is weak when it leads into something (I know that he left) and has its weight when it is the thing itself: with nothing
+        # after it, or only the particle of its verb (sort that out). In LibriTTS-R readers stress it 42 % of the time before a mark, 4 % before a subject.
+        for ($i = 0; $i -lt $tokens.Count; $i++) {
+            $t = $tokens[$i]; if ([string]$t.Word -cne 'that' -or [string]$t.Pron -cne 'ðæt') { continue }
+            $j = $i + 1; if ($j -lt $tokens.Count -and (& $beside $t $tokens[$j]) -and ([string]$tokens[$j].Word) -cin 'out', 'up', 'down', 'off', 'away', 'back', 'over', 'aside', 'together') { $j++ }
+            if ($j -lt $tokens.Count -and (& $beside $tokens[$j - 1] $tokens[$j])) { continue }
+            if (([string]$result.KokoroPhones).Substring($t.EmissionStart, 3) -ceq 'ðæt') { $edits.Add(@([int]$t.EmissionStart, 3, 'ðˈæt')); $t.Resolve('ðˈæt'); $t.PronunciationSource = 'Phrase that stands for a thing' }
+        }
         if ($edits.Count) { Edit-StudentPhones $result $edits }
         $result
     }.GetNewClosure()
@@ -4958,6 +4973,72 @@ function Set-StudentCommaRests([object[]] $Choices, [string] $Phones, [int[]] $D
         if ($at -ge 0) { $quiet = [int][Math]::Round($c.Rest / 25.0); foreach ($side in ($at - 1), ($at + 1)) { if ($side -ge 0 -and $side -lt $Phones.Length -and $Phones[$side] -ceq [char]32) { $quiet -= $Durations[$side + 1] } }; $Durations[$at + 1] = [Math]::Max(1, $quiet) }
     }
 }
+
+# VOICE OFF
+# In t, s, k, th and their like the voice can go off, and then they are clean breath; left on, it hums under them and they blur. When it
+# goes off in the original Heart was found by StudentDiscovery from 73,414 of these sounds in 6,005 lines, and voice-rules.txt is what it wrote:
+# facts about the sound and its neighbours, and points that add up. Above even odds the voice goes off.
+class StudentVoicing {
+    static [string] $Vowels = 'AIOWYaeiouæɑɔəɛɜɪʊʌ'
+    static [string] $Breath = 'θsfʃptkʧh'
+    static [string[]] $Facts = @('the sound', 'the sound before', 'the sound after', 'the sound after next', 'ticks', 'ticks of the next', 'ticks of the one before', 'its place in the word', 'what comes next', 'what came before')
+    [double] $Start
+    [double[]] $Adds
+    [int[][]] $Fact            # three numbers a test: which fact, 1 for at most, and the amount or the place of the word in Words
+    [System.Collections.Generic.List[string]] $Words = [System.Collections.Generic.List[string]]::new()
+    StudentVoicing([string] $text) {
+        $point = [cultureinfo]::InvariantCulture; $made = [System.Collections.Generic.List[int[]]]::new(); $points = [System.Collections.Generic.List[double]]::new()
+        foreach ($line in $text.Split([char]10)) {
+            if (!$line -or $line.StartsWith('#')) { continue }; $part = $line.TrimEnd().Split(' | '); $value = [double]::Parse($part[1], $point)
+            if ($part[0] -ceq 'start') { $this.Start = $value; continue }; if ($part[0] -cne 'found') { throw "FAIL_VOICE_RULE $line" }
+            $tests = [System.Collections.Generic.List[int]]::new()
+            foreach ($test in $part[2].Split('; ')) {
+                $cut = $test.IndexOf(' at most '); $most = $cut -ge 0; if (!$most) { $cut = $test.LastIndexOf(' is ') }; $which = [Array]::IndexOf([StudentVoicing]::Facts, $test.Substring(0, $cut)); if ($which -lt 0) { throw "FAIL_VOICE_FACT $test" }
+                $tests.Add($which); $tests.Add([int]$most); if ($most) { $tests.Add([int]$test.Substring($cut + 9)) } else { $tests.Add($this.Word($test.Substring($cut + 4))) }
+            }
+            $made.Add($tests.ToArray()); $points.Add($value)
+        }
+        $this.Fact = $made.ToArray(); $this.Adds = $points.ToArray()
+    }
+    [int] Word([string] $word) { $at = $this.Words.IndexOf($word); if ($at -lt 0) { $at = $this.Words.Count; $this.Words.Add($word) }; return $at }
+    static [string] Name([char] $c) { if ($c -eq [char]' ') { return '(space)' }; if ([char]::IsLetter($c) -or $c -eq [char]0x2C8 -or $c -eq [char]0x2CC) { return [string]$c }; return '(mark)' }
+    # What stands around sound i. Durations begins with the quiet before the first sound.
+    [int[]] About([string] $phones, [int[]] $durations, [int] $i) {
+        $n = $phones.Length; $vowel = [StudentVoicing]::Vowels; $airy = [StudentVoicing]::Breath
+        $next = $i + 1; while ($next -lt $n -and $phones[$next] -eq [char]' ') { $next++ }; $stress = $next -lt $n -and ($phones[$next] -eq [char]0x2C8 -or $phones[$next] -eq [char]0x2CC); while ($next -lt $n -and ($phones[$next] -eq [char]0x2C8 -or $phones[$next] -eq [char]0x2CC)) { $next++ }
+        $back = $i - 1; while ($back -ge 0 -and $phones[$back] -eq [char]' ') { $back-- }; while ($back -ge 0 -and ($phones[$back] -eq [char]0x2C8 -or $phones[$back] -eq [char]0x2CC)) { $back-- }
+        $marked = $i -gt 0 -and ($phones[$i - 1] -eq [char]0x2C8 -or $phones[$i - 1] -eq [char]0x2CC)
+        $begins = $i -eq 0 -or $phones[$i - 1] -eq [char]' ' -or ($marked -and ($i -lt 2 -or $phones[$i - 2] -eq [char]' ')); $ends = $i + 1 -ge $n -or $phones[$i + 1] -eq [char]' '
+        $ahead = 'a mark'; if ($next -lt $n) { if ($vowel.IndexOf($phones[$next]) -ge 0) { $ahead = $stress ? 'a stressed vowel' : 'a vowel' } elseif ($airy.IndexOf($phones[$next]) -ge 0) { $ahead = 'a voiceless consonant' } elseif ([char]::IsLetter($phones[$next])) { $ahead = 'a voiced consonant' } }
+        $behind = 'nothing'; if ($back -ge 0) { $behind = 'a mark'; if ($vowel.IndexOf($phones[$back]) -ge 0) { $behind = 'a vowel' } elseif ($airy.IndexOf($phones[$back]) -ge 0) { $behind = 'a voiceless consonant' } elseif ([char]::IsLetter($phones[$back])) { $behind = 'a voiced consonant' } }
+        $none = $this.Word('(none)'); $out = [int[]]::new(10); $out[0] = $this.Word([StudentVoicing]::Name($phones[$i])); $out[1] = $none; $out[2] = $none; $out[3] = $none
+        if ($i -gt 0) { $out[1] = $this.Word([StudentVoicing]::Name($phones[$i - 1])) }; if ($i + 1 -lt $n) { $out[2] = $this.Word([StudentVoicing]::Name($phones[$i + 1])) }; if ($i + 2 -lt $n) { $out[3] = $this.Word([StudentVoicing]::Name($phones[$i + 2])) }
+        $out[4] = $durations[$i + 1]; $out[5] = $durations[$i + 2]; $out[6] = $durations[$i]; $out[7] = $this.Word($(if ($begins -and $ends) { 'whole word' } elseif ($ends) { 'last' } elseif ($begins) { 'first' } else { 'inside' })); $out[8] = $this.Word($ahead); $out[9] = $this.Word($behind); return $out
+    }
+    # The points that the voice goes off in sound i. Above 0 it does.
+    [double] Points([string] $phones, [int[]] $durations, [int] $i) {
+        $about = $this.About($phones, $durations, $i); $sum = $this.Start
+        for ($d = 0; $d -lt $this.Adds.Length; $d++) {
+            $tests = $this.Fact[$d]; $all = $true
+            for ($t = 0; $t -lt $tests.Length; $t += 3) { $have = $about[$tests[$t]]; if ($tests[$t + 1]) { if ($have -gt $tests[$t + 2]) { $all = $false; break } } elseif ($have -ne $tests[$t + 2]) { $all = $false; break } }
+            if ($all) { $sum += $this.Adds[$d] }
+        }
+        return $sum
+    }
+}
+# The original was heard without a space before a mark, so the rules are asked about the line without those.
+function Set-StudentVoicing([StudentVoicing] $Voicing, [string] $Phones, [int[]] $Durations, [float[]] $Pitch) {
+    $said = [Text.StringBuilder]::new(); $long = [Collections.Generic.List[int]]::new(); $from = [Collections.Generic.List[int]]::new(); $long.Add($Durations[0]); $at = 2 * $Durations[0]
+    for ($i = 0; $i -lt $Phones.Length; $i++) {
+        if (!($Phones[$i] -ceq [char]' ' -and $i + 1 -lt $Phones.Length -and [StudentVoicing]::Name($Phones[$i + 1]) -ceq '(mark)')) { $null = $said.Append($Phones[$i]); $long.Add($Durations[$i + 1]); $from.Add($at) }
+        $at += 2 * $Durations[$i + 1]
+    }
+    $long.Add($Durations[-1]); $line = $said.ToString(); $ticks = $long.ToArray()
+    for ($i = 0; $i -lt $line.Length; $i++) {
+        if ($ticks[$i + 1] -and [StudentVoicing]::Breath.IndexOf($line[$i]) -ge 0 -and $Voicing.Points($line, $ticks, $i) -gt 0) { for ($t = $from[$i]; $t -lt $from[$i] + 2 * $ticks[$i + 1] -and $t -lt $Pitch.Length; $t++) { $Pitch[$t] = 0 } }
+    }
+}
+# END VOICE OFF
 
 # DISCOVERY
 # Finds distinctions that make something easier to foretell, and keeps those that others bear out. It knows nothing about speech: a row
@@ -5456,6 +5537,23 @@ function Set-StudentMelody($Melody, $Contexts, [string] $Phones, [int[]] $Durati
     for ($t = 0; $t -lt $Pitch.Length; $t++) { if ($Pitch[$t] -ge 40 -and ![float]::IsNaN($semitones[$t])) { $Pitch[$t] = $Melody.Middle * [Math]::Pow(2, $Range * $semitones[$t] / 12) } }
     $width = $Melody.Kernel::Width(); $at = 2 * $Durations[0]
     for ($i = 0; $i -lt $Phones.Length; $i++) { $end = $at + 2 * $Durations[$i + 1]; if ($rows[$i * $width] -gt 0) { for ($t = $at; $t -lt $end; $t++) { $Energy[$t] = $level[$t] } }; $at = $end }
+}
+
+# The learned melody draws energy as lines between averages, which loses the quick drop into a th or a k: hers goes to 0 there and the
+# lines stopped near 4, so a hum ran under the sound. The dips put it back, by the sound and how far into it the voice is.
+function Read-StudentDips([string] $Text) {
+    $dips = [Collections.Generic.Dictionary[char, float[]]]::new()
+    foreach ($line in $Text.Split("`n")) { if (!$line -or $line[0] -ceq [char]'#') { continue }; $c = $line[0] -ceq [char]'_' ? [char]' ' : $line[0]; $v = [float[]]@($line.Substring(4).Replace(' | ', ' ').TrimEnd().Split(' ').ForEach({ [float]::Parse($_, [cultureinfo]::InvariantCulture) })); if ($v.Length -ne 24) { throw "FAIL_DIPS $line" }; $dips[$c] = $v }
+    , $dips
+}
+function Set-StudentDips($Dips, [string] $Phones, [int[]] $Durations, [float[]] $Energy) {
+    $at = 2 * $Durations[0] - 5; [float[]] $table = $null
+    for ($i = 0; $i -lt $Phones.Length; $i++) {
+        $long = 2 * $Durations[$i + 1]; $c = $Phones[$i]; if ($c -ceq [char]0x2C8 -or $c -ceq [char]0x2CC) { $c = [char]'^' }
+        $quiet = $c -ceq [char]' ' -and ($i + 1 -ge $Phones.Length -or !([char]::IsLetter($Phones[$i + 1]) -or $Phones[$i + 1] -ceq [char]0x2C8 -or $Phones[$i + 1] -ceq [char]0x2CC))
+        if (!$quiet -and $Dips.TryGetValue($c, [ref]$table)) { for ($q = [Math]::Max(0, -$at); $q -lt $long -and $at + $q -lt $Energy.Length; $q++) { $Energy[$at + $q] += $table[4 * [Math]::Min($q, 5) + [Math]::Min($long - 1 - $q, 3)] } }
+        $at += $long
+    }
 }
 
 # How long the voice rests between words, in ticks of 25 ms, where its timing tables are too short. They were learned from single
@@ -6415,10 +6513,11 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
         $ticks = [int]($curves.Length / 2); $pitch = [float[]]::new($ticks); $energy = [float[]]::new($ticks); [Array]::Copy($curves, 0, $pitch, 0, $ticks); [Array]::Copy($curves, $ticks, $energy, 0, $ticks)
     }
     if ($choose.Pitch -ceq 'Steady') { $pitch = $split.Kernel::Smooth($pitch) }
-    if ($choose.Pitch -cin 'Learned', 'Lively' -and $contexts) { Set-StudentMelody (Use-KokorokuPart $System 'OpenMelody' { Open-StudentMelody $System }) $contexts $phones $durations $pitch $energy $System.Manifest.Stages.Pitch[$choose.Pitch].Range }
+    if ($choose.Pitch -cin 'Learned', 'Lively' -and $contexts) { Set-StudentMelody (Use-KokorokuPart $System 'OpenMelody' { Open-StudentMelody $System }) $contexts $phones $durations $pitch $energy $System.Manifest.Stages.Pitch[$choose.Pitch].Range; Set-StudentDips (Use-KokorokuPart $System 'Dips' { Read-StudentDips ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'EnergyDips'))) }) $phones $durations $energy }
     if ($spans) { Set-StudentReadingPitch $spans $durations $pitch 196.7 }
     if ($questions) { Set-StudentRises $questions $phones $durations $pitch $energy }
     if ($Hesitations) { Set-StudentClimbs $Hesitations.Asked.Where({ $_.At -ge 0 -and !$Hesitations.Done.Contains($_) }) $durations $pitch $energy; foreach ($h in $Hesitations.Asked) { if ($h.At -ge 0) { $null = $Hesitations.Done.Add($h) } } }; & $lap 'Pitch'
+    if ($choose.Pitch -cin 'Learned', 'Lively' -and $contexts) { Set-StudentVoicing (Use-KokorokuPart $System 'Voicing' { [StudentVoicing]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'VoiceRules'))) }) $phones $durations $pitch }
     if ($decoder) { $field = Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy }
         elseif ($choose.Field -ceq 'Stock') { $field = [float[]](Invoke-KokorokuStock $System $phones $style $durations $pitch $energy).Features }
         elseif ($choose.Field -ceq 'Split') { $field = $split.Kernel::Play($tokens, $durations, $split.Kernel::Add($rows, $factors, $split.Rows), $pitch, $energy, $split.Steady, $split.Columns) }
