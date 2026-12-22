@@ -35,6 +35,14 @@ The columns come from separate runs, so they do not add up exactly. The baseline
 - **Cold code.** .NET compiles new code slowly first. The first utterances take about 80 ms for 2.4 s of speech, and the times above need a few seconds of use. PSC has no way to ask for full compilation at once.
 - **That "on".** It is one long sentence where the vowel lasts 75 ms. Five short sentences ending in "on" come out right with Fidelity and Balanced, and field error there is no larger than elsewhere.
 
+## In tiles
+
+`Play` makes the same field as `Run`, to the last bit, and is the one in use for narrowed files. `Run` stays for `Reference` and for comparison: set `$decoder.Tiled = $false`.
+
+`Run` was written for 512-bit registers. ARM64 has 32 registers of 128 bits, so its 24 running sums became 96 and .NET kept them in memory, loading and storing one for nearly every multiply-add. `Play` works on 48 frames at a time and, on ARM64, on 8 rows by 12 frames, which fits in 24 registers. A tile needs one frame on each side at each of its nine three-wide convolutions. The ten levels still average over everything they are given.
+
+Checked against `Run` on x64 for 16 lengths from 4 to 150 frames and on 98 passages, and on ARM64 in emulation for three. Emulation says nothing about speed.
+
 ## Other voices
 
 The decoder was worked out from Heart alone. Each voice then spoke six sentences with its own stock timing and pitch, through the original decoder and the small ones.

@@ -39,14 +39,21 @@ looking back is carried inside the generator's loop; the front end never resends
 | Harmonic phase (per harmonic, Q32) | Generator | Built: the source runs span by span with its phase carried (6287bf1). |
 | Noise counter | Generator | One sample counter for the whole stream; one seed per stream. |
 | Convolution and section history | Generator | Lives in the span loop; never zeroed mid-stream. |
+| Decoder levels | Nobody | Constants of the voice, see below. |
 | Running levels (AdaIN) | Front end computes, generator applies | The running level below. Replaces today's six whole-passage totals. |
 | Voice row | Front end | Fixed for a speaker, not chosen by passage length. It may change at any tick (see below). |
 | Prosody context (sentence, phrase, speaker) | Front end | Never crosses to the generator except as tick values. |
 
-## The running level (one definition for both halves)
+## The decoder's levels are steady
 
-The generator's AdaIN levels and the front end's field decoder levels (today ten whole-passage channel means) use
-the same running level, so the two halves agree on what "loud" means at any moment:
+The front end's field decoder levels ten layers. It does not use the running level below, which was measured on it and does not fit:
+those layers were made with silences counted in (`front-end-stream-20261221.md`). It uses the voice's typical levels, which never
+change. They carry no state, so nothing about them crosses a cut, a span or a pause. Built as `Field Streaming`, which `Preferred`
+uses; the whole-passage way stays selectable as `Field Balanced`.
+
+## The generator's running level
+
+The generator's AdaIN levels use a running level:
 
 - Per channel, a running **mean and spread** (variance) of the channel's value, updated tick by tick.
 - **Only voiced ticks update it.** Unvoiced and silent ticks leave it exactly where it was, so a long rest, a
@@ -56,7 +63,7 @@ the same running level, so the two halves agree on what "loud" means at any mome
 - It **starts** from the voice row's own defaults (the constants the passage fit has today at a typical length),
   so the first sentence sounds as it does now.
 - It is **causal**: it looks only backward. Look-ahead belongs to prosody, not to levels.
-- The generator receives it as one level packet per span (eased across the span); the decoder applies it per tile.
+- The generator receives it as one level packet per span (eased across the span).
 
 Changing from whole-passage levels to this one changes the sound slightly. The bit-identical speedups land
 first; this goes in behind a switch, and Scott listens before it becomes the default.

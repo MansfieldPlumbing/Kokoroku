@@ -11,7 +11,7 @@
         Shipping = @{ Pronunciation = 'Shipping'; Timing = 'Shipping'; Pitch = 'Shipping'; Field = 'Shipping'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
         Baseline = @{ Pronunciation = 'Readings'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Split'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
         Stock = @{ Pronunciation = 'Shipping'; Timing = 'Stock'; Pitch = 'Stock'; Field = 'Stock'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
-        Preferred = @{ Pronunciation = 'Objects'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Balanced'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
+        Preferred = @{ Pronunciation = 'Objects'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Streaming'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
     }
 
     Stages = @{
@@ -67,6 +67,9 @@
             Balanced = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced')
                 About = 'Small decoder, 35.3% off. Preferred by ear for its size.'
                 Open = 'Judged by ear on Heart only' }
+            Streaming = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced', 'DecoderLevels')
+                About = 'Balanced with levels that never move and a text encoder that looks 16 sounds ahead, so nothing in it waits for an end. Preferred by ear with Balanced: no difference on three lines of 4 to 9 seconds, and four of one to three words sound fine. docs/results/front-end-stream-20261221.md'
+                Open = 'A line of a word or two spoken alone comes out about 1.5 dB quieter than Balanced' }
             Economy = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderEconomy')
                 About = 'Small decoder, 50.3% off.'
                 Open = 'Weaker articulation by ear' }
@@ -171,10 +174,10 @@
         LearnerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentLearner.dll'; Kind = 'Realization'; SHA256 = '69CAE3A53E3BFC2ED1517F321382DFFE7D35801C1C49E83E0F8D71D484E4C437'
             Source = 'StudentRule and StudentLearner in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '511CBBE0363361E6662850435EE587D91567B960B46F10E7063518EF51349603'
+        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '46285A0E412C0BF246D0F2DE45D3E31B0E8981355B296241F4F75BDBBD7E010C'
             Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '756B8FC4CF2D0034FE2568EB4227849A8FFA4E14DFCBB3F2999E6ACAC63B8765'
+        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '05C243F7744D08C1A94281DBADDF71F3747CA34BB14CCEDBDEE9509A56BD0740'
             Source = 'StudentTextOperation in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         DecoderFidelity = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderFidelity.bin'; Kind = 'Machinery'; SHA256 = '441987B791F00F61B125E7CF81032AE22D96DE8B83DDA02395FF1508039388B3'
@@ -183,6 +186,9 @@
         DecoderBalanced = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/HeartDecoderBalanced.bin'; Kind = 'Machinery'; SHA256 = 'B8E03B3D88475F5CFBEAEA9B54A35036E6387847CE200B540F6536173CFFD97A'
             Source = 'As Fidelity, narrower'
             Producer = 'Assets small-decoder/scripts' }
+        DecoderLevels = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/HeartDecoderLevels.bin'; Kind = 'Machinery'; SHA256 = 'B81A423F6C66BF158EEF5DAFBCB53290659DED27E35DB0AAFB738F97416B1E1F'
+            Source = 'Averages and spreads of Balanced over 110 random passages of public domain novels in the NLTK Gutenberg selection'
+            Producer = 'student/Measure-DecoderLevels.ps1' }
         DecoderEconomy = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderEconomy.bin'; Kind = 'Machinery'; SHA256 = '8D1A9D631AE3BEE852BD3E6598E4905B45FB172107A1E904A4B8424BE1C0DCAE'
             Source = 'As Balanced, narrower'
             Producer = 'Assets small-decoder/scripts' }
@@ -221,7 +227,7 @@
         HeartLevels = @{ Pack = $true; In = 'Repository'; File = 'student/heart-levels.f32'; Kind = 'Relationship'; SHA256 = 'B65E317B62209B2B2B7297E82796EEB9B8E18B6B1357D0E925AF777F0FBD81AD'
             Source = 'How each level inside the Hexagon generator follows a sentence''s length, voicing and pitch, from the CPU generator on 164 sentences in the Preferred voice'
             Producer = 'Assets hexagon-sound, Learn.ps1, Short.ps1, Fit.ps1 and Pack.ps1' }
-        GeneratorStyleKernel = @{ Pack = $true; In = 'Assets'; File = 'generator-style/StudentGeneratorStyle.dll'; Kind = 'Realization'; SHA256 = '26E4547E9ED36AF1768BEC392214888F782C997815133CFF330F1A49D48470DF'
+        GeneratorStyleKernel = @{ Pack = $true; In = 'Assets'; File = 'generator-style/StudentGeneratorStyle.dll'; Kind = 'Realization'; SHA256 = 'F8B4B43C43F19A25F522CD09CE8CDAB991DA3539914F2E98035A4628D32182EF'
             Source = 'StudentGeneratorStyle in Kokoroku.ps1, compiled by PSC'
             Producer = './student/Build-StudentAcousticField.ps1 -ClassName StudentGeneratorStyle -OutputPath <assets>/generator-style/StudentGeneratorStyle.dll' }
         GeneratorSites = @{ Pack = $true; In = 'Repository'; File = 'student/heart-generator-sites.txt'; Kind = 'Machinery'; SHA256 = '9688933136E02045518DA24562AF8BE3A28CF0ED4301CB939D1DB43DD94BEC82'
