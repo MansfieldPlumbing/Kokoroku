@@ -48,8 +48,8 @@ looking back is carried inside the generator's loop; the front end never resends
 
 The front end's field decoder levels ten layers. It does not use the running level below, which was measured on it and does not fit:
 those layers were made with silences counted in (`front-end-stream-20261221.md`). It uses the voice's typical levels, which never
-change. They carry no state, so nothing about them crosses a cut, a span or a pause. Built as `Field Streaming`; the whole-passage
-way stays as `Field Balanced`, the default until Scott changes it.
+change. They carry no state, so nothing about them crosses a cut, a span or a pause. Built as `Field Streaming`, which `Preferred`
+uses; the whole-passage way stays selectable as `Field Balanced`.
 
 ## The generator's running level
 

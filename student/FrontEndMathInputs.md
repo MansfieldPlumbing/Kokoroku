@@ -57,8 +57,8 @@ of sounds. The decoder has a voice share of its own, chosen by the number of sou
 
 ## How far a change reaches
 
-Measured on one line of 1030 ticks, by changing one tick of pitch or energy. Under `Field Streaming` only the ticks from 20 before to
-20 after it change. Under `Field Balanced`, today's default, every tick of the passage changes a little, because its levels are taken over
+Measured on one line of 1030 ticks, by changing one tick of pitch or energy. Under `Field Streaming`, the one `Preferred` uses, only the ticks from 20 before to
+20 after it change. Under `Field Balanced` every tick of the passage changes a little, because its levels are taken over
 the whole passage. A changed sound reaches further: up to 53 sounds back in the text
 encoder under `Streaming`, and everything after it, more and more faintly.
 

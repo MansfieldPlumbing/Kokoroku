@@ -52,10 +52,12 @@ the generator's own levels, which are a different fit.
 
 `Field Streaming` is the `Balanced` decoder with three things fixed: the levels (`HeartDecoderLevels.bin`, 76 KB, made by
 `student/Measure-DecoderLevels.ps1` from 110 random passages of public-domain novels), the voice row (the one for 100 sounds), and the
-text encoder's look-ahead (16). `Balanced` is still the default and gives the same bits as before on 97 passages.
+text encoder's look-ahead (16). Scott made it the field of `Preferred` after
+hearing the short lines below. `Balanced` gives the same bits as before on 97 passages and stays selectable.
 
 ```powershell
-$system = (./Kokoroku.ps1 -Mode Api).With('Preferred').With(@{ Field = 'Streaming' })
+$system = (./Kokoroku.ps1 -Mode Api).With('Preferred')                                  # steady
+$before = $system.With(@{ Field = 'Balanced' })                                            # the passage's own levels
 ```
 
 - On 40 other random passages the field is 19 % off over 8 s (32 passages), 41 % at 4 to 8 s (6) and 59 % under 4 s (2).
@@ -74,5 +76,5 @@ steady ones are those of running speech:
 | Woof! | 281 % | -27.4 to -28.9 dB | 0.42 to 0.23 |
 | Yes. | 291 % | -27.0 to -28.6 dB | 0.31 to 0.22 |
 
-Inside a longer text the same "No." is 11 % off and "Yes?" 13 %, no more than the text around them. The short lines alone have not
-been judged by ear.
+Inside a longer text the same "No." is 11 % off and "Yes?" 13 %, no more than the text around them. Scott
+listened to four short lines alone, today's levels then steady: "it all sounds fine to me".

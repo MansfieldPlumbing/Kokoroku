@@ -11,7 +11,7 @@
         Shipping = @{ Pronunciation = 'Shipping'; Timing = 'Shipping'; Pitch = 'Shipping'; Field = 'Shipping'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
         Baseline = @{ Pronunciation = 'Readings'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Split'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
         Stock = @{ Pronunciation = 'Shipping'; Timing = 'Stock'; Pitch = 'Stock'; Field = 'Stock'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
-        Preferred = @{ Pronunciation = 'Objects'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Balanced'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
+        Preferred = @{ Pronunciation = 'Objects'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Streaming'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
     }
 
     Stages = @{
@@ -68,8 +68,8 @@
                 About = 'Small decoder, 35.3% off. Preferred by ear for its size.'
                 Open = 'Judged by ear on Heart only' }
             Streaming = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced', 'DecoderLevels')
-                About = 'Balanced with levels that never move and a text encoder that looks 16 sounds ahead, so nothing in it waits for an end. No difference by ear on three lines of 4 to 9 seconds. docs/results/front-end-stream-20261221.md'
-                Open = 'A line of a word or two spoken alone comes out far from Balanced and has not been judged by ear' }
+                About = 'Balanced with levels that never move and a text encoder that looks 16 sounds ahead, so nothing in it waits for an end. Preferred by ear with Balanced: no difference on three lines of 4 to 9 seconds, and four of one to three words sound fine. docs/results/front-end-stream-20261221.md'
+                Open = 'A line of a word or two spoken alone comes out about 1.5 dB quieter than Balanced' }
             Economy = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderEconomy')
                 About = 'Small decoder, 50.3% off.'
                 Open = 'Weaker articulation by ear' }
