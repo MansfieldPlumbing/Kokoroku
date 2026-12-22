@@ -441,4 +441,36 @@ limit, 9 runs a row:
 | 3 | default | `B61ACE34` | 121.22 ms |
 | 4 | everything on | `44064819` | **73.36 ms** |
 
-Not run yet: these options with looped spans, the windowed workspace, valid PCM spans or the document stream.
+The next section takes them into the document stream.
+
+## The thread plan in the document stream, 2026-12-22
+
+`-MatrixThread` now works with `-ValidPcmSpans`, `-DocumentStream`, looped spans and `-WorkspaceWindows`:
+
+- **End of speech.** Hand 0 reads the valid-PCM word once as a region starts and works out the step after which the old loop
+  would have left; the other hands take that limit. After the region every hand runs the ordinary check once.
+- **Windowed tensors.** In a looped span's run-time steps the region reads its input and writes its output relative to the
+  run's end, as the old steps do. Nothing in a region crosses a span boundary: all five threads are done before it returns.
+
+PC simulation against the old schedule, comparing every write to every output tile: 13 cases over 9 speech lengths across both
+128-channel sections, some with the HMX thread held back up to 54 times; and the looped, windowed build through all eight
+spans of the source section and the first four of the main one. All the same.
+
+Phone, SM8550, story chapter 1 (571.4 s of speech, 86 passages, five workers), everything else on in both rows, 1-second
+limit. All passes gave the approved PCM (`456A288A`). Passes 1 and 2 of each run:
+
+| Order | Schedule | Pass, ms | DSP input wait, ms |
+| --- | --- | ---: | ---: |
+| 1 | thread plan | 4426, 4388 | 514, 326 |
+| 2 | old | 4602, 4463 | 381, 209 |
+| 3 | old | 4542, 4503 | 315, 216 |
+| 4 | thread plan | 4467, 4408 | 424, 293 |
+
+Pass time less the input wait is 4.03 s against 4.25 s, 5% less. The whole pass gains 2%, because the DSP then waits
+longer for its input. 48.5 full windows at 73 ms would take 3.5 s: the 86 passages each start the generator again,
+and tiles near an end keep the old schedule. One run before these stopped in the adb connection, before starting.
+
+With the options off, or on without the new ones, six kinds of build have the same instructions as main `817597a`: default,
+document stream, looped spans, windowed workspace, PCM and input rings with the mailbox, and `-MatrixThread` on one window.
+
+Not run yet on the phone: the thread plan with looped spans and the windowed workspace.

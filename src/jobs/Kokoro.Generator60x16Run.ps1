@@ -1601,8 +1601,10 @@ function New-KokoroGenerator60x16RunSteps {
             $end=$j; while($end -lt $j1 -and -not (& $edgeStep $end)){ $end++ }
             $loopEnd=$j+$period*[int][math]::Floor(($end-$j)/$period)
             if($pull -and $pullThread -ge 0 -and $end-$j -ge 2){
-                if($ValidPcmSpans){throw 'The pull region has no valid PCM exit yet.'}
-                & $imm 17 $j; & $imm 16 $end; $outerRepeat=$dmaRepeat; $dmaRepeat=$outerRepeat*[long]($end-$j); & $pullRegion $pullThread; $dmaRepeat=$outerRepeat
+                & $imm 17 $j; & $imm 16 $end; $outerRepeat=$dmaRepeat; $dmaRepeat=$outerRepeat*[long]($end-$j)
+                & $pullRegion $pullThread $(if($ValidPcmSpans){$halo}else{-1}); $dmaRepeat=$outerRepeat
+                # A region cut short by the valid PCM ends where the loop below would have left: every hand takes this exit.
+                if($ValidPcmSpans){ & $checkExtent $rangeDone (-$halo*$samplesPerTile) ($batch*$samplesPerTile) }
                 $j=$end; continue
             }
             if($loopEnd -gt $j){
@@ -1653,7 +1655,17 @@ function New-KokoroGenerator60x16RunSteps {
         $s.Add(@{Op='label';Name=$mirror}); & $call "body_turnsB_$($src[1])_mirror$sfx"
         $s.Add(@{Op='label';Name=$filled}); & $tickAdd $thread 12
         $s.Add(@{Op='syncht'}); & $setFills ($st+1) }
-    $pullRegion={param([int]$thread)
+    # The first step after which the loop of $stepRange would leave, in r16: two-step periods from r17, the smallest end e
+    # with ($batch e - halo) * samples per tile >= the valid samples, at most the planned end. No limit is a large word.
+    $validEnd={param([int]$halo)
+        $some=& $label; $shift=if($Channels -eq 256){6}else{5}; $odd=if($Channels -eq 256){15}else{5}
+        & $ptr 4 25 ($poolOffset+16); $s.Add(@{Op='load';d=4;s=4;Offset=0}); $s.Add(@{Op='imm';d=5;i=0}); $s.Add(@{Op='gtu';d=0;s=4;t=5}); $s.Add(@{Op='jump-p';u=0;Label=$some}); $s.Add(@{Op='imm';d=4;i=1})
+        # Tiles of valid samples, rounded up: (valid - 1) / (odd << shift) + 1, by a reciprocal exact for every 32-bit word. No samples count as one.
+        $s.Add(@{Op='label';Name=$some}); $s.Add(@{Op='addi';d=4;s=4;i=-1}); $s.Add(@{Op='lsr-i';d=4;s=4;i=$shift}); & $imm 5 ([long][math]::Ceiling(4294967296/$odd)); $s.Add(@{Op='mpyu-d';d=4;s=4;t=5})
+        $s.Add(@{Op='addi';d=4;s=5;i=(1+$halo+$batch-1)}); $s.Add(@{Op='lsr-i';d=4;s=4;i=2}); $s.Add(@{Op='sub';d=4;s=4;t=17}); $s.Add(@{Op='imm';d=5;i=1}); $s.Add(@{Op='max';d=4;s=4;t=5})
+        $s.Add(@{Op='addi';d=4;s=4;i=1}); $s.Add(@{Op='lsr-i';d=4;s=4;i=1}); $s.Add(@{Op='asl-i';d=4;s=4;i=1}); $s.Add(@{Op='add';d=4;s=4;t=17}); $s.Add(@{Op='min';d=16;s=4;t=16}) }
+    # -halo: at least 0 ends the region at the valid PCM. Hand 0 reads that word once and the others take its limit.
+    $pullRegion={param([int]$thread,[int]$halo=-1)
         $from=$s.Count; $st=0; $batchShift=0; $blockShift=$tileShift   # the ring addresses take a tile in r17 here, not a block
         $loop=& $label; $try=& $label; $begin=& $label; $idle=& $label; $wasIdle=& $label; $leave=& $label; $start=& $label; $got=& $label
         & $ptr 26 25 $listOffset
@@ -1661,12 +1673,14 @@ function New-KokoroGenerator60x16RunSteps {
         if($thread -eq 0){
             for($k=1;$k -lt $batch;$k++){ & $waitWord 26 (256+4*$k) 22 }
             $s.Add(@{Op='addi';d=21;s=22;i=-1}); & $waitWord 26 320 21
+            if($halo -ge 0){ & $validEnd $halo }
             $s.Add(@{Op='asl-i';d=21;s=17;i=2}); $s.Add(@{Op='store';s=26;t=21;Offset=64}); $s.Add(@{Op='store';s=26;t=21;Offset=72}); $s.Add(@{Op='asl-i';d=1;s=16;i=2}); $s.Add(@{Op='store';s=26;t=1;Offset=68})
             for($k=1;$k -le 8;$k++){ $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $setState 15; & $setFills 7 }
             & $addr 0 "body_matrix$sfx"; $s.Add(@{Op='store';s=26;t=0;Offset=8}); $s.Add(@{Op='store';s=26;t=18;Offset=12}); $s.Add(@{Op='store';s=26;t=25;Offset=16})
             $s.Add(@{Op='syncht'}); $s.Add(@{Op='store';s=26;t=22;Offset=0}); $s.Add(@{Op='addi';d=0;s=26;i=0}); $s.Add(@{Op='imm';d=1;i=1}); $s.Add(@{Op='trap0';i=0x11})
         } else { & $waitWord 26 0 22 }
         $s.Add(@{Op='load';d=27;s=26;Offset=68}); $s.Add(@{Op='imm';d=23;i=0})
+        if($halo -ge 0 -and $thread){ $s.Add(@{Op='lsr-i';d=16;s=27;i=2}) }
         $s.Add(@{Op='label';Name=$loop}); $s.Add(@{Op='load';d=21;s=26;Offset=64})
         for($k=6;$k -ge 1;$k--){ $next=& $label
             $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $listSlot 2 17 128; $s.Add(@{Op='load';d=19;s=2;Offset=0}); $s.Add(@{Op='asl-i';d=4;s=17;i=4}); $s.Add(@{Op='sub';d=19;s=19;t=4})
@@ -1689,7 +1703,12 @@ function New-KokoroGenerator60x16RunSteps {
         $s.Add(@{Op='label';Name=$got}); $busy=& $label; $s.Add(@{Op='imm';d=4;i=0}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$busy}); $s.Add(@{Op='imm';d=23;i=0}); & $tickAdd $thread 8; $s.Add(@{Op='label';Name=$busy})
         $jobs=@(for($st=0;$st -lt 6;$st++){ & $label }); for($st=0;$st -lt 6;$st++){ $s.Add(@{Op='imm';d=4;i=(2*$st+1)}); $s.Add(@{Op='eq';d=0;s=19;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$jobs[$st]}) }
         $st=0; & $tickStart $thread
-        $s.Add(@{Op='asl-i';d=1;s=17;i=$tileShift}); & $imm 15 $r0Offset; $s.Add(@{Op='add';d=1;s=1;t=15}); $s.Add(@{Op='add';d=1;s=1;t=$r0Base}); & $tileAt 2 $tileRegions.Input $ringTiles $null 0; & $dmaRegisters $tileBytes
+        # In a looped span a windowed tensor moves with the span: its tiles are addressed from the region's limit r27, which is
+        # there the run's planned end, as $lockstepTile addresses them from r16.
+        $windowedIn=$runtimeStep -and $workspace["$wsRole.Input"] -and $workspace["$wsRole.Input"].Windowed; $windowedOut=$runtimeStep -and $workspace["$wsRole.Final"] -and $workspace["$wsRole.Final"].Windowed
+        if($windowedIn){ $s.Add(@{Op='sub';d=1;s=17;t=27}); $s.Add(@{Op='asl-i';d=1;s=1;i=$tileShift}); & $imm 15 ($r0Offset+$batch*[long]$j1*$tileBytes) }
+        else { $s.Add(@{Op='asl-i';d=1;s=17;i=$tileShift}); & $imm 15 $r0Offset }
+        $s.Add(@{Op='add';d=1;s=1;t=15}); $s.Add(@{Op='add';d=1;s=1;t=$r0Base}); & $tileAt 2 $tileRegions.Input $ringTiles $null 0; & $dmaRegisters $tileBytes
         & $tickAdd $thread 24; & $pullFill 0; & $jump $loop
         for($st=0;$st -lt 6;$st++){
             $p=[int][math]::Floor($st/2); $s.Add(@{Op='label';Name=$jobs[$st]}); & $tickStart $thread
@@ -1706,7 +1725,9 @@ function New-KokoroGenerator60x16RunSteps {
                 for($branch=0;$branch -lt 3;$branch++){ & $tileAt $branch ($tileRegions.Levels+(6L+$branch)*$ringBytes) $ringTiles $null 0 }
                 & $ptr 3 18 ($tileRegions.Mean+$thread*[long]$tileBytes); $s.Add(@{Op='imm';d=4;i=1}); & $call "body_mean$sfx"; $s.Add(@{Op='syncht'}); & $ptr 1 18 ($tileRegions.Mean+$thread*[long]$tileBytes)
             } else { & $tileAt 1 ($tileRegions.Levels+2L*$ringBytes) $ringTiles $null 0 }
-            $s.Add(@{Op='asl-i';d=2;s=17;i=$tileShift}); & $imm 15 ($finalOffset-3L*$tileBytes); $s.Add(@{Op='add';d=2;s=2;t=15}); $s.Add(@{Op='add';d=2;s=2;t=25}); & $dmaRegisters $tileBytes
+            if($windowedOut){ $s.Add(@{Op='sub';d=2;s=17;t=27}); $s.Add(@{Op='asl-i';d=2;s=2;i=$tileShift}); & $imm 15 ($finalOffset+($batch*[long]$j1-3L)*$tileBytes) }
+            else { $s.Add(@{Op='asl-i';d=2;s=17;i=$tileShift}); & $imm 15 ($finalOffset-3L*$tileBytes) }
+            $s.Add(@{Op='add';d=2;s=2;t=15}); $s.Add(@{Op='add';d=2;s=2;t=25}); & $dmaRegisters $tileBytes
             & $tickAdd $thread 20; $s.Add(@{Op='syncht'}); & $setState 15; & $jump $loop
         }
         # The steps after the region find this hand's progress word as the region's last step would have left it.
@@ -1781,7 +1802,7 @@ function New-KokoroGenerator60x16RunSteps {
         $s.Add(@{Op='addi';d=24;s=29;i=(64+63)}); & $imm 0 -64; $s.Add(@{Op='and';d=24;s=24;t=0})
         if($Runtime){
             $s.Add(@{Op='addi';d=17;s=3;i=0}); $s.Add(@{Op='add';d=16;s=3;t=4})
-            if($pull){ $dmaRepeat=$dmaRepeat*[long]($j1-$j0); & $pullRegion $thread }
+            if($pull){ $dmaRepeat=$dmaRepeat*[long]($j1-$j0); $runtimeStep=$true; & $pullRegion $thread; $runtimeStep=$false }
             else {
             $steps=& $label; $stepsDone=& $label
             $s.Add(@{Op='label';Name=$steps})
