@@ -5,7 +5,10 @@
 # A rest of 40 ms or less is a lean: no stop, but the word before is held a little (17% longer over 13,000 commas readers skipped).
 # join: not even that. Before what says how it was said, readers who skip the comma hold the word 2% longer (327 commas).
 # how: a speaker phrase stands before the comma and what follows says how it was said (he said, irritably). Learned on half of the readers, held back the other half.
+# tail: a short addition that ends the sentence, begins with where, when or a number, and is not an aside: the library, where he had a job. Most
+# readers do rest there. A listener found the rest wrong, and his ear decides: it is held a little and runs on.
 how | how; after 0-4 | join | 72 20 8 | 392 | 71 20 9 | 301
+tail | tail; before 4-99; after 3-8 | 40 | 19 14 67 | 514 | 0 0 0 | 0
 c01 | after 0-1; so far 0-6 | 0 | 72 15 13 | 9157 | 73 16 11 | 695
 c02 | after 2-2; so far 0-6 | 0 | 55 23 23 | 7367 | 60 22 19 | 474
 c03 | after 3-4; so far 0-3 | 30 | 45 25 30 | 6285 | 44 26 30 | 414

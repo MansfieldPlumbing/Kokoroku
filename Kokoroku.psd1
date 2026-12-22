@@ -211,9 +211,9 @@
             Source = 'Decision trees fitted to the original Heart reading stretches of 14 novels. See student/ContextTypes.md' }
         ContextTypes = @{ Pack = $true; In = 'Repository'; File = 'student/context-types.txt'; Kind = 'Relationship'; SHA256 = 'CCAE398B0147B616957F2901ED3B4CB5E1620DD5C10BC6CE129BC336BDA7157D'
             Source = 'Small words from the Helsinki Prosody Corpus (CC BY 4.0), reporting verbs counted in the Project Dialogism Novel Corpus' }
-        CommaRules = @{ Pack = $true; In = 'Repository'; File = 'student/comma-rules.txt'; Kind = 'Relationship'; SHA256 = '6C66E585096122105503FE69B876DC3EF9FF1696316E979001AF92FB7F07FD53'
+        CommaRules = @{ Pack = $true; In = 'Repository'; File = 'student/comma-rules.txt'; Kind = 'Relationship'; SHA256 = '094F13828F5A6F94AD6A455DCD9A62E23E90090790EB6DBB2EB0FA7F394509F2'
             Source = 'What readers of LibriTTS-R do at commas (Helsinki Prosody Corpus and LibriTTS-R alignments, CC BY 4.0). See student/ContextTypes.md' }
-        BreathRules = @{ Pack = $true; In = 'Repository'; File = 'student/breath-rules.txt'; Kind = 'Relationship'; SHA256 = '9BE3856CD874C32242A0695BA7869316D0C143EB7C29EF64AE34DA05B59D38A9'
+        BreathRules = @{ Pack = $true; In = 'Repository'; File = 'student/breath-rules.txt'; Kind = 'Relationship'; SHA256 = 'ECD662FC4F5D7ECA302FB74F5D39C9809753B1D55AA16C2C36ACC8C53A554905'
             Source = 'What readers of LibriTTS-R do where no mark is written (Helsinki Prosody Corpus and LibriTTS-R alignments, CC BY 4.0). See student/ContextTypes.md' }
         EnergyDips = @{ Pack = $true; In = 'Repository'; File = 'student/energy-dips.txt'; Kind = 'Relationship'; SHA256 = '12E9BEB8CE0F22DB859CFD05DDEFAF8F6D67AE36D03003E4A8E0E05B6CEF37E9'
             Source = 'Energy of the original Heart against the learned melody, 2,003 stretches of 14 novels. See student/ContextTypes.md' }

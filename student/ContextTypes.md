@@ -137,6 +137,35 @@ It is a choice of the Pitch stage: `Learned`, and `Lively`, which is the same wi
 `Preferred` uses `Learned`: Scott heard it with the learned commas and breaths on 2026-12-22 and liked it. Pitch is measured from one fixed middle, 196.7 Hz, so nothing waits for the end of a passage.
 It looks ahead to the end of the sentence, and up to 40 words back.
 
+### Two things joined are one phrase
+
+By ear, breaths that only one reader in four would take were wrong: *she thinks | that you*. So a place now needs odds of 0.3 whatever the run adds up to, and half of that once the run has 16 words. Two shapes hold together:
+
+| Shape | Readers breathe there | Others of the kind |
+| --- | --- | --- |
+| *and*, *or* between one thing and one other: *admiration and lust* | 19 % of 16,483 | 29 % of 18,817 |
+| *that* which says which one: *a way that seemed* | 17 % of 2,440 | 14 % of 19,314 |
+
+The first is borne out. The second is not: readers do not hold it together more than any other *that*, and it is there because a listener asked for it. With the least odds she breathes less often than readers do.
+
+A comma before a last *where*, *when* or number is no aside: *the library, where he had a job*. Two readers in three do rest there (67 % of 514). A listener found the rest wrong, so she leans on the word before and runs on.
+Every choice here is in `breath-rules.txt` and `comma-rules.txt`, and the trace names the line that made it.
+
+## Who it is now
+
+*You talked to her about me. But you never talked about her to ME.* A person who is new in a place where someone else just was is leaned on. In the readers, at the end of a phrase, prominence of *me, him, her, you, us, them*:
+
+| What the place held in the last 30 words | Prominence | Cases |
+| --- | --- | --- |
+| nothing | 0.43 | 9,576 |
+| the same person | 0.58 | 209 |
+| someone else | 0.83 | 211, from 165 readers |
+| someone else, with the same verb | 1.00 | 67 |
+| someone else, and this person was in another place | 0.93 | 57 |
+
+`StudentTurns` remembers who was in which place, by the word that governs it, from one passage to the next. It leans when the place held someone else and either the verb is the same or the person has changed places.
+How it is said is written by hand: the word before gives way (*tə*), and the pitch climbs to a third over the sentence's level and falls. It has been tested on persons only. Whether it holds for names, subjects and days is not known yet.
+
 ## Breath under the consonants
 
 Scott heard "erss" for *Earth*. The sounds asked for were right. The learned melody draws energy as lines between averages, which loses the quick drop into some consonants: before a *th* the original
@@ -144,6 +173,9 @@ goes to about 0 and the lines stopped near 4, on 501 lines held back. `energy-di
 reaches 0.0 against her -0.3, and *k* 1.3 against 0.4 (it was 2.2).
 
 A sound is heard about 5 or 6 steps of 12.5 ms before its place in the durations, in the original as in ours. A measurement that forgets this compares the wrong sounds.
+
+The dips were added step by step onto the lines, and left a corner at each: 11.6 % of steps bent sharply on six lines, against 3.2 % in the original and 6.3 % with no dips. A listener heard flutter. Each step now gives a quarter to either side, which leaves 0.5 %,
+and the bottom of a *th* rises from 0.3 to 0.9.
 
 `voice-rules.txt` is when the voice goes off in t, s, k, th and their like. `StudentDiscovery` found the 25 rules in two seconds from 73,414 sounds: log loss 0.478 to 0.171 on lines it never saw. Alone it changed the sound little.
 
