@@ -251,6 +251,10 @@ function New-KokoroGenerator60x16RunSteps {
         # buffer, after the input slots) instead of the output, and waits before span k until the consumer has taken
         # span k - InputRing (mailbox byte 4, the host's line: consumed span count).
         [switch]$PcmRing,
+        # With the PCM ring: the input buffer holds only the mailbox, the input slots and the PCM slots, and the output
+        # no PCM, so neither buffer grows with the length. The whole field stays with the producer (Layout.InputRing:
+        # FieldBytes, SourceInputOffset); its two noise-seed words go to mailbox byte 64.
+        [switch]$InputRingOnly,
         # Power lifecycle records and context (src/jobs/Kokoro.HmxConvRun.ps1); the defaults emit exactly as before.
         [string[]]$PowerVotes,[ValidateSet('PerVote','Shared')][string]$PowerContext='PerVote')
 
@@ -347,6 +351,7 @@ function New-KokoroGenerator60x16RunSteps {
     }
     # The 128-channel span front's piece: the 256-channel mean tiles of one x tile (ups[0] makes 10 of each).
     $frontPieceTiles=10
+    if($InputRingOnly -and -not $PcmRing){ throw 'The ring-only input needs -PcmRing.' }
     if($PcmRing -and (-not $InputRingMailbox -or $ValidPcmSpans -or $DocumentStream)){ throw 'The PCM ring needs -InputRingMailbox, without -ValidPcmSpans or -DocumentStream.' }
     if($InputRingMailbox -and (-not $InputRing -or $InputRingSelfFeed)){ throw 'The ring mailbox needs -InputRing without -InputRingSelfFeed.' }
     if($InputRing -and -not ($SpanSource -and $WorkspaceWindows -and $SeededNoise)){ throw 'The input ring needs -SpanSource -WorkspaceWindows -SeededNoise.' }
@@ -655,7 +660,7 @@ function New-KokoroGenerator60x16RunSteps {
         if($StopAfterStage -ge 0){throw '-Tail runs only after the whole stage'}
         $tailLayout=Get-KokoroGeneratorTail16Layout -Frames $Frames
         $vtcmBytes=[math]::Max($vtcmBytes,$tailLayout.VtcmBytes); $weightBytes+=172032; $parameterBytes+=16384
-        $pcmOffset=[long]([math]::Ceiling($outputBytes/256)*256); $outputBytes=$pcmOffset+$tailLayout.OutputBytes-256
+        $pcmOffset=[long]([math]::Ceiling($outputBytes/256)*256); $outputBytes=$(if($InputRingOnly){$pcmOffset}else{$pcmOffset+$tailLayout.OutputBytes-256})
     }
     if($front10){ $noiseWeightOffset=$weightBytes; $weightBytes+=6L*2*256*256*7; $frontWeightOffset=$weightBytes; $weightBytes+=196608L*2+10*786432L
         $noiseParameterOffset=$parameterBytes; $parameterBytes+=6*$recordBytes; $frontParameterOffset=$parameterBytes; $parameterBytes+=163840 }
@@ -745,14 +750,20 @@ function New-KokoroGenerator60x16RunSteps {
         $ringXBytes=32768L*[long](($ringReads | ForEach-Object { $_.XEnd-$_.XFirst } | Measure-Object -Maximum).Maximum)
         $ringF0Bytes=[long]([math]::Ceiling(4L*[long](($ringReads | ForEach-Object { $_.F0End-$_.F0First } | Measure-Object -Maximum).Maximum)/128)*128)
         $ringSlotBytes=[long]([math]::Ceiling(($ringXBytes+$ringF0Bytes)/4096)*4096); $ringReg=20
-        $ringMailboxAt=-1L
-        if(-not $InputRingSelfFeed){ $ringAt=[long]([math]::Ceiling(($totalInput+$(if($InputRingMailbox){256}else{0}))/4096)*4096); $totalInput=$ringAt+$InputRing*$ringSlotBytes; if($InputRingMailbox){ $ringMailboxAt=$ringAt-256 } }
+        $ringMailboxAt=-1L; $fieldBytes=$totalInput; $fieldSourceIn=$sourceIn
+        if($InputRingOnly){
+            # The field leaves the input buffer: the mailbox at 0, the slots from 4096. The source finds its seeds, which it
+            # reads at InputOffset + F0Bytes, at mailbox byte 64 (it reads nothing else there in a ring).
+            $ringMailboxAt=0L; $ringAt=4096L; $totalInput=$ringAt+$InputRing*$ringSlotBytes; $sourceIn=64L-$sourceLayout.F0Bytes
+        }
+        elseif(-not $InputRingSelfFeed){ $ringAt=[long]([math]::Ceiling(($totalInput+$(if($InputRingMailbox){256}else{0}))/4096)*4096); $totalInput=$ringAt+$InputRing*$ringSlotBytes; if($InputRingMailbox){ $ringMailboxAt=$ringAt-256 } }
         $pcmRingAt=-1L; $pcmSlotBytes=0L
         if($PcmRing){
             $pcmSlotBytes=[long]([math]::Ceiling((320L*(($spans | ForEach-Object { $_.T1-$_.T0 } | Measure-Object -Maximum).Maximum))/4096)*4096)
             $pcmRingAt=$totalInput; $totalInput+=$InputRing*$pcmSlotBytes
         }
-        $inputRingLayout=[pscustomobject]@{Slots=$InputRing;At=$ringAt;SlotBytes=$ringSlotBytes;XBytes=$ringXBytes;F0Bytes=$ringF0Bytes;SourceInputOffset=$sourceIn;MailboxAt=$ringMailboxAt;PcmAt=$pcmRingAt;PcmSlotBytes=$pcmSlotBytes
+        $inputRingLayout=[pscustomobject]@{Slots=$InputRing;At=$ringAt;SlotBytes=$ringSlotBytes;XBytes=$ringXBytes;F0Bytes=$ringF0Bytes;SourceInputOffset=$fieldSourceIn;MailboxAt=$ringMailboxAt;PcmAt=$pcmRingAt;PcmSlotBytes=$pcmSlotBytes
+            FieldBytes=$(if($InputRingOnly){$fieldBytes}else{0L});FieldSeeds=$(if($InputRingOnly){$fieldSourceIn+$sourceLayout.F0Bytes}else{-1L})
             PcmSpans=@($(if($PcmRing){ foreach($one in $spans){ [pscustomobject]@{T0=$one.T0;T1=$one.T1} } }));Spans=@($ringReads)}
     }
     # Self-feed copies: whole input to span k's slot at a given place, in pieces through VTCM at 0.
