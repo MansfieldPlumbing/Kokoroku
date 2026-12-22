@@ -73,11 +73,11 @@ Deciding takes 4 to 7 ms a sentence as a script. What a word means (animal, pers
 
 Readers also stop where there is no mark: *a theory that nobody questioned | until the war was over*. Over 330,132 runs of words without a mark, 1,126 readers
 hardly ever do it in 6 words or fewer (0.15 times a run), once in about 17 words and 1.7 times in 23. Where depends mostly on the word that follows (*but* 34 %, *and* 27 %,
-*who* 18 %, *when* 15 % of the time, against 3 % anywhere) and on how much is said on each side; after a small word it is rare. `breath-rules.txt` holds this as points that
+*who* 18 %, *when* 15 % of the time, against 3 % anywhere) and on how much is said on each side. The word before counts too: *during*, *the* and *about* need what follows them. `breath-rules.txt` holds this as points that
 add up. A run whose places add up to 0.4 breaths gets one at its best place, and each half is then a run of its own.
 
-On 79 readers left out, that makes as many breaths as they made (4,845 against 4,792). At a chosen place the reader of that line breathes 23 % of the time, and within two words of
-it 32 %. Readers differ, so most of the rest is another good place rather than a wrong one, but that has not been counted. The rest is the middle reader's, 230 to 320 ms by
+On 79 readers left out, that makes as many breaths as they made (4,449 against 4,792). At a chosen place the reader of that line breathes 26 % of the time, and within two words of
+it 34 %. Readers differ, so most of the rest is another good place rather than a wrong one, but that has not been counted. The rest is the middle reader's, 230 to 320 ms by
 the shorter side, and the word before is held 1.34 times its length, as they do, not the 1.8 of the comma tables. The choice is a `StudentCommaChoice` in `Commas` like the others.
 
 What is heard at a rest is the mark and the spaces beside it, so a rule's rest is all three together. When only the mark had it, each rest sounded 100 to 200 ms too long.

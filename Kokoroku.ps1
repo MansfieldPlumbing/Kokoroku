@@ -4818,6 +4818,7 @@ class StudentBreaths {
     [double[]] $After
     [int[]] $Rests
     [System.Collections.Generic.Dictionary[string, double]] $Next = [System.Collections.Generic.Dictionary[string, double]]::new([System.StringComparer]::Ordinal)
+    [System.Collections.Generic.Dictionary[string, double]] $Last = [System.Collections.Generic.Dictionary[string, double]]::new([System.StringComparer]::Ordinal)
     StudentBreaths([string] $text, [string] $digest, [StudentContexts] $words) {
         $this.Digest = $digest; $this.Words = $words; $point = [cultureinfo]::InvariantCulture
         foreach ($line in $text.Split([char]10)) {
@@ -4831,6 +4832,7 @@ class StudentBreaths {
                 'after' { $this.After = $numbers }
                 'rest' { $this.Rests = [int[]]$numbers }
                 'next' { foreach ($word in $part[2].Split(' ')) { $this.Next[$word] = $numbers[0] } }
+                'last' { foreach ($word in $part[2].Split(' ')) { $this.Last[$word] = $numbers[0] } }
                 default { throw "FAIL_BREATH_RULE $line" }
             }
         }
@@ -4838,7 +4840,7 @@ class StudentBreaths {
     # The odds, 0 to 1, that a reader breathes before word i of a run.
     [double] Odds([string[]] $plain, [int] $from, [int] $i, [int] $to) {
         $points = $this.Start + $this.Before[[Math]::Min($i - $from, $this.Before.Length) - 1] + $this.After[[Math]::Min($to - $i, $this.After.Length) - 1]; $more = 0.0
-        if ($this.Next.TryGetValue($plain[$i], [ref]$more)) { $points += $more }; if ($this.Words.Small.Contains($plain[$i - 1])) { $points += $this.Little }
+        if ($this.Next.TryGetValue($plain[$i], [ref]$more)) { $points += $more }; if ($this.Words.Small.Contains($plain[$i - 1])) { $points += $this.Little }; if ($this.Last.TryGetValue($plain[$i - 1], [ref]$more)) { $points += $more }
         return 1 / (1 + [Math]::Exp(-$points))
     }
     [void] Run([string[]] $plain, [int] $from, [int] $to, [System.Collections.Generic.List[StudentCommaChoice]] $made) {

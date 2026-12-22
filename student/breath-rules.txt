@@ -3,33 +3,70 @@
 # Points say how likely a breath is between two words: they add up, and 0 is even odds. A run breathes at its best place when the odds
 # of all its places add up to enough breaths, and then each half is a run of its own.
 # start: the points everywhere. small: the word before is one readers pass over (Small in context-types.txt).
-# before, after: words of the run on each side, 1 to 12 and more. next: the word after the breath.
+# before, after: words of the run on each side, 1 to 12 and more. next: the word after the breath. last: the word before it, which often needs what follows (during, the, about).
 # rest: ms, by words on the shorter side, 1 to 8 and more: the middle reader. hold: the word before, in % of what the tables give it at a comma.
-start | -2.4
-small | -1.4
-before | -1.3 -1.1 -1 -0.8 -0.6 -0.4 -0.3 -0.2 -0.2 -0.1 -0.1 0
-after | -1.1 -1 -0.7 -0.4 -0.3 -0.2 -0.1 -0.1 -0.1 -0.1 0 0
+start | -2
+small | -1.2
+before | -1.2 -1.1 -0.9 -0.8 -0.6 -0.5 -0.3 -0.3 -0.2 -0.1 -0.1 0
+after | -1.2 -1 -0.7 -0.4 -0.3 -0.2 -0.1 -0.1 -0.1 0 0 0
 enough | 0.4
 rest | 230 230 240 260 270 280 300 320
 hold | 74
-next | 2.8 | but
-next | 2.1 | and
-next | 1.7 | or when if until
-next | 1.6 | i which there who
-next | 1.5 | that
-next | 1.4 | they than where even while
-next | 1.3 | she how without
-next | 1.2 | as what just
-next | 1.1 | is are we has then let rather
-next | 1 | he
-next | 0.9 | after
-next | 0.8 | with by would no may under quite
-next | 0.7 | were must took seemed
-next | 0.6 | was so like well might too nothing
-next | 0.5 | in it had for will should never
-next | 0.4 | at some now can came before come these through those between
-next | 0.3 | a not on an could into did made such being
-next | -0.3 | of its
+next | 2.7 | but
+next | 2.3 | though
+next | 2.2 | i'm
+next | 2 | it's
+next | 1.9 | nor
+next | 1.7 | and perhaps except
+next | 1.6 | because whom i'll
+next | 1.5 | i there if till why
+next | 1.4 | they which when who even whether whose
+next | 1.3 | that she or than how let until
+next | 1.2 | what while sir ought since
+next | 1.1 | we then just where god having either
+next | 1 | he as without rather
+next | 0.9 | are no yet
+next | 0.8 | is well during
+next | 0.7 | has never quite brought twenty held
+next | 0.6 | it come these after too take those nothing both does lay looking
+next | 0.5 | by were would so do must should such may took put under each
+next | 0.4 | had with you not one an some like can might once turned gave half
+next | -0.4 | upon
 next | -0.5 | their
-next | -0.6 | his
-next | -0.7 | her
+next | -0.6 | his her little
+next | -0.7 | of
+next | -0.8 | again
+next | -1 | back
+last | -2.9 | during
+last | -2.7 | where bring
+last | -2.6 | against
+last | -2.5 | any until
+last | -2.4 | after shall till making hardly
+last | -2.3 | towards
+last | -2.2 | very may new whom nor able carry
+last | -2.1 | upon every tell gave having there's
+last | -2 | many though didn't whether several across reached won't scarcely wonderful passing social
+last | -1.9 | all never always began close need makes you'll raised doesn't
+last | -1.8 | the must make even young few does toward taking although drew led getting filled single dropped i'd catch touched worked
+last | -1.7 | to they we take same going told find next among looking behind human blue showed pay wait allowed various talked
+last | -1.6 | i as she their before just might let each turned between miss keep i'll since sent either carried tried glad laid wild save sitting tom threw talking we'll you've greatest personal closed drawing pleased cast takes thrown nobody
+last | -1.5 | he when what no into more only such over see how those saw give soon taken within seem try placed beside seeing man's trying shook deal easy what's reach de serve offered
+last | -1.4 | from so there some little than our made came old go seemed quite why whole hundred that's full round near whose along held hear hold suppose thirty neither meet couldn't heavy thou covered leaving wouldn't unless easily golden holding lying dare watched greatly lower
+last | -1.3 | in do these much don't without long get put while nothing under far half knew want twenty cannot large kept ask i've ought strange fifty none beyond comes isn't bear turning uncle add 'you usually saint
+last | -1.2 | of a for or took found ever almost small lay believe leave really wish around pretty ran show nearly except natural greater wasn't father's declared likely caused middle walking sorry finding surely fixed
+last | -1.1 | his not would who like come know went think got because better i'm poor brought sat often big hard red general fine strong green free send merely according running perfectly regard united usual anxious pulled
+last | -1 | had at if could its can great should down being left heard set rather help given became used fell feel sort ready seems caught he's early you're standing low living fair wished giving fast mere spite learn beneath proper remembered
+last | -0.9 | by one two first too it's best 'i less can't sure returned known everything captain walked grew bad whatever stay probably moved pass waiting broken fresh queen simple considered pleasant brown discovered spent knowing lifted carefully opening
+last | -0.8 | and was my were your own through looked look off felt seen anything certain already coming become lost different short followed order live clear received common doing change further longer remained forty piece broke entirely wide simply paid chief quiet knows prepared marry kill believed proved
+last | -0.7 | have this which about has good other well both stood five king call care above sometimes turn wanted john public real thank important perfect terrible mary difficult changed exactly aunt liked fallen expect
+last | -0.6 | on three something once also sir passed dear beautiful met opened true rose certainly else entered lived laughed stone sit follow brother watch died american write ancient
+last | -0.5 | that with be are been most still perhaps open use least second appeared run prince thinking afraid stand english fall peter hours immediately particular gold soft beginning learned wonder remain evidently killed yourself hung cross speaking born determined spread shut sister appear break beat
+last | -0.4 | is now last say asked things father four white done kind high thousand ten lord read reason happy following interest remember necessary ill girls princess especially chance quickly expected slowly desire outside french glass colonel
+last | 0.4 | her himself yet again cried moment thus room answered name together boy nature death deep evening tree indeed church sleep character note nine sharp result distance evil experience opinion purpose thick
+last | 0.5 | but day life called heart morning others itself sight city land law road secret court
+last | 0.6 | it chapter feet therefore manner river truth view bit street action tone
+last | 0.7 | night later foot book spirit government visit palace society
+last | 0.8 | exclaimed ship step length months art silence
+last | 0.9 | up earth saying position
+last | 1.1 | me us
+last | 1.4 | him them
