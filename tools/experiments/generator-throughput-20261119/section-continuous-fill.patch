@@ -1,0 +1,153 @@
+diff --git a/Invoke-HexagonDevelopment.ps1 b/Invoke-HexagonDevelopment.ps1
+index ef8d436..aaca0e2 100644
+--- a/Invoke-HexagonDevelopment.ps1
++++ b/Invoke-HexagonDevelopment.ps1
+@@ -55,6 +55,8 @@ $script:Instructions = @(
+     @{ Op='conv-w2sf';      Pattern='10001011010sssssPP000000000ddddd'; Asm='r{d} = convert_w2sf(r{s})'; Source='PRM p.242' }
+     @{ Op='vload';          Pattern='00101000000sssssPPiiiiii---ddddd'; Rule='VectorOffset'; Asm='v{d} = vmem(r{s}+#{VectorOffset})'; Source='HVX PRM' }
+     @{ Op='vload-post';     Pattern='00101001000sssssPPiiiiii---ddddd'; Rule='VectorPost'; Asm='v{d} = vmem(r{s}++#{VectorPost})'; Source='HVX PRM' }
++    @{ Op='vload-tmp';      Pattern='00101000000sssssPPiiiiii010ddddd'; Rule='VectorOffset'; Asm='v{d}.tmp = vmem(r{s}+#{VectorOffset})'; Source='HVX PRM' }
++    @{ Op='vload-tmp-post'; Pattern='00101001000sssssPPiiiiii010ddddd'; Rule='VectorPost'; Asm='v{d}.tmp = vmem(r{s}++#{VectorPost})'; Source='HVX PRM' }
+     @{ Op='vstore';         Pattern='00101000001sssssPPiiiiii---ttttt'; Rule='VectorOffset'; Asm='vmem(r{s}+#{VectorOffset}) = v{t}'; Source='HVX PRM' }
+     @{ Op='vstore-post';    Pattern='00101001001sssssPPiiiiii---ttttt'; Rule='VectorPost'; Asm='vmem(r{s}++#{VectorPost}) = v{t}'; Source='HVX PRM' }
+     @{ Op='vadd-sf';        Pattern='00011111100tttttPP1sssss110ddddd'; Asm='v{d}.sf = vadd(v{s}.sf,v{t}.sf)'; Source='HVX PRM' }
+diff --git a/src/jobs/Kokoro.Generator60x16Run.ps1 b/src/jobs/Kokoro.Generator60x16Run.ps1
+index cdd27dd..8f3f718 100644
+--- a/src/jobs/Kokoro.Generator60x16Run.ps1
++++ b/src/jobs/Kokoro.Generator60x16Run.ps1
+@@ -188,6 +188,8 @@ function New-KokoroGenerator60x16RunSteps {
+         # The 256-channel main section in blocks of two tiles per HVX thread, so its streamed weights load half as often.
+         # Fixed slots with one carried tile replace its rings, so every block uses the same addresses. Needs -OnePass.
+         [switch]$TallBlocks,
++        # Every fill as one pipeline over 64 row pairs, scheduled by PSC's PacketIssue (Kokoro.AdaInSnakeContinuous.ps1).
++        [switch]$ContinuousFill,
+         # Backward schedule: the controller contact. Each fill reads the controller value v of its tile's position (one
+         # int32 word per tile, v << 16) and applies K = K_base + P_K * v and M = M_base + P_M * v per channel (Q31
+         # multiply, as K * x), with K_base, M_base and S from the stage's supplied AdaIN values as before and P_K, P_M per
+@@ -241,7 +243,7 @@ function New-KokoroGenerator60x16RunSteps {
+         throw 'Runtime frames currently admit complete residual stages only.'
+     }
+     . (Join-Path $PSScriptRoot 'Kokoro.ResBlockRun.ps1')
+-    foreach($file in '../kernels/Kokoro.GeneratorFront16.ps1','Kokoro.GeneratorTail16Run.ps1','../kernels/Kokoro.LeakyRelu16.ps1','../kernels/Kokoro.TailSpectrum16.ps1','../kernels/Kokoro.HmxConvPlanes.ps1','../kernels/Kokoro.PlaneCombine.ps1','../kernels/Kokoro.AdaInMoments16.ps1','../kernels/Kokoro.AdaInTurnsCoefficients.ps1','../kernels/Kokoro.AdaInSnakeTurns.ps1','../kernels/Kokoro.BranchMean16.ps1','../hexagon/Kokoro.DmaCopy.ps1','../kernels/Kokoro.StftWindow16.ps1','../kernels/Kokoro.StftPolar16.ps1','Kokoro.HarmonicStft16Run.ps1','../kernels/Kokoro.HarmonicSource16.ps1','Kokoro.HarmonicSource16Run.ps1','../kernels/Kokoro.HarPhaseMajor16.ps1','../kernels/Kokoro.AdaInLeaky16.ps1','../kernels/Kokoro.Decoder16.ps1','Kokoro.DecoderRun16.ps1') { . (Join-Path $PSScriptRoot $file) }
++    foreach($file in '../kernels/Kokoro.GeneratorFront16.ps1','Kokoro.GeneratorTail16Run.ps1','../kernels/Kokoro.LeakyRelu16.ps1','../kernels/Kokoro.TailSpectrum16.ps1','../kernels/Kokoro.HmxConvPlanes.ps1','../kernels/Kokoro.PlaneCombine.ps1','../kernels/Kokoro.AdaInMoments16.ps1','../kernels/Kokoro.AdaInTurnsCoefficients.ps1','../kernels/Kokoro.AdaInSnakeTurns.ps1','../kernels/Kokoro.AdaInSnakeContinuous.ps1','../kernels/Kokoro.BranchMean16.ps1','../hexagon/Kokoro.DmaCopy.ps1','../kernels/Kokoro.StftWindow16.ps1','../kernels/Kokoro.StftPolar16.ps1','Kokoro.HarmonicStft16Run.ps1','../kernels/Kokoro.HarmonicSource16.ps1','Kokoro.HarmonicSource16Run.ps1','../kernels/Kokoro.HarPhaseMajor16.ps1','../kernels/Kokoro.AdaInLeaky16.ps1','../kernels/Kokoro.Decoder16.ps1','Kokoro.DecoderRun16.ps1') { . (Join-Path $PSScriptRoot $file) }
+     if($Whole){
+         if($StopAfterStage -ge 0 -or $Kernels.Count -ne 3){throw '-Whole runs both whole sections'}
+         $upFramesWhole=[int](($Frames-1)/6); if(6*$upFramesWhole+1 -ne $Frames){throw 'Frames is not 6 m + 1'}
+@@ -2095,7 +2097,8 @@ function New-KokoroGenerator60x16RunSteps {
+     $foldHere=$FoldGroups -and $WeightPlanes -eq 1 -and $sectionSchedule -eq 'Backward' -and $sfx -cnotlike '*_c256'
+     if($foldHere){ foreach($g in $tileStages){ $foldedTables.Add([pscustomobject]@{Offset=[long]$g.RecordOffset+$tablesAt;Rest=[long]$g.RecordOffset+$ratiosAt+1024;Channels=$Channels}) } }
+     $onePassHere=$OnePass -and $WeightPlanes -eq 1 -and $sfx -clike '*_c256'
+-    $bodies.Add(@("body_turns$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -OnePass:$onePassHere -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurns$sfx" -ControllerContact:$ControllerContact -Pipelined))))
++    if($ContinuousFill){ if($ControllerContact){ throw 'The continuous fill has no controller input.' }; $bodies.Add(@("body_turns$sfx",@(New-KokoroAdaInSnakeContinuousSteps -OnePass:$onePassHere -Channels $Channels -LabelPrefix "adainsnaketurns$sfx"))) }
++    else { $bodies.Add(@("body_turns$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -OnePass:$onePassHere -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurns$sfx" -ControllerContact:$ControllerContact -Pipelined)))) }
+     if($AdaInMode -eq 'Constants'){
+         $bodies.Add(@("body_constant$sfx",@(New-KokoroAdaInConstantCoefficientsLoopSteps -Channels $Channels -Turns -LabelPrefix "turnsconstant$sfx")))
+     } else {
+@@ -2140,7 +2143,7 @@ function New-KokoroGenerator60x16RunSteps {
+         }
+         # Fill: source ring tile, conv-input tiles (high, low), K/M/S, count, mirror delta; the input ring is shared by the
+         # branches (stride 0). Combines: planes, target ring tile, record, count, residual source.
+-        if($sectionSchedule -eq 'Backward'){ $bodies.Add(@("body_turns_mirror$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -ControllerContact:$ControllerContact -Pipelined -MirrorDelta (-$ringBytes))))) }
++        if($sectionSchedule -eq 'Backward'){ if($ContinuousFill){ $bodies.Add(@("body_turns_mirror$sfx",@(New-KokoroAdaInSnakeContinuousSteps -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -MirrorDelta (-$ringBytes)))) } else { $bodies.Add(@("body_turns_mirror$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -ControllerContact:$ControllerContact -Pipelined -MirrorDelta (-$ringBytes))))) } }
+         $bodies.Add(@("body_combine_residual_separate$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidualseparate$sfx" -SeparateResidual))))
+         foreach($sharing in @(@('shared',0L),@('branch',$ringBytes))){
+             $bodies.Add((& $branchBodies "body_turnsB_$($sharing[0])$sfx" "body_turns$sfx" @($sharing[1],$fillBytes,$fillBytes,(6L*$kmsBytes),0L,0L)))
+diff --git a/src/kernels/Kokoro.AdaInSnakeContinuous.ps1 b/src/kernels/Kokoro.AdaInSnakeContinuous.ps1
+new file mode 100644
+index 0000000..e19b9b6
+--- /dev/null
++++ b/src/kernels/Kokoro.AdaInSnakeContinuous.ps1
+@@ -0,0 +1,93 @@
++#requires -Version 7.4
++# The fill of Kokoro.AdaInSnakeTurns.ps1 (same arithmetic, layout and arguments) as one continuous pipeline over 64 row
++# pairs: a whole 128-channel tile, or half a 256-channel one. PSC's PacketIssue schedules it. K, M and S come from
++# memory, so the pipeline does not restart when the channel block changes: M and S load once a row pair and are reused,
++# K for both of its uses. Loading all three for every use (8 loads) stalled on VTCM and was no faster than the plain fill. r2 is not used: one output window only.
++#   r0 input, r1 output window, r3 K[C] M[C] S[C], r4 tiles. -OnePass writes out ^ 0x8000; otherwise the rounded high byte.
++$script:ContinuousFillPrograms=@{}
++function Get-KokoroContinuousFillProgram {
++    param([switch]$OnePass,[switch]$Mirror)
++    $key="$OnePass $Mirror"; if($script:ContinuousFillPrograms.ContainsKey($key)){ return $script:ContinuousFillPrograms[$key] }
++    $library=[Reflection.Assembly]::LoadFrom((Join-Path $PSScriptRoot '../../PacketIssue.dll'))
++    [type]$F=$library.GetType('IssueForm',$true);[type]$O=$library.GetType('IssueOperation',$true);[type]$I=$library.GetType('PacketIssue',$true);[type]$R=$library.GetType('IssueReplay',$true)
++    # V73 HVX PRM tables 5-1 and 5-2; vmpy(h,h):<<1:rnd:sat takes one multiply unit (its own page, 178, and the phone). Units: 1 and 2 multiply, 4 shift, 8 permute, 16 load, 32 store.
++    $forms=@{ load=$F::Create('load',3,[int[]]@(17,18,20,24)); loadJoined=$F::Create('load.tmp',3,[int[]]@(16)); store=$F::Create('store',1,[int[]]@(33,34,36,40))
++        multiply=$F::Create('multiply',12,[int[]]@(3)); multiplyOne=$F::Create('multiply.one',12,[int[]]@(1,2)); shift=$F::Create('shift',15,[int[]]@(4)); alu=$F::Create('alu',15,[int[]]@(1,2,4,8)) }
++    foreach($n in 'load','loadJoined','store'){ $forms[$n].Memory=$true } # a packet's only memory operation takes slot 0
++    # operation | form | results | inputs | option
++    $kernel=@(
++        'x|load|x||0','S0|load|S||5','M0|load|M||3','K0|load|K0||1','K1|load|K1||2',
++        'vxor|alu|a|x bias|','vshuffe-h|alu|b|a|same','vmpyo-w-h-rnd|multiply|p0|K0 b|','vmpyo-w-h-rnd|multiply|p1|K1 a|','vadd-w|alu|q0|p0 M|','vadd-w|alu|q1|p1 M|',
++        'phase-pack|shift|f|q1 q0|','vabs-h-sat|alu|g|f|','vsub-h|alu|g3|g one|','vadd-h|alu|u|g3|same','vmpy-h-rnd-sat|multiplyOne|z|u|same',
++        'vmpy-h-rnd-sat|multiplyOne|s4|h4 z|','vadd-h|alu|t4|s4 h3|','vmpy-h-rnd-sat|multiplyOne|s3|t4 z|','vadd-h|alu|t3|s3 h2|','vmpy-h-rnd-sat|multiplyOne|s2|t3 z|','vadd-h|alu|t2|s2 h1|',
++        'vmpy-h-rnd-sat|multiplyOne|s1|t2 z|','vadd-h|alu|t1|s1 h0|','vmpy-h-rnd-sat|multiplyOne|s0|t1 u|','vadd-h-sat|alu|c0|s0 one|','vmpy-ww-h-h|multiply|w0 w1|c0 turn|pair',
++        'vasr-w-acc|shift|o0|q0 w0|acc','vasr-w-acc|shift|o1|q1 w1|acc','vmpye-w-uh|multiply|m0|o0 S|','vmpyo-acc-w-h-rnd-sat-shift|multiply|n0|m0 o0 S|acc',
++        'vmpye-w-uh|multiply|m1|o1 S|','vmpyo-acc-w-h-rnd-sat-shift|multiply|n1|m1 o1 S|acc','vsat-h-w|alu|r|n1 n0|')
++    if($OnePass){ $kernel+='vxor|alu|y|r bias|' } else { $kernel+='vadd-h-sat|alu|r1|r round|','vand|alu|y1|r1 mask|','vxor|alu|y|y1 bias|' }
++    $kernel+='out|store||y|9'; if($Mirror){ $kernel+='guard|store||y|10' }
++    $constants=@('bias','one','h0','h1','h2','h3','h4','turn'); if(-not $OnePass){ $constants+='mask','round' }
++    $ids=[Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal); foreach($n in $constants){ $ids.Add($n,$ids.Count) }
++    $ops=[Array]::CreateInstance($O,$kernel.Count); $info=@()
++    for($n=0;$n -lt $kernel.Count;$n++){
++        $part=$kernel[$n].Split('|'); $op=$O::new(); $op.Name="$($part[0])"; $op.Form=$forms[$part[1]]
++        $writes=@($part[2].Split(' ',[StringSplitOptions]::RemoveEmptyEntries)); foreach($w in $writes){ $ids.Add($w,$ids.Count) }
++        $op.Writes=[int[]]@($writes | ForEach-Object { $ids[$_] }); $op.Reads=[int[]]@($part[3].Split(' ',[StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { $ids[$_] })
++        $op.Gaps=[int[]]::new($op.Reads.Length); if($part[1] -in 'multiply','multiplyOne','shift'){ [Array]::Fill($op.Gaps,1) }
++        if($part[4] -eq 'pair'){ $op.Pair=$true } elseif($part[4] -eq 'acc'){ $op.Accumulate=0; $op.Gaps[0]=0 }
++        elseif($part[1] -in 'load','store'){ $op.Stream=[int]$part[4]; $op.Store=$part[1] -eq 'store'; if(-not $op.Store){ $op.Joined=$forms.loadJoined } }
++        $ops.SetValue($op,$n); $info+=,@($part[0],$part[1],$part[4])
++    }
++    $fixed=[int[]]::new($ids.Count); [Array]::Fill($fixed,-1); for($n=0;$n -lt $constants.Count;$n++){ $fixed[$n]=$n }
++    $schedule=$I::Pipeline($ops,$ids.Count,4,32,$fixed,1500,20); if($null -eq $schedule){ throw 'The continuous fill has no schedule.' }
++    $program=$I::Expand($ops,$schedule,64,4); $check=$R::Check($ops,$ids.Count,$fixed,$program,64,4,32)
++    if($check.ShortGaps){ throw 'The continuous fill reads a result early.' }
++    # Body packets repeat; their iterations advance by the unroll factor each time round.
++    $packets=[Collections.Generic.List[object]]::new()
++    foreach($p in $program.Lead){ $packets.Add(@{Members=$p;Shift=0}) }
++    for($n=0;$n -lt $program.Repeat;$n++){ foreach($p in $program.Body){ $packets.Add(@{Members=$p;Shift=($n*$schedule.Unroll)}) } }
++    foreach($p in $program.Tail){ $packets.Add(@{Members=$p;Shift=0}) }
++    $result=@{Info=$info;Constants=$constants;Packets=$packets;Interval=$schedule.Interval;Count=$check.Packets}
++    $script:ContinuousFillPrograms[$key]=$result; $result
++}
++function New-KokoroAdaInSnakeContinuousSteps {
++    param([ValidateSet(128,256)][int]$Channels=128,[string]$LabelPrefix='adainsnakecontinuous',[long]$MirrorDelta=0,[switch]$OnePass)
++    $program=Get-KokoroContinuousFillProgram -OnePass:$OnePass -Mirror:($MirrorDelta -ne 0)
++    $s=[Collections.Generic.List[hashtable]]::new()
++    $imm={ param([int]$r,[long]$v) $u=[long]([uint32]($v -band 0xffffffffL)); $s.Add(@{Op='lo';x=$r;i=($u -band 65535)}); $s.Add(@{Op='hi';x=$r;i=($u -shr 16)}) }
++    $half={ param([int]$h) [long](($h -band 0xffff) -bor (($h -band 0xffff) -shl 16)) }
++    $q14=foreach($k in 1..5){ $f=1.0; for($i=1;$i -le 2*$k-1;$i++){ $f*=$i }; [int][math]::Round([math]::Pow(-1,$k-1)*[math]::Pow([math]::PI/2,2*$k-1)/$f*16384) }
++    $value=@{bias=0x80008000L;mask=0xFF00FF00L;one=(& $half 16384);turn=(& $half 10430);round=(& $half 128)}; for($k=0;$k -lt 5;$k++){ $value["h$k"]=& $half $q14[$k] }
++    for($n=0;$n -lt $program.Constants.Count;$n++){ & $imm 13 $value[$program.Constants[$n]]; $s.Add(@{Op='vsplat';d=$n;s=13}) }
++    # 22-bit turns: r7 the phase shift, r9 the cosine shift. r8, r10, r11 the block's K, M, S; r12 blocks of 64 left.
++    $s.Add(@{Op='imm';d=7;i=6}); $s.Add(@{Op='imm';d=9;i=8})
++    if($MirrorDelta){ & $imm 2 $MirrorDelta; $s.Add(@{Op='add';d=2;s=2;t=1}) }
++    $s.Add(@{Op='label';Name="${LabelPrefix}_tile"})
++    $s.Add(@{Op='addi';d=8;s=3;i=0}); $s.Add(@{Op='addi';d=10;s=3;i=(4*$Channels)}); $s.Add(@{Op='addi';d=11;s=3;i=(8*$Channels)})
++    if($Channels -eq 256){ $s.Add(@{Op='imm';d=12;i=2}); $s.Add(@{Op='label';Name="${LabelPrefix}_half"}) }
++    foreach($packet in $program.Packets){
++        $members=@($packet.Members); if(-not $members.Count){ $s.Add(@{Op='addi';d=13;s=13;i=0}); continue }
++        for($m=0;$m -lt $members.Count;$m++){
++            $x=$members[$m]; $op,$form,$option=$program.Info[$x.Operation]; $at=128*[int][math]::Floor(($x.Iteration+$packet.Shift)/16)
++            $step=switch -CaseSensitive -Regex ($op){
++                '^x$' { @{Op=$(if($x.Joined){'vload-tmp-post'}else{'vload-post'});d=$x.Writes[0];s=0;i=1}; break }
++                '^[KMS]\d$' { @{Op=$(if($x.Joined){'vload-tmp'}else{'vload'});d=$x.Writes[0];s=@{K=8;M=10;S=11}[$op.Substring(0,1)];Offset=$at}; break }
++                '^out$' { @{Op='vstore-post';s=1;t=$x.Reads[0];i=1}; break }
++                '^guard$' { @{Op='vstore-post';s=2;t=$x.Reads[0];i=1}; break }
++                '^vabs-h-sat$' { @{Op=$op;d=$x.Writes[0];s=$x.Reads[0]}; break }
++                '^phase-pack$' { @{Op=$op;d=$x.Writes[0];s=$x.Reads[0];t=$x.Reads[1];r=7}; break }
++                '^vasr-w-acc$' { @{Op=$op;d=$x.Writes[0];s=$x.Reads[1];t=9}; break }
++                'acc-w-h' { @{Op=$op;d=$x.Writes[0];s=$x.Reads[1];t=$x.Reads[2]}; break }
++                default { @{Op=$op;d=$x.Writes[0];s=$x.Reads[0];t=$(if($option -eq 'same'){$x.Reads[0]}else{$x.Reads[1]})} }
++            }
++            if($m -lt $members.Count-1){ $step.Pack=1 } else { $step.Pack=0 }
++            $s.Add($step)
++        }
++    }
++    if($Channels -eq 256){
++        foreach($r in 8,10,11){ $s.Add(@{Op='addi';d=$r;s=$r;i=512}) }
++        $s.Add(@{Op='addi';d=12;s=12;i=-1}); $s.Add(@{Op='imm';d=14;i=0}); $s.Add(@{Op='gtu';d=0;s=12;t=14}); $s.Add(@{Op='jump-p';u=0;Label="${LabelPrefix}_half"})
++    }
++    $s.Add(@{Op='addi';d=4;s=4;i=-1}); $s.Add(@{Op='imm';d=14;i=0}); $s.Add(@{Op='gtu';d=0;s=4;t=14}); $s.Add(@{Op='jump-p';u=0;Label="${LabelPrefix}_tile"})
++    $s.Add(@{Op='return'})
++    $s.ToArray()
++}
