@@ -1,0 +1,6 @@
+# Lists the context types need. See student/ContextTypes.md.
+# Small: words that readers lean on least when another word follows, middle prominence at most 0.45 over 149,000 sentences of the Helsinki
+# Prosody Corpus (Helsinki-NLP/prosody, CC BY 4.0).
+# Reports: verbs that open the phrase naming a speaker in 14 novels of the Project Dialogism Novel Corpus. Facts counted there, none of its text.
+Small: a am an and are as at be been but by can could did for from had has have he her him his if in into is it its me my of on our she should than that the their them they through to under up us was we were when which who will with would you your
+Reports: acquiesced added admitted agreed announced answered asked assented asserted assured bawled began breathed called chuckled conceded concluded confessed continued corrected cried declared demanded echoed ejaculated exclaimed explained faltered flashed gasped groaned growled grumbled hazarded implored inquired insisted interposed interrupted laughed moaned mourned mumbled murmured muttered observed persisted pleaded promised protested pursued queried reflected rejoined remarked remonstrated repeated replied responded resumed retorted returned roared said screamed shouted sighed smiled snapped sneered sniffed sobbed stammered suggested supplied thought thundered urged whispered

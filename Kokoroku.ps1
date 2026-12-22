@@ -4599,12 +4599,128 @@ function Open-StudentPhrases($Frontend, [type] $Lexicon) {
     $copy = $Frontend.PSObject.Copy(); $copy.Pronounce = [Func[string, object]]$pronounce; $copy
 }
 
+# What stands around a word, and what that makes of it. The same word is said another way when it ends a phrase, reports who spoke,
+# or was said a moment ago. A word carries any number of these, one bit each, so a text is a column of numbers that can be counted,
+# compared and turned. How each is said is not here: it was learned, and is in student/context-types.csv with its evidence.
+[Flags()] enum StudentContext {
+    None = 0
+    Opens = 1             # first word of a sentence
+    Resumes = 2           # first word after a mark inside one
+    BeforeComma = 4
+    BeforeBreak = 8       # a dash, colon or semicolon follows
+    BeforeStop = 16
+    BeforeCry = 32
+    BeforeAsk = 64
+    LeadsOut = 128        # ends a quotation that runs on into who said it
+    Reports = 256         # said, asked: the word that says someone spoke
+    Speaker = 512         # the rest of that phrase: Lt. Paris, he, softly
+    Small = 1024          # a word readers pass over when another follows: the, of, can
+    Given = 2048          # said already a moment ago
+    Alone = 4096          # the only word of its sentence
+    Quoted = 8192
+    Raised = 16384        # written to stand out: GET OUT
+    BeforeLast = 32768    # one word before a mark
+}
+class StudentContexts {
+    [System.Collections.Generic.HashSet[string]] $Small
+    [System.Collections.Generic.HashSet[string]] $Verbs
+    StudentContexts([string[]] $small, [string[]] $verbs) {
+        $this.Small = [System.Collections.Generic.HashSet[string]]::new($small, [System.StringComparer]::Ordinal)
+        $this.Verbs = [System.Collections.Generic.HashSet[string]]::new($verbs, [System.StringComparer]::Ordinal)
+    }
+    static [string] Plain([string] $word) {
+        [string] $w = $word.Replace([char]0x2019, [char]39).ToLowerInvariant()
+        if ($w.Length -gt 3 -and $w.EndsWith("'s", [System.StringComparison]::Ordinal)) { $w = $w.Substring(0, $w.Length - 2) }
+        elseif ($w.Length -gt 3 -and $w.EndsWith('s', [System.StringComparison]::Ordinal) -and !$w.EndsWith('ss', [System.StringComparison]::Ordinal)) { $w = $w.Substring(0, $w.Length - 1) }
+        return $w
+    }
+    # Gaps[i] is what is written between word i - 1 and word i, with the marks before the first and after the last. A word is final once
+    # the marks after the next one, or the end of the phrase that may name a speaker, have been read: six words at most.
+    [int[]] Find([string[]] $words, [string[]] $gaps) {
+        [int] $count = $words.Length
+        [int[]] $found = [int[]]::new($count)
+        [bool] $inside = $false
+        [bool] $closed = $false
+        [System.Collections.Generic.Dictionary[string, int]] $said = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal)
+        for ([int] $i = 0; $i -le $count; $i++) {
+            [string] $gap = $gaps[$i]
+            [bool] $was = $inside
+            [int] $mark = 0
+            for ([int] $c = 0; $c -lt $gap.Length; $c++) {
+                [int] $x = [int]$gap[$c]
+                if ($x -eq 0x201C -or ($x -eq 34 -and !$inside)) { $inside = $true }
+                elseif ($x -eq 0x201D -or $x -eq 34) { $inside = $false }
+                elseif ($x -eq 44) { if ($mark -eq 0) { $mark = 4 } }
+                elseif ($x -eq 58 -or $x -eq 59 -or $x -eq 0x2014 -or ($x -eq 45 -and $gap.Length -gt 1)) { if ($mark -lt 8) { $mark = 8 } }
+                elseif ($x -eq 46 -or $x -eq 0x2026) { if ($mark -lt 16) { $mark = 16 } }
+                elseif ($x -eq 33) { if ($mark -lt 32) { $mark = 32 } }
+                elseif ($x -eq 63) { $mark = 64 }
+            }
+            if ($i -eq $count -and $mark -lt 16) { $mark = 16 }
+            [bool] $tag = $false
+            # A quotation that closes on anything but a full stop may run on into who said it.
+            if ($i -gt 0 -and $i -lt $count -and $was -and $gap.IndexOfAny([char[]]@([char]34, [char]0x201D)) -ge 0 -and ($mark -eq 4 -or $mark -eq 32 -or $mark -eq 64)) {
+                [int] $end = $i
+                while ($end + 1 -lt $count -and $gaps[$end + 1].Trim().Length -eq 0) { $end++ }
+                [int] $verb = -1
+                for ([int] $k = $i; $k -le $end -and $k -lt $i + 6; $k++) { if ($this.Verbs.Contains($words[$k].ToLowerInvariant())) { $verb = $k; break } }
+                [bool] $low = [char]::IsLower($words[$i][0])
+                if ($verb -ge 0 -and ($mark -eq 4 -or $low -or ($verb -gt $i -and $verb -eq $end))) {
+                    $tag = $true
+                    $found[$i - 1] = $found[$i - 1] -bor 128
+                    $found[$verb] = $found[$verb] -bor 256
+                    for ([int] $k = $i; $k -le $end -and $k -le $verb + 4; $k++) { if ($k -ne $verb) { $found[$k] = $found[$k] -bor 512 } }
+                }
+            }
+            if ($i -gt 0 -and $mark -gt 0) {
+                $found[$i - 1] = $found[$i - 1] -bor $mark
+                if ($i -gt 1 -and ($found[$i - 1] -band 3) -eq 0) { $found[$i - 2] = $found[$i - 2] -bor 32768 }
+                if ($mark -ge 16 -and ($found[$i - 1] -band 1) -ne 0) { $found[$i - 1] = $found[$i - 1] -bor 4096 }
+            }
+            if ($i -eq $count) { break }
+            if ($i -eq 0 -or ($mark -ge 16 -and !$tag)) { $found[$i] = $found[$i] -bor 1 }
+            elseif ($mark -gt 0 -or $was -ne $inside) { $found[$i] = $found[$i] -bor 2 }
+            if ($inside) { $found[$i] = $found[$i] -bor 8192 }
+            [string] $word = $words[$i]
+            [string] $lower = $word.Replace([char]0x2019, [char]39).ToLowerInvariant()
+            if ($this.Small.Contains($lower)) { $found[$i] = $found[$i] -bor 1024 }
+            else {
+                [string] $plain = [StudentContexts]::Plain($word)
+                [int] $last = 0
+                if ($said.TryGetValue($plain, [ref]$last) -and $i - $last -le 40) { $found[$i] = $found[$i] -bor 2048 }
+                $said[$plain] = $i
+            }
+            if ($word.Length -gt 1 -and [string]::Equals($word, $word.ToUpperInvariant(), [System.StringComparison]::Ordinal) -and ![string]::Equals($word, $lower, [System.StringComparison]::Ordinal)) { $found[$i] = $found[$i] -bor 16384 }
+        }
+        return $found
+    }
+}
+
+# The words that need a list: small ones and those that name a speaker. Each line is a kind and its words.
+function Open-StudentContexts([string] $Text) {
+    $lists = @{}; foreach ($line in $Text.Split("`n")) { $line = $line.Trim(); if ($line -and !$line.StartsWith('#')) { $at = $line.IndexOf(':'); $lists[$line.Substring(0, $at)] = $line.Substring($at + 1).Trim().Split(' ') } }
+    [StudentContexts]::new($lists.Small, $lists.Reports)
+}
+# The contexts of what the front end read: its words as they were written, where each one's sounds are, and its types.
+function Find-StudentContexts([StudentContexts] $Contexts, $Read) {
+    $phones = [string]$Read.KokoroPhones; $text = [string]$Read.Written; $words = [Collections.Generic.List[string]]::new(); $gaps = [Collections.Generic.List[string]]::new(); $from = [Collections.Generic.List[int]]::new(); $to = [Collections.Generic.List[int]]::new(); $at = 0
+    foreach ($t in $Read.Tokens) {
+        if (!$t.Pron -or [string]$t.Word -cnotmatch '[\p{L}\p{N}]') { continue }
+        $a = [Math]::Max($at, $t.EmissionStart); $gaps.Add($phones.Substring($at, $a - $at)); $at = [Math]::Max($a, $t.EmissionEnd); $from.Add($a); $to.Add($at - 1)
+        $words.Add($t.SourceStart -ge 0 -and $t.SourceEnd -gt $t.SourceStart -and $t.SourceEnd -le $text.Length ? $text.Substring($t.SourceStart, $t.SourceEnd - $t.SourceStart) : [string]$t.Word)
+    }
+    $gaps.Add($phones.Substring([Math]::Min($at, $phones.Length)))
+    [pscustomobject]@{ Words = $words.ToArray(); From = $from.ToArray(); To = $to.ToArray(); Types = $Contexts.Find($words.ToArray(), $gaps.ToArray()) }
+}
+
 # How long the voice rests between words, in ticks of 25 ms, where its timing tables are too short. They were learned from single
 # sentences, so they pass over the end of one inside a passage. A turn between speakers rests longest. Phones is what the front
 # end asked for, one symbol for each spoken one, so a dash still counts as a dash here. The rest goes on the mark that asks for
 # it, which is quiet. The space before a word is not: the voice is already on its way into that word, and time put there holds
 # the start of it. StudentHesitation does that on purpose.
-function Set-StudentRests([string] $Phones, [int[]] $Durations) {
+# A quotation that runs on into who said it is one phrase with it, so there the voice only takes a breath. Among 2,700 such places in
+# LibriTTS-R readers pause 30 to 90 ms after a comma and 130 to 180 ms after ! or ? (the middle one), against 190 to 330 ms elsewhere.
+function Set-StudentRests([string] $Phones, [int[]] $Durations, $Contexts) {
     $marks = " .,!?;:$([char]34)$([char]0x201C)$([char]0x201D)$([char]0x2014)$([char]0x2026)()"; $i = 0
     while ($i -lt $Phones.Length) {
         if ($marks.IndexOf($Phones[$i]) -lt 0) { $i++; continue }
@@ -4613,6 +4729,9 @@ function Set-StudentRests([string] $Phones, [int[]] $Durations) {
             $c = [int]$Phones[$j]; $asks = 1; if ($c -in 33, 46, 63) { $end = $true; $asks = 4 } elseif ($c -in 34, 0x201C, 0x201D) { $quote = $true } elseif ($c -in 0x2014, 0x2026, 58, 59) { $break = $true; $asks = 3 } elseif ($c -eq 44) { $asks = 2 } elseif ($c -eq 32) { $asks = 0 }
             $rest += $Durations[$j + 1]; if ($asks -gt $rank) { $at = $j; $rank = $asks }; $j++
         }
+        if ($Contexts) { $w = [Array]::IndexOf($Contexts.To, $i - 1); if ($w -ge 0 -and ($Contexts.Types[$w] -band 128)) {
+            $most = $end ? 6 : 4; while ($rest -gt $most) { $big = $i; for ($k = $i; $k -lt $j; $k++) { if ($Durations[$k + 1] -gt $Durations[$big + 1]) { $big = $k } }; if ($Durations[$big + 1] -le 1) { break }; $Durations[$big + 1]--; $rest-- }; $i = $j; continue
+        } }
         $least = $end ? ($quote ? 26 : 18) : $break ? 12 : $quote ? 10 : 0
         if ($i -gt 0 -and $j -lt $Phones.Length -and $rest -lt $least) { $Durations[$at + 1] += $least - $rest }
         $i = $j
@@ -5532,11 +5651,12 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     if ($weak -lt 0) { throw "FAIL_INSUFFICIENT_DATA at token $(-1 - $weak) (symbol $($phones[-2 - $weak]))" }; [Array]::Resize[int]([ref]$unsupported, $weak)
 
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
+    $contexts = $null
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
-    elseif ($ours) { $table = Use-KokorokuPart $System "Timing:$($choose.Timing)" { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { Set-StudentRests ([string]$read.KokoroPhones) $durations } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    elseif ($ours) { $table = Use-KokorokuPart $System "Timing:$($choose.Timing)" { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts (Use-KokorokuPart $System 'Contexts' { Open-StudentContexts ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'ContextTypes'))) }) $read; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { Set-StudentTurnTime $questions $phones $durations }
     if ($Hesitations) { Set-StudentHesitations $Hesitations.Asked $Hesitations.Kinds $read $durations $Hesitations.Seen }; & $lap 'Timing'
-    if ($Measure) { return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations } }
+    if ($Measure) { return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; Contexts = $contexts } }
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
     else {
         $curves = $kernel::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }
@@ -5550,7 +5670,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
         elseif ($choose.Field -ceq 'Split') { $field = $split.Kernel::Play($tokens, $durations, $split.Kernel::Add($rows, $factors, $split.Rows), $pitch, $energy, $split.Steady, $split.Columns) }
         else { $field = $kernel::Predict($tokens, $durations, $kernel::Encode($rows, $factors, $model.Coefficients), $pitch, $energy, $model.Mean, $model.Scale, $model.Bias, $model.Indices, $model.Weights) }
     & $lap 'Field'
-    [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; F0 = $pitch; N = $energy; Field = $field; Style = $style; Unsupported = $unsupported; Questions = $questions }
+    [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; F0 = $pitch; N = $energy; Field = $field; Style = $style; Unsupported = $unsupported; Questions = $questions; Contexts = $contexts }
 }
 
 # Text to speech with everything that was decided on the way. Without Sound it stops before the generator.
@@ -5579,7 +5699,7 @@ function Invoke-KokorokuSpeech($System, [string] $Text, [bool] $Sound = $true, $
     $hash = { param($v) if ($null -ne $v) { $b = [byte[]]::new(4 * $v.Length); [Buffer]::BlockCopy($v, 0, $b, 0, $b.Length); [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b)) } }
     [pscustomobject]@{
         PSTypeName = 'Kokoroku.Speech'; Text = $Text; Phones = ($pieces.Phones -join ' '); Words = @(@($pieces).ForEach({ & $have $_ 'Words' })); Pronunciations = $said.ToArray(); Numbers = @(@($pieces).ForEach({ & $have $_ 'Numbers' }))
-        Gestures = @(if ($made.PSObject.Properties['Gestures']) { $made.Gestures }); Hesitations = @(if ($hesitations) { $hesitations.Asked }); Questions = @(@($pieces).ForEach({ $_.Questions })); Timing = $timing.ToArray(); Pitch = $made.F0; Energy = [float[]]@(@($pieces).ForEach({ $_.N })); Field = $made.Field; Style = $made.Style; Audio = $audio; Seconds = $made.F0.Length / 80
+        Gestures = @(if ($made.PSObject.Properties['Gestures']) { $made.Gestures }); Hesitations = @(if ($hesitations) { $hesitations.Asked }); Questions = @(@($pieces).ForEach({ $_.Questions })); Contexts = @(@($pieces).ForEach({ $_.Contexts })); Timing = $timing.ToArray(); Pitch = $made.F0; Energy = [float[]]@(@($pieces).ForEach({ $_.N })); Field = $made.Field; Style = $made.Style; Audio = $audio; Seconds = $made.F0.Length / 80
         Status = ($pieces | Measure-Object { $_.Unsupported.Length } -Sum).Sum ? 'PROVISIONAL_CONTEXT_BACKOFF' : 'PROVISIONAL_SUPPORTED'; Milliseconds = $clock
         Provenance = [pscustomobject]@{ Text = $Text; Hesitations = @(if ($hesitations) { $hesitations.Asked | Select-Object Kind, Word, Nth, Amount }); Composition = [ordered]@{} + $System.Composition; Source = $System.SourceSHA256; Package = $System.Manifest.Resources.Package.SHA256; Field = & $hash $made.Field; Audio = & $hash $audio }
     }
