@@ -197,7 +197,9 @@ The fifth-thread rows charge 0.1 µs per handover and slow the vector work by 3%
   asking for more units than exist. Production packets do not all meet that rule.
 - **The gain survives only if the loop does not restart.** A pipeline of 14 packets takes about 40 packets to start and drain.
   Spread over 16 row pairs, that uses up the whole gain. Reading the channel constants from memory as temporary operands
-  would let one loop run through all four channel blocks: about 14.7 packets a row pair.
+  would let one loop run through all four channel blocks. PSC's scheduler fits this kernel that way (42 operations, a row
+  pair every 14 packets), and its independent replay agrees: 16.6 packets a row pair over 16, **14.7 over a tile's 64**, no
+  oversubscribed packet and no early read. No such library has been built or run.
 - **Worth about 2.7 ms in the lockstep parts,** by the same model, if the cycles per packet hold.
 
 **Order of work:** the fill first, since it helps either way and needs no new threads or VTCM. Then the fifth thread, if the
