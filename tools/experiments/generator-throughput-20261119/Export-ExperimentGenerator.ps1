@@ -16,6 +16,9 @@ param(
     [switch]$FoldGroups,
     # The section-tall-blocks variant (its checkout must carry that patch). Needs -OnePass; that patch also carries -Brigade.
     [switch]$TallBlocks,
+    # The section-continuous-fill variant (its checkout must carry that patch). It loads PacketIssue.dll from the checkout's
+    # root: PSC's IssueForm, IssueOperation, PacketIssue and IssueReplay, compiled by PSC at 50cda93 or later.
+    [switch]$ContinuousFill,
     # Give up a lockstep wait after this long, instead of never (0).
     [ValidateRange(0,60000)][int]$SpinLimitMs = 0
 )
@@ -48,6 +51,7 @@ if ($Brigade) { $options.Brigade = $true }
 if ($OnePass) { $options.OnePass = $true }
 if ($FoldGroups) { $options.FoldGroups = $true }
 if ($TallBlocks) { $options.TallBlocks = $true }
+if ($ContinuousFill) { $options.ContinuousFill = $true }
 if ($SpinLimitMs) { $options.SpinLimitMs = $SpinLimitMs }
 if ($ValidPcmSpans) { $options.ValidPcmSpans = $true }
 if ($DocumentStream) { $options.DocumentStream = $true }

@@ -273,6 +273,35 @@ A second pass with other counters gave 1-thread figures 3 to 6 cycles lower for 
 - **A packet costs about 2 cycles on its thread, plus stalls** (inferred from these rows). The counters leave 2 to 4 cycles a
   row pair unexplained.
 
+## Loading the constants once: 4.1 ms a window, 2026-12-22
+
+The eight constant loads a row pair read only three vectors: K twice, M twice, S four times. Two versions that load less,
+in the same test (range over two passes with different counters):
+
+| Fill | HVX packets | Constant loads | 2 threads | 4 threads |
+| --- | ---: | ---: | ---: | ---: |
+| today's | 15.2 | 0 | 36.3 to 36.4 | 37.1 to 37.4 |
+| 12-packet, above | 12.6 | 8 | 35.9 | 37.9 to 39.6 |
+| **M and S loaded once a row pair** | 12.7 | 4 | 27.3 to 27.7 | 29.3 to 29.7 |
+| the same, S in registers | 12.7 | 3 | 27.1 to 27.3 | 28.9 to 29.5 |
+| M and S in registers, K loaded once | 13.7 | 1 | 29.2 | 29.8 to 30.2 |
+| all three in registers | 14.7 | 0 | 31.3 to 31.5 | 31.8 |
+
+`section-continuous-fill` (parent `section-tall-blocks`, `-ContinuousFill`) is the third row. By itself on the phone every
+byte equals today's fill, 128 and 256 channels, nothing written outside its tile. In the generator (8-tile blocks, timing
+profile, 1-second wait limit, 9 runs a row, every run's PCM `44064819`):
+
+| Order | Fill | Median region |
+| --- | --- | ---: |
+| 1 | continuous | **77.02 ms** |
+| 2 | today's | 81.41 ms |
+| 3 | today's | 80.49 ms |
+| 4 | continuous | **76.69 ms** |
+
+In the last run of each, a thread's fill work fell from about 20.4 to 16.9 ms. The measured libraries carry the wait limit; the
+patch on this chain builds the same library as the study copy without it. It needs `PacketIssue.dll`, compiled by PSC
+(`50cda93` or later), in the checkout's root. Off by default. Not run: the story chapter and the never-ending stream.
+
 ## Two halfword multiplies fit in one packet, 2026-12-21
 
 `vmpy(Vu.h,Vv.h):<<1:rnd:sat` takes one multiply unit on this phone, not two. The V73 HVX manual disagrees with itself:
@@ -295,6 +324,6 @@ inside a kernel is not covered.
 
 ## Next
 
-- **256-channel section:** the 8-tile blocks in the document stream, then the story chapter end to end.
-- **128-channel sections:** a 12 to 13-packet fill that keeps its constants in registers. Then one thread for HMX and one for weight copies, with the four HVX
+- **256-channel section:** the 8-tile blocks and the continuous fill in the document stream, then the story chapter end to end.
+- **128-channel sections:** one thread for HMX and one for weight copies, with the four HVX
   threads each taking the oldest ready job. VTCM for five or six tiles in flight comes first.

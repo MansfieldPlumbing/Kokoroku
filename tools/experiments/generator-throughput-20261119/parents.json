@@ -41,5 +41,6 @@
   "section-pipelined-fill": "emitter-latency-model",
   "section-one-pass-planes": "section-pipelined-fill",
   "section-constant-group": "section-one-pass-planes",
-  "section-tall-blocks": "section-constant-group"
+  "section-tall-blocks": "section-constant-group",
+  "section-continuous-fill": "section-tall-blocks"
 }
