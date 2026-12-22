@@ -498,8 +498,10 @@ try {
     }
     if (!$kv.GeneratorAssembly) { $tbl = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'tables.bin')) }
     $inputBytes = if ($kv.InputBytes) { [long]$kv.InputBytes } else { $tiles * 8192L }
-    if ($act.Length -ne $inputBytes -and $act.Length -ne $validPcmOffset) { throw 'Input length' }
-    $invokeAct = if ($validPcmOffset -ge 0) { , [byte[]]::new($inputBytes) } else { , $act }
+    # A ring-only input (RingFieldSeeds): the fixture is the whole field, which stays with the feeder.
+    $ringField = $kv.ContainsKey('RingFieldSeeds') -and [long]$kv.RingFieldSeeds -ge 0
+    if (!$ringField -and $act.Length -ne $inputBytes -and $act.Length -ne $validPcmOffset) { throw 'Input length' }
+    $invokeAct = if ($validPcmOffset -ge 0 -or $ringField) { , [byte[]]::new($inputBytes) } else { , $act }
     $config = [BitConverter]::GetBytes([uint32]$tiles)
     $resident = $kv.ContainsKey('ResidentPayloads')
     $mappingMs = 0.0
@@ -667,6 +669,7 @@ try {
         if ($ringFeed) {
             # Fresh mailbox and slots each run, then the feeder starts before the call.
             $Marshal::Copy($ringClear, 0, [IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox), $ringClear.Length)
+            if ($ringField) { $Marshal::Copy($act, [int]$kv.RingFieldSeeds, [IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox + 64), 8) }
             $ringShell = [powershell]::Create(); $ringShell.Runspace = $ringSpace
             $null = $ringShell.AddScript($ringFeeder).AddArgument($ringInput.Pointer).AddArgument($act).AddArgument([int]$kv.RingSlots).AddArgument([long]$kv.RingAt).AddArgument([long]$kv.RingSlotBytes).AddArgument([long]$kv.RingXBytes).AddArgument([long]$kv.RingSource).AddArgument([long]$kv.RingMailbox).AddArgument($ringSpans).AddArgument([long]$kv.RingPcmAt).AddArgument([long]$kv.RingPcmSlotBytes).AddArgument($ringPcm)
             $ringWorking = $ringShell.BeginInvoke()
@@ -693,7 +696,7 @@ try {
         }
         $pcmBytes = [byte[]]::new(2 * $samples)
         if ($useSharedWorkspace) { $Marshal::Copy([IntPtr]::Add($workspace,$pcmOffset), $pcmBytes, 0, $pcmBytes.Length) }
-        else { [Buffer]::BlockCopy($out, $pcmOffset, $pcmBytes, 0, $pcmBytes.Length) }
+        elseif (!($ringFeed -and $ringPcm)) { [Buffer]::BlockCopy($out, $pcmOffset, $pcmBytes, 0, $pcmBytes.Length) }
         if ($ringFeed -and $ringPcm) { [Buffer]::BlockCopy($ringPcm, 0, $pcmBytes, 0, $pcmBytes.Length) }
         $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($pcmBytes))
         if ($kv.ContainsKey('ExpectedPcmSHA256') -and $hash -cne $kv.ExpectedPcmSHA256) {
