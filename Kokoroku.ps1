@@ -5988,7 +5988,7 @@ function Find-StudentQuestions($Read) {
 # How questions are said is learned and not ruled: student/question-endings.txt holds 299 real ones by readers and those a listener called good. A new
 # question goes with the ones it is near to, in kind, length and in how much follows the word that carries the sense, and one of them is drawn. So
 # rising or falling, how far, from where and how high it lies are one choice, and they cannot undo each other. On readers it never heard it came
-# nearer than the rules it replaced, by 3 sigma: 8.4 against 9.2 on 176 questions. What a listener says of a line goes in student/heard.tsv, and the learner weighs it there.
+# nearer than the rules it replaced, by 3 sigma: 8.3 against 9.2 on 176 questions. What a listener says of a line goes in student/heard.tsv, and the learner weighs it there.
 class StudentQuestionEndings {
     [double[]] $Near
     [System.Collections.Generic.List[string]] $Kind = [System.Collections.Generic.List[string]]::new()
@@ -6000,14 +6000,24 @@ class StudentQuestionEndings {
             if ($part[0] -ceq 'near') { $this.Near = $v } else { $this.Kind.Add($part[0]); $this.Row.Add($v) }
         }
     }
-    [int] Choose([string] $kind, [int] $words, [int] $after, [double] $draw) {
+    [double[]] Weigh([string] $kind, [int] $words, [int] $after) {
         [double[]] $weight = [double[]]::new($this.Row.Count); [double] $all = 0; [double] $long = [Math]::Log([Math]::Max(1, $words)); [int] $few = [Math]::Min(3, $after)
         for ([int] $i = 0; $i -lt $weight.Length; $i++) {
             [double[]] $r = $this.Row[$i]; [double] $a = [Math]::Log($r[0]) - $long; [double] $b = $r[1] - $few; [double] $far = $this.Near[1] * $a * $a + $this.Near[2] * $b * $b; if ($this.Kind[$i] -cne $kind) { $far += $this.Near[0] }
             $weight[$i] = $r[2] * [Math]::Exp(-$far); $all += $weight[$i]
         }
-        [double] $left = $draw * $all; for ([int] $i = 0; $i -lt $weight.Length; $i++) { $left -= $weight[$i]; if ($left -le 0) { return $i } }
+        for ([int] $i = 0; $i -lt $weight.Length; $i++) { $weight[$i] /= $all }
+        return $weight
+    }
+    [int] Choose([string] $kind, [int] $words, [int] $after, [double] $draw) {
+        [double[]] $weight = $this.Weigh($kind, $words, $after); [double] $left = $draw; for ([int] $i = 0; $i -lt $weight.Length; $i++) { $left -= $weight[$i]; if ($left -le 0) { return $i } }
         return $weight.Length - 1
+    }
+    # What they do on the whole, for a line said without a reading, where nothing is drawn.
+    [double[]] Middle([string] $kind, [int] $words, [int] $after) {
+        [double[]] $weight = $this.Weigh($kind, $words, $after); [double[]] $sum = [double[]]::new(6)
+        for ([int] $i = 0; $i -lt $weight.Length; $i++) { for ([int] $k = 0; $k -lt 6; $k++) { $sum[$k] += $weight[$i] * $this.Row[$i][$k + 3] } }
+        return $sum
     }
 }
 function Set-StudentQuestionShapes([object[]] $Questions, [StudentQuestionEndings] $Table, $Contexts, [string] $Phones, $Reading) {
@@ -6017,8 +6027,8 @@ function Set-StudentQuestionShapes([object[]] $Questions, [StudentQuestionEnding
         $z = $Contexts.Words.Count - 1; while ($z -ge 0 -and $Contexts.To[$z] -gt $q.To) { $z-- }; $first = $z; while ($first -gt 0 -and $Contexts.From[$first - 1] -ge $open) { $first-- }; if ($z -lt 0) { continue }
         $w = $z; while ($w -gt $first -and $Contexts.Words[$w].ToLowerInvariant() -cin $weak) { $w-- }; if ($Contexts.Words[$w].ToLowerInvariant() -cin $weak) { $w = $z }
         $n = $z - $first + 1; $kind = $q.Because -clike 'ends on*' ? 'tag' : $q.Because -clike 'opens with*' ? 'yesno' : $q.Because -clike 'asks *' ? 'wh' : $n -le 2 ? 'short' : 'statement'
-        $pick = $Table.Choose($kind, $n, $z - $w, ($Reading ? $Reading.Draw($q.From, 20) : 0.5)); $r = $Table.Row[$pick]; $q.Lead = $w; $q.Open = $first; $q.Shape = [double[]]$r[3..8]
-        $q.Ends = $r[8] -gt 0 -and $r[8] - [Math]::Min($r[5], [Math]::Min($r[6], $r[7])) -gt 2.5 ? 'Rises' : 'Falls'; $q.Because += ", and is said like number $pick"
+        $pick = $Reading ? $Table.Choose($kind, $n, $z - $w, $Reading.Draw($q.From, 20)) : -1; $q.Lead = $w; $q.Open = $first; $q.Shape = $Reading ? [double[]]$Table.Row[$pick][3..8] : $Table.Middle($kind, $n, $z - $w); $s = $q.Shape
+        $q.Ends = $s[5] -gt 0 -and $s[5] - [Math]::Min($s[2], [Math]::Min($s[3], $s[4])) -gt 2.5 ? 'Rises' : 'Falls'; $q.Because += ($Reading ? ", and is said like number $pick" : ", and is said as they mostly are")
         if ($Reading) { $Reading.Notes.Add(('{0}.{1} {2} question of {3}, {4} after {5}: like number {6}, {7}' -f $Reading.Sentence, $q.From, $kind, $n, ($z - $w), $Contexts.Words[$w], $pick, ($q.Shape.ForEach({ $_.ToString('0.0') }) -join ' '))) }
     }
 }
@@ -6996,7 +7006,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $lone = if ($ours -and $contexts -and $Reading -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts.Types.Where({ $_ -band 4096 })) { Use-KokorokuPart $System 'LoneReplies' { [StudentLoneReplies]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'LoneReplies'))) } }; if ($lone) { Set-StudentLoneTime $lone $contexts $phones $durations $Reading }
     $spans = if ($Reading -and $contexts -and $contexts.Words.Count) { Set-StudentReadingTime $Reading $phones $durations $contexts }; if ($ours -and $contexts) { Set-StudentErTime $phones $durations }
     if ($Hesitations) { Set-StudentHesitations $Hesitations.Asked $Hesitations.Kinds $read $durations $Hesitations.Seen }; & $lap 'Timing'
-    if ($Measure) { return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; Contexts = $contexts; Commas = $commas } }
+    if ($Measure) { return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; Questions = $questions; Contexts = $contexts; Commas = $commas } }
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
     else {
         $curves = $kernel::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }

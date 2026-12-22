@@ -18,6 +18,16 @@ def w(k,f,tr,L):
     d=p[0]*(KK[tr]!=k)+p[1]*(FF[tr,0]-f[0])**2+p[2]*(FF[tr,1]-f[1])**2;v=np.exp(-d)*L[tr];return v/v.sum()
 def es(X,W,y):
     return W@np.sqrt(((X-y)**2).sum(1))-.5*W@np.sqrt(((X[:,None]-X[None])**2).sum(2))@W/(1-(W**2).sum())
+# The ear says how far a rise may go, not how often questions rise. How often comes from every reader's question, also those left out as too uneven to copy.
+up=lambda y:(y[5]>0)&(y[5]-min(y[2:5])>2.5)
+U0=np.array([up(y) for y in Y0]);U=np.array([up(y) for y in Y]);allup=U0.mean()
+for k in range(5):
+    share=(U0[K0==k].sum()+5*allup)/((K0==k).sum()+5);m=K==k
+    for side,part in((True,share),(False,1-share)):
+        z=m&(U==side)
+        if z.any():like[z]*=part*m.sum()/like[z].sum()
+    print(KI[k],'rises',round(share,2))
+like/=np.percentile(like,95);like=np.minimum(like,1.5)
 LL=np.r_[like,np.ones(len(G0))];one=np.ones(len(YY));B=[i for i in range(n0) if i not in set(a)][::2]
 for nm,tr,L in(('readers only',a,one),('and the ear',np.r_[a,np.arange(n0,len(YY))],LL)):
     for mix in(1,.8,.6):

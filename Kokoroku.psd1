@@ -226,7 +226,7 @@
             Source = 'Learned from the Helsinki prosody corpus over LibriTTS, CC BY 4.0. student/ContextTypes.md' }
         LoneReplies = @{ Pack = $true; In = 'Repository'; File = 'student/lone-replies.txt'; Kind = 'Relationship'; SHA256 = '10CD16F8E6A2C15129A2C1305369FB3FAE2BF0619F774C7CC4CD65A3CF8CA2FB'
             Source = 'Measured on the Santa Barbara Corpus of Spoken American English. Only counts and averages. student/ContextTypes.md' }
-        QuestionEndings = @{ Pack = $true; In = 'Repository'; File = 'student/question-endings.txt'; Kind = 'Observation'; SHA256 = 'B08DAB2BC38A0E5FCE22B4187FC007CC779E6269738B6216BA5A5612AA23479D'
+        QuestionEndings = @{ Pack = $true; In = 'Repository'; File = 'student/question-endings.txt'; Kind = 'Observation'; SHA256 = '8FEEBCD2C4BEF05BA521B87C5439EB61D6C90515169A6746135EE8E59259CAA7'
             Source = 'Pitch measured in questions of LibriTTS-R, CC BY 4.0, weighed with student/heard.tsv. student/ContextTypes.md' }
         VoiceRules = @{ Pack = $true; In = 'Repository'; File = 'student/voice-rules.txt'; Kind = 'Relationship'; SHA256 = 'FAF3AA10A547089138890B405ECEE99B990A5111ED63D57994EC3951B11CEE3E'
             Source = 'What StudentDiscovery found in the original Heart reading stretches of 14 novels. See student/ContextTypes.md' }
