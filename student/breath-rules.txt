@@ -6,11 +6,16 @@
 # before, after: words of the run on each side, 1 to 12 and more. next: the word after the breath. last: the word before it, which often needs what follows (during, the, about).
 # rest: ms, by words on the shorter side, 1 to 8 and more: the middle reader. hold: the word before, in % of what the tables give it at a comma.
 # found: what student/Find-Distinctions.ps1 found that the rest of this file missed, with its evidence in breath-distinctions.txt.
+# least: the odds a place needs, whatever the run adds up to, until the run has that many words. A listener heard the breaths no reader
+# in four would take as wrong (she thinks | that you). A long run asks half of that. pair: before the and of two things. bound: before a that which says which one it is.
 start | -2
 small | -1.2
 before | -1.2 -1.1 -0.9 -0.8 -0.6 -0.5 -0.3 -0.3 -0.2 -0.1 -0.1 0
 after | -1.2 -1 -0.7 -0.4 -0.3 -0.2 -0.1 -0.1 -0.1 0 0 0
 enough | 0.4
+least | 0.3 16
+pair | -0.7
+bound | -0.8
 rest | 230 230 240 260 270 280 300 320
 hold | 74
 next | 2.7 | but
