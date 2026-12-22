@@ -414,3 +414,31 @@ inside a kernel is not covered.
 - **128-channel sections:** the early exit for valid PCM, then a thread for weight copies.
 - **Hands:** their fill is about 12 of 18.7 ms in the 128 main part, and HMX waits 3.9 ms for them.
 - **256-channel sound source:** at most about 0.6 ms to win.
+
+## The whole chain as options on the generator, 2026-12-22
+
+The variants above are now switches of `New-KokoroGenerator60x16RunSteps`, all off by default, instead of patches on the old
+base `1ebca4f`: `-RoundedKernels`, and on top of it `-OnePass`, `-FoldGroups`, `-Brigade`, `-TallBlocks`, `-ContinuousFill`
+and `-MatrixThread`. `Export-ExperimentGenerator.ps1` passes them on. The patch files stay as the record of each step.
+
+**`-RoundedKernels` changes the samples.** The default generator keeps full precision (lighthouse PCM `B61ACE34`). The whole
+chain was built on the rounded generator auditioned on 2026-11-20 (`44064819`), and "every run's PCM is the same" above
+means the same as that one. The other switches keep the rounded PCM.
+
+Everything off, six builds against main `3c6ab89`, byte-identical: default `AC85F409`, resident document stream `13A82F08`,
+looped spans `B20D454E`, span source `F0DF190E`, windowed workspace `F13B0C72`, input ring of 8 `72E7087B`. After the switch
+got its final name, the default and the everything-on builds were rebuilt and did not change.
+
+Everything on (`4E7E4A29`), the 171 kernels match the build in the last section, instruction for instruction. The spans now run
+in main's order. A PC simulation of both 128-channel sections gives the right data for all 1,767 tiles with two seeds each,
+one of them holding the HMX thread back 82 to 87 times. Phone, SM8550, lighthouse fixture, timing profile, 1-second
+limit, 9 runs a row:
+
+| Order | Build | PCM, every run | Median region |
+| --- | --- | --- | ---: |
+| 1 | everything on | `44064819` | **72.87 ms** |
+| 2 | default | `B61ACE34` | 121.55 ms |
+| 3 | default | `B61ACE34` | 121.22 ms |
+| 4 | everything on | `44064819` | **73.36 ms** |
+
+Not run yet: these options with looped spans, the windowed workspace, valid PCM spans or the document stream.

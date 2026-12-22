@@ -73,7 +73,8 @@ function New-KokoroStftPolar16Steps {
             $s.Add(@{Op='imm';d=7;i=$i})
             $s.Add(@{Op='vasr-w';d=6;s=2;t=7}); $s.Add(@{Op='vasr-w';d=7;s=3;t=7})
             & $c 8 (11 + $i)
-            $s.Add(@{Op='vxor';d=7;s=7;t=5}); $s.Add(@{Op='vsub-w';d=7;s=7;t=5}); $s.Add(@{Op='vadd-w';d=2;s=2;t=7})
+            if($RoundedKernels){ $s.Add(@{Op='vabs-w';d=7;s=7}) } else { $s.Add(@{Op='vxor';d=7;s=7;t=5}); $s.Add(@{Op='vsub-w';d=7;s=7;t=5}) }
+            $s.Add(@{Op='vadd-w';d=2;s=2;t=7})
             $s.Add(@{Op='vxor';d=6;s=6;t=5}); $s.Add(@{Op='vsub-w';d=6;s=6;t=5}); $s.Add(@{Op='vsub-w';d=3;s=3;t=6})
             $s.Add(@{Op='vxor';d=8;s=8;t=5}); $s.Add(@{Op='vsub-w';d=8;s=8;t=5}); $s.Add(@{Op='vadd-w';d=4;s=4;t=8})
         }

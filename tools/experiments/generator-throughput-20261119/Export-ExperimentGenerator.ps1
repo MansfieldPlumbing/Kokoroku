@@ -7,20 +7,18 @@ param(
     [switch]$ProfileTiming,
     [switch]$ValidPcmSpans,
     [switch]$DocumentStream,
-    # The section-branch-brigade variant's schedule (its checkout must carry that patch).
+    # New-KokoroGenerator60x16RunSteps describes these. All but the first need -RoundedKernels, which changes the PCM.
+    [switch]$RoundedKernels,
     [switch]$Brigade,
-    # The section-one-pass-planes variant (its checkout must carry that patch).
     [switch]$OnePass,
-    # The section-constant-group variant (its checkout must carry that patch). It also needs folded tables:
-    # Convert-KokoroFoldedTables on the fixture's tables.bin, with the folded-tables.json written here.
+    # Also needs folded tables: Convert-KokoroFoldedTables on the fixture's tables.bin, with the folded-tables.json written here.
     [switch]$FoldGroups,
-    # The section-tall-blocks variant (its checkout must carry that patch). Needs -OnePass; that patch also carries -Brigade.
+    # Needs -OnePass.
     [switch]$TallBlocks,
-    # The section-continuous-fill variant (its checkout must carry that patch). It loads PacketIssue.dll from the checkout's
-    # root: PSC's IssueForm, IssueOperation, PacketIssue and IssueReplay, compiled by PSC at 50cda93 or later.
+    # Loads PacketIssue.dll from the checkout's root: PSC's IssueForm, IssueOperation, PacketIssue and IssueReplay, compiled
+    # by PSC at 50cda93 or later.
     [switch]$ContinuousFill,
-    # The section-matrix-thread variant: the hands claim ready tiles and a fifth thread runs HMX (its checkout must carry that
-    # patch, which also holds -ContinuousFill, -TallBlocks, -OnePass and -Brigade). Use it with -SpinLimitMs.
+    # Use it with -SpinLimitMs.
     [switch]$MatrixThread,
     # Give up a lockstep wait after this long, instead of never (0).
     [ValidateRange(0,60000)][int]$SpinLimitMs = 0
@@ -55,6 +53,7 @@ if ($OnePass) { $options.OnePass = $true }
 if ($FoldGroups) { $options.FoldGroups = $true }
 if ($TallBlocks) { $options.TallBlocks = $true }
 if ($ContinuousFill) { $options.ContinuousFill = $true }
+if ($RoundedKernels) { $options.RoundedKernels = $true }
 if ($MatrixThread) { $options.MatrixThread = $true }
 if ($SpinLimitMs) { $options.SpinLimitMs = $SpinLimitMs }
 if ($ValidPcmSpans) { $options.ValidPcmSpans = $true }
