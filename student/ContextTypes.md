@@ -82,6 +82,39 @@ the shorter side, and the word before is held 1.34 times its length, as they do,
 
 What is heard at a rest is the mark and the spaces beside it, so a rule's rest is all three together. When only the mark had it, each rest sounded 100 to 200 ms too long.
 
+## What she found by herself
+
+`StudentDiscovery` looks for distinctions in any table of facts about things that happened or did not. It knows nothing about speech. It asks where what is believed is
+most wrong, proposes the one fact, alone or under a distinction it already kept, that would explain most of it, and has it tested by sources that had no part in
+proposing it. It keeps what they bear out by three sigma from one source to the next. The rest sleeps with its evidence and is asked about again if it comes to look a
+quarter better. `Find-Distinctions.ps1` runs it, and `breath-distinctions.txt` is what it kept and what it put to sleep.
+
+Asked about breaths from nothing, with 457 readers proposing and 501 testing, it kept 47 distinctions, most of them already in the table above: a breath before *and*, *but*, *who*, *when*,
+none after *the*, *to*, *of*. That run is not in the repository.
+
+Begun from the table instead, it kept 8 of 226 that the table missed. Nobody breathes inside *as black as* (it put the *as* together with the *as* two words before). A joining word
+said twice is a list, and is breathed before. A word in *-ing*, *-ed* or *'s*, or one after *the*, wants its noun. They are the `found` lines of `breath-rules.txt`,
+and a choice they spoke for says so in its rule. The gain is small: log loss 0.1099 to 0.1094 on the 79 sealed readers, opened once for this, 0.1089 to 0.1082 on 169 others.
+Those others were among the readers the table was fitted to. The sealed ones were left out of its fit but were also used to judge the table before.
+
+It combines facts it is given. It does not make new ones yet, and what sleeps is not read back in by the next run.
+
+## One reading and the next
+
+`$system.Reading(seed)` begins a reading, and `$voice.Read(text, $reading)` says the next part of it. Without one, nothing varies and every line is said as before.
+A `StudentReading` remembers the words since the last rest, how fast it has been going and which sentence it is in. What it does stays inside what readers do:
+
+| | Readers | Used |
+| --- | --- | --- |
+| Odds of a breath, by words since the last rest | x0.78 after 1 or 2 words, x1.15 after 17 to 22 | the same |
+| Length of a rest in the same kind of place, one reader | middle half x0.79 to x1.32 | drawn between the two |
+| Length of a rest, after a long or a short one | no relation (r = -0.02) | drawn alone |
+| Speed of a sentence | about 6 % either way, of which about 3 % drifts slowly | at most 6 %, drifting |
+| Height and range of a sentence, three audiobook readers, 125 sentences | middle half about 0.6 to 1 semitone, x0.85 to x1.15 | 0.5 semitone, x0.88 to x1.12 |
+
+Among places nearly as good for a breath, a draw decides. A draw is a hash of the seed, the sentence and the word, so it does not depend on which worker computed what first, and the same
+seed says the same text the same way. It never changes how a word is said. `Notes` keeps every draw. It has not been judged by ear yet.
+
 ## The learned melody
 
 `StudentMelody` is 420 small decision trees for pitch and as many for energy. They ask 30 things about each sound: the contexts of its word and
@@ -101,7 +134,7 @@ On the two lines kept in `melody/treasure-safe.psd1` it is not the same melody: 
 liked, and the question peaks at 238 Hz against 250.
 
 It is a choice of the Pitch stage: `Learned`, and `Lively`, which is the same with 1.3 times the range, because an average moves less than she does.
-`Preferred` still uses `Steady` until it has been judged by ear. Pitch is measured from one fixed middle, 196.7 Hz, so nothing waits for the end of a passage.
+`Preferred` uses `Learned`: Scott heard it with the learned commas and breaths on 2026-12-22 and liked it. Pitch is measured from one fixed middle, 196.7 Hz, so nothing waits for the end of a passage.
 It looks ahead to the end of the sentence, and up to 40 words back.
 
 ## Tried and left out

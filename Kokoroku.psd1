@@ -11,7 +11,7 @@
         Shipping = @{ Pronunciation = 'Shipping'; Timing = 'Shipping'; Pitch = 'Shipping'; Field = 'Shipping'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
         Baseline = @{ Pronunciation = 'Readings'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Split'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
         Stock = @{ Pronunciation = 'Shipping'; Timing = 'Stock'; Pitch = 'Stock'; Field = 'Stock'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
-        Preferred = @{ Pronunciation = 'Objects'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Streaming'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
+        Preferred = @{ Pronunciation = 'Objects'; Timing = 'Context'; Pitch = 'Learned'; Field = 'Streaming'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
     }
 
     Stages = @{
@@ -52,10 +52,10 @@
                 Open = '3 to 6 semitones from stock on six sentences' }
             Learned = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody'); Range = 1.0
                 About = 'Pitch and energy from the contexts of each word, learned from how the original Heart reads. Needs Pronunciation Objects.'
-                Open = 'Not judged by ear yet' }
+                Open = 'Heard and liked with its breaths. Its range is narrower than hers' }
             Lively = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody'); Range = 1.3
                 About = 'As Learned, with as wide a range as hers.'
-                Open = 'Not judged by ear yet' }
+                Open = 'Sounds the same as Learned to the ear so far' }
             Stock = @{ Status = 'Reference'; Needs = @('StockCheckpoint', 'StockConfig', 'StockList', 'StockKernel')
                 About = 'Pitch and energy of the original model for whatever timing it is given.'
                 Open = 'As Timing Stock' }
@@ -213,7 +213,7 @@
             Source = 'Small words from the Helsinki Prosody Corpus (CC BY 4.0), reporting verbs counted in the Project Dialogism Novel Corpus' }
         CommaRules = @{ Pack = $true; In = 'Repository'; File = 'student/comma-rules.txt'; Kind = 'Relationship'; SHA256 = '6C66E585096122105503FE69B876DC3EF9FF1696316E979001AF92FB7F07FD53'
             Source = 'What readers of LibriTTS-R do at commas (Helsinki Prosody Corpus and LibriTTS-R alignments, CC BY 4.0). See student/ContextTypes.md' }
-        BreathRules = @{ Pack = $true; In = 'Repository'; File = 'student/breath-rules.txt'; Kind = 'Relationship'; SHA256 = 'EFB0162DDBD0665C71D54357EE5265C7C4D5713498FA79423CECA6AA00FDFA32'
+        BreathRules = @{ Pack = $true; In = 'Repository'; File = 'student/breath-rules.txt'; Kind = 'Relationship'; SHA256 = '9BE3856CD874C32242A0695BA7869316D0C143EB7C29EF64AE34DA05B59D38A9'
             Source = 'What readers of LibriTTS-R do where no mark is written (Helsinki Prosody Corpus and LibriTTS-R alignments, CC BY 4.0). See student/ContextTypes.md' }
         PassageClues = @{ Pack = $true; In = 'Repository'; File = 'student/passage-clues.txt'; Kind = 'Relationship'; SHA256 = 'CFCA0192E7578034997DE0E9394F43ADA1DBA22EE8234DCD9B6AA464D57F851A'
             Source = 'Words that point to one meaning of bass, bow and lead'
