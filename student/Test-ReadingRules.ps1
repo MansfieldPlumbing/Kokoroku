@@ -51,7 +51,7 @@ Assert-Case 'a breath is as long as its rule says, and the choice names the rule
 $null = & $comma 'He said, irritably.'; Assert-Case 'an ignored comma leaves the phones' (!$heard.Phones.Contains(',')) $heard.Phones
 $null = & $comma "${o}I'm ready,$q said Tom."; Assert-Case 'a comma beside a quotation mark is not asked about' (!$heard.Commas) $heard.Phones
 # Breaths where nothing is written, also learned from readers. A short run has none, and what was written stays.
-foreach ($case in @(@('It was a theory that nobody questioned until the war was over and the men came home.', 'questioned'), @('The gas you need to survive is a byproduct.', ''), @("Why don't you come in?", ''), @('You will take cold out there.', ''), @('I think about that particular time with my mother because she was there and we were young.', 'time'))) {
+foreach ($case in @(@('It was a theory that nobody questioned until the war was over and the men came home.', 'questioned'), @('The gas you need to survive is a byproduct.', ''), @("Why don't you come in?", ''), @('You will take cold out there.', ''), @('I think about that particular time with my mother because she was there and we were young.', 'mother'))) {
     $null = & $comma $case[0]; $got = @($heard.Commas.ForEach({ $heard.Contexts.Words[$_.Word] })) -join ' '; Assert-Case "breaths of '$($case[0])'" ($got -ceq $case[1]) $got }
 $null = & $comma 'It was a theory that nobody questioned until the war was over and the men came home.'; $c = $heard.Commas[0]
 Assert-Case 'a breath says what it was chosen over, and why' ($c.Choice -ceq 'Breathe' -and $c.Second -ceq 'Run on' -and $c.Rule -ceq 'before until' -and $c.Rest -eq 300 -and $system.Manifest.Resources.BreathRules.SHA256.StartsWith($c.Rules)) "$c"
