@@ -431,15 +431,15 @@ try {
         $numbers = Get-Content -LiteralPath ([IO.Path]::Combine($dir, 'live-ring.json')) -Raw | ConvertFrom-Json -AsHashtable
         $scaleBytes = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'scales.bin')); $scales = [double[]]::new(512); [Buffer]::BlockCopy($scaleBytes, 0, $scales, 0, 4096)
         $text = [IO.File]::ReadAllLines([IO.Path]::Combine($dir, 'heart.txt')); $line = $text[0]; $long = @($text | Sort-Object Length)[-1]
-        $live = Open-KokoroLive @{ Abi = $abi; Native = $native; Invoke = $invoke; Handle = $handle; Weights = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'weights.bin')); Tables = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'tables.bin')); Payloads = $sharedPayloads; Ring = $numbers
+        $watch = [Diagnostics.Stopwatch]::StartNew(); $live = Open-KokoroLive @{ Abi = $abi; Native = $native; Invoke = $invoke; Handle = $handle; Weights = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'weights.bin')); Tables = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'tables.bin')); Payloads = $sharedPayloads; Ring = $numbers
             InputType = [Reflection.Assembly]::LoadFile([IO.Path]::Combine($dir, 'KokoroLiveInput.dll')).GetType('KokoroLiveInput', $true); System = $systemScript; Composition = $kv.Composition; Scales = $scales; Workers = [int]$kv.Workers }
         try {
-            $lines.Add("LiveScript=$($live.Kokoroku.SourceSHA256) Workers=$($kv.Workers) Passages=$($text.Length)"); $first = $null
+            $lines.Add("LiveOpenMs=$($watch.Elapsed.TotalMilliseconds.ToString('F1', $inv)) LiveScript=$($live.Kokoroku.SourceSHA256) Workers=$($kv.Workers) Passages=$($text.Length)"); $first = $null
             for ($pass = 0; $pass -lt $runs; $pass++) {
                 Start-KokoroLive $live ([long]$kv.LiveOrigin); Add-KokoroLiveText $live $text; Wait-KokoroLive $live
                 $ms = $live.Clock.Elapsed.TotalMilliseconds; $seconds = $live.Samples / 24000.0; $watch = [Diagnostics.Stopwatch]::StartNew(); Wait-KokoroLive $live -Stop
                 $sound = Get-KokoroLiveSound $live; $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($sound)); $first ??= $hash
-                $lines.Add("LivePass=$pass Seconds=$($seconds.ToString('F3', $inv)) Ms=$($ms.ToString('F1', $inv)) Times=$((1000 * $seconds / $ms).ToString('F1', $inv)) FirstMs=$($live.FirstAt.ToString('F1', $inv)) StopMs=$($watch.Elapsed.TotalMilliseconds.ToString('F1', $inv)) Spans=$($live.Feed.Spans) LevelSets=$($live.LevelSets) LevelMs=$($live.LevelMs.ToString('F1', $inv)) PackMs=$($live.PackMs.ToString('F1', $inv)) CopyMs=$($live.CopyMs.ToString('F1', $inv)) DspWaitMs=$($live.DspWaitMs.ToString('F1', $inv)) PcmSHA256=$hash")
+                $lines.Add("LivePass=$pass Seconds=$($seconds.ToString('F3', $inv)) Ms=$($ms.ToString('F1', $inv)) Times=$((1000 * $seconds / $ms).ToString('F1', $inv)) FirstMs=$($live.FirstAt.ToString('F1', $inv)) StopMs=$($watch.Elapsed.TotalMilliseconds.ToString('F1', $inv)) Spans=$($live.Feed.Spans) LevelSets=$($live.LevelSets) LevelMs=$($live.LevelMs.ToString('F1', $inv)) PackMs=$($live.PackMs.ToString('F1', $inv)) CopyMs=$($live.CopyMs.ToString('F1', $inv)) FrontMs=$($live.FrontMs.ToString('F1', $inv)) DspWaitMs=$($live.DspWaitMs.ToString('F1', $inv)) PcmSHA256=$hash")
                 [IO.File]::WriteAllLines($receipt, $lines); if ($hash -cne $first) { throw 'The same text sounded different the second time.' }
             }
             [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, 'tail-pcm.bin'), $sound); $lines.Add("CapturePcmSHA256=$first")
