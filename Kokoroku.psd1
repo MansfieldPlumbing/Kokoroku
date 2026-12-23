@@ -22,7 +22,7 @@
             Readings = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'Retained readings and 237 corrected words over Shipping. Better on every set measured, with named regressions. student/HeartPronunciationCandidate.md'
                 Open = 'Not the default until chosen' }
-            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections', 'WordFrames')
+            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'NameBook', 'PassageClues', 'WordPieces', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'Dictionary', 'Reader', 'SoundRules')
                 About = 'Readings with corrected words, then names, words as objects, words from their parts or by learned rules, and numbers by their role. student/WordParts.md, student/Learning.md'
                 Open = 'The layers were each checked alone, not together on a sealed set. Slower: plain PowerShell' }
         }
@@ -236,15 +236,13 @@
         WordPieces = @{ Pack = $true; In = 'Repository'; File = 'student/word-pieces.csv'; Kind = 'Relationship'; SHA256 = '900844F0730712E716B5EA991325DB28B1CC44A79A50D2396B1716A2CFF5423E'
             Source = 'Beginnings and endings and how they change a word'
             Producer = 'Written by hand, see student/WordParts.md' }
-        WordStress = @{ Pack = $true; In = 'Repository'; File = 'student/word-stress.txt'; Kind = 'Relationship'; SHA256 = 'C35B99A88A2E830857AAB8C27E59B85132DEEB7146644B8CDABD7AF93FAB53B4'
-            Source = 'Stress rules by ending, and the words they miss, from Webster 1913 and Moby'
-            Producer = 'student/Read-WordSources.ps1' }
-        WordFrames = @{ Pack = $true; In = 'Repository'; File = 'student/word-frames.txt'; Kind = 'Relationship'; SHA256 = 'FB02A8DF10003494D738C0E56E6FE12AD892CEA76487BE90D39CB4F486759078'
-            Source = 'The words that stand around bow and lead, by their sound'
-            Producer = 'Written by hand, see student/WordParts.md' }
-        WordCorrections = @{ Pack = $true; In = 'Repository'; File = 'student/word-corrections.csv'; Kind = 'Relationship'; SHA256 = 'E924CBC52381A9FB4297E062C5D6B428EB4E96F9D139C1B6E55CBAB1500F0DF8'
-            About = 'Words the front end said wrong, with the reading the stock Kokoro dictionary gives and Wiktionary confirms'
-            Producer = 'student/Learning.md' }
+        SoundRules = @{ Pack = $true; In = 'Repository'; File = 'student/sound-rules.tsv'; Kind = 'Relationship'; SHA256 = '8B52ADC15D14E11051702E7E3D8BE6CEE90EEAD59E059AFF49C2D7382AF75F92' }
+        Reader = @{ Pack = $true; In = 'Repository'; File = 'student/reader.tsv'; Kind = 'Relationship'; SHA256 = '22AE3CD58C763ECD2ED3D92E05C7219AF9A28F109212EC7301404C01F5185C7D'
+            About = 'What each clue in a sentence says about which reading a word has, learned from labelled and story sentences'
+            Producer = 'student/Learn-Reader.py' }
+        Dictionary = @{ Pack = $true; In = 'Repository'; File = 'student/lexicon.tsv'; Kind = 'Relationship'; SHA256 = '06B0087EB9B212328967D195ED96C03F3D909BE94C12CD9BA72B0EECF49DAA3D'
+            About = 'How 176,245 words sound: the reading most of four dictionaries give, and which of them give it'
+            Producer = 'student/Build-Lexicon.py' }
         ReadingRules = @{ Pack = $true; In = 'Repository'; File = 'student/reading-rules.txt'; Kind = 'Relationship'; SHA256 = '521A5841CD12D47D01E4CE51EFD4EFA4705570B77BBA64B8176AEB7F82B5AD50'
             Source = 'Letter rules and their exceptions, learned from the readings in the released lexicon'
             Producer = 'student/Learn-ReadingRules.ps1' }
