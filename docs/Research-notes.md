@@ -2,6 +2,21 @@
 
 This was the front page until Preview 4. It keeps the measurements, methods and history. To run Kokoroku, use the [README](../README.md).
 
+## Phone measurements, December 23
+
+OnePlus 11 (SM8550), silent. Within each test every pass made identical sound. Android held the fastest core at 2.09 of its 3.19 GHz during the chapter runs. Times real time, in the order the passes ran:
+
+| Test | Speech | First, cold | Warm |
+| --- | ---: | ---: | --- |
+| Text to sound, story chapter 1 | 597 s | 105 | 128.9, 144.9, 145.4, 146.8, 147.4 |
+| Text to sound, Alice chapter 1, long passages split by hand | 695 s | 102 | 133.0, 144.6, 144.5, 143.6, 140.7 |
+| Text to sound, `student/phone-benchmark.txt` said once | 162 s | 76 | 112, 111, 122, 135 |
+| Generator alone, three rounds of 15 | 35.3 s | | medians 204.0, 204.7, 206.6 |
+
+The generator figure comes from a separate study build that runs without restarts. It is not the generator file in this repository, and no command here repeats it. The older notes below call 208× the default build's speed; read it as the study build's. The 153× below belongs to the December 21 front end, not the present one.
+
+The short benchmark text ends before the phone has warmed up, so `Speak-OnPhone.ps1 -Benchmark` now says it four times over in each pass. That longer form has not been timed yet.
+
 **Intrinsically motivated insight learning through representational restructuring and analogical transfer.** That is what the front end is working towards. It learns its own reading rules from examples, keeps the exceptions, and can say why it reads a word as it does. Choosing its own subjects, inventing new kinds of fact and carrying what it learns from one subject to another are not built yet. [How the front end learns](../student/Learning.md) says what each part of the sentence means and how much of it exists.
 
 **153× peak, 147–153× sustained real time, end to end from text on a OnePlus 11** (December 23): the 86-passage story chapter 1 as one document stream with three workers, silent, five passes per run, at the same phone temperature (clock limits 1.90/2.46/2.09 GHz). With the December 21 front end (commit `98aaaf4`, the first with the ARM64 field decoder) the chapter is 592.25 seconds of speech and its warm passes took 3,870–4,026 ms; every pass gave the same PCM (`466FA1A1…`), the same as the December 20 front end with the 128× generator. With the front end on main (`4f76ace`, newer text rules and the learned melody) it is 597.4 seconds and took 4,045–4,114 ms (145–148×, `D5EA3EEE…` on every pass); it uses about 17% more CPU, but at three workers the DSP sets the pace. Five workers were no faster. The DSP is now the limit: the generator restarts for every passage, which costs about 12 ms each (about a second a chapter); the stream that never restarts it is being built. The December 22 figure of 130× used an older December 20 front end without the ARM64 field decoder. [Thread plan results](results/generator-one-pass-planes-sm8550-20261221.md).

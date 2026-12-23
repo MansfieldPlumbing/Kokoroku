@@ -4,7 +4,7 @@
 Speaks on a phone plugged in over USB. Builds and installs whatever is missing first.
 .DESCRIPTION
 Needs Windows and a phone with a Snapdragon 8 Gen 2 (SM8550), unlocked, with USB debugging on. The sound plays on the phone and is saved as Heart.wav in the output folder.
--Benchmark renders a few minutes of speech five times without playing it, on the fastest path, and prints how much faster than real time each pass was.
+-Benchmark renders about ten minutes of speech five times without playing it, on the fastest path, and prints how much faster than real time each pass was.
 .EXAMPLE
 ./Speak-OnPhone.ps1
 .EXAMPLE
@@ -18,6 +18,8 @@ param(
     [Parameter(ParameterSetName = 'Benchmark', Mandatory)][switch] $Benchmark,
     # One passage of at most about 11 seconds a line.
     [Parameter(ParameterSetName = 'Benchmark')][string] $TextFile = "$PSScriptRoot/student/phone-benchmark.txt",
+    # How often the text is said over in one pass. A short pass ends before the phone has warmed up.
+    [Parameter(ParameterSetName = 'Benchmark')][ValidateRange(1, 20)][int] $Repeat = 4,
     [string] $OutputDirectory = "$PSScriptRoot/build/phone-runs/$(Get-Date -Format yyyyMMdd-HHmmss)"
 )
 $ErrorActionPreference = 'Stop'
@@ -60,7 +62,8 @@ $run = @{
     ScalesPath = & $file 'AndroidScales'; PackingPath = & $file 'AndroidPacking'; GeneratorAssembly = & $file 'AndroidGenerator'
 }
 if ($Benchmark) {
-    $run += @{ Text = [string[]]@([IO.File]::ReadAllLines((Resolve-Path -LiteralPath $TextFile).Path).Where({ $_.Trim() })); Document = 5; StreamDocument = $true; Workers = 3; Silent = $true; TimeoutSeconds = 420 }
+    $once = [string[]]@([IO.File]::ReadAllLines((Resolve-Path -LiteralPath $TextFile).Path).Where({ $_.Trim() }))
+    $run += @{ Text = [string[]]@(foreach ($i in 1..$Repeat) { $once }); Document = 5; StreamDocument = $true; Workers = 3; Silent = $true; TimeoutSeconds = 420 }
     & $say 'Rendering the text five times on the phone. This takes a minute or two and plays nothing.'
 } else { $run.Text = $Text; & $say 'Speaking.' }
 $null = & "$PSScriptRoot/student/Invoke-HeartUtterance.ps1" @run

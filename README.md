@@ -1,15 +1,15 @@
 # Kokoroku
 
-**[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) speech on a phone's Hexagon DSP, about 150 times faster than real time, written in PowerShell.**
+**[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) speech on a phone's Hexagon DSP, about 145 times faster than real time, written in PowerShell.**
 
 Kokoroku reads the original Kokoro weights and writes the DSP's machine code itself. On the phone there is no PyTorch, ONNX Runtime, QNN or GPU. It runs offline.
 
 | OnePlus 11 (Snapdragon 8 Gen 2) | Speed |
 | --- | ---: |
-| Text to sound, a 10-minute chapter, once warm | **145 to 148× real time** |
-| The sound generator alone | **208× real time** |
+| Text to sound, a 10-minute chapter, once warm | **about 145× real time** |
+| The same, first pass, still loading | 105× |
 
-[How these were measured](docs/Research-notes.md). This is a research preview: English, tuned for one voice (Heart).
+[How these were measured](docs/Research-notes.md#phone-measurements-december-23), and how fast the sound generator is alone. This is a research preview: English, tuned for one voice (Heart).
 
 ## Hear it on your phone
 
@@ -37,7 +37,7 @@ If the phone asks whether to allow USB debugging or an install, say yes. The fir
 ./Speak-OnPhone.ps1 -Benchmark
 ```
 
-`-Benchmark` renders about 160 seconds of speech five times, checks that every pass made exactly the same sound, and prints the speed of each. The first pass is slow because everything is still loading.
+`-Benchmark` renders about ten minutes of speech five times without playing it, checks that every pass made exactly the same sound, and prints the speed of each. The first pass or two are slower while the phone warms up. Your figure depends on the text and on how cool the phone is.
 
 The PC builds the app and hands over the text; the phone turns the text into sound.
 
