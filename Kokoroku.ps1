@@ -6947,16 +6947,29 @@ function Open-KokorokuGeneratorStyle($System, [byte[]] $Tables, [switch] $Interp
             for ($ch = 0; $ch -lt [int]$width; $ch++) { $steps.Add([BitConverter]::ToInt32($Tables, [int]$record + 32 * $ch + 12)) }
         }
         $raw = Read-KokorokuResource $System 'HeartLevels'; $levels = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $levels, 0, $raw.Length)
-        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Levels = $levels; Voices = [Collections.Generic.Dictionary[string, long[]]]::new([StringComparer]::Ordinal) }
+        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Levels = $levels; Calibrated = (Open-KokorokuCalibration $System $levels); Voices = [Collections.Generic.Dictionary[string, long[]]]::new([StringComparer]::Ordinal) }
     }
+}
+# Whose levels a voice row speaks with: the first 8 bytes of the row's SHA-256, to Heart's levels with that voice's own constant
+# (student/Export-VoiceLevels.ps1). A row that is not here, Heart's among them, speaks with the levels as they are.
+function Open-KokorokuCalibration($System, [float[]] $Levels) {
+    $rows = [Collections.Generic.Dictionary[long, float[]]]::new(); $head = 4 * $Levels.Length / 6
+    foreach ($name in $System.Manifest.VoicePacks.Calibrated.Keys) {
+        $raw = Read-KokorokuResource $System "Levels:$name"
+        if ($raw.Length -ne 4 + $head + 4080 -or [Text.Encoding]::ASCII.GetString($raw, 0, 4) -cne 'KVL1') { throw "FAIL_VOICE_LEVELS $name has levels for another generator." }
+        $own = [float[]]$Levels.Clone(); [Buffer]::BlockCopy($raw, 4, $own, 0, $head)
+        for ($i = 0; $i -lt 510; $i++) { $rows[[BitConverter]::ToInt64($raw, 4 + $head + 8 * $i)] = $own }
+    }
+    , $rows
 }
 # One passage's 110,592 bytes of K/M/S, for its voice row and pitch.
 function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]] $Pitch) {
     # A voice row's share is 2.4 million products that no passage changes, so it is worked out once and kept. The commas keep the
     # kernel's arrays whole: the pipeline would otherwise unroll 110,592 bytes into an object[] of boxed bytes.
-    $row = [byte[]]::new(4 * $VoiceRow.Length); [Buffer]::BlockCopy($VoiceRow, 0, $row, 0, $row.Length); $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($row))
+    $row = [byte[]]::new(4 * $VoiceRow.Length); [Buffer]::BlockCopy($VoiceRow, 0, $row, 0, $row.Length); $digest = [Security.Cryptography.SHA256]::HashData($row); $key = [Convert]::ToHexString($digest)
+    $levels = $Style.Levels; $own = $null; if ($Style.Calibrated.TryGetValue([BitConverter]::ToInt64($digest, 0), [ref]$own)) { $levels = $own }
     if (!$Style.Voices.ContainsKey($key)) { if ($Style.Voices.Count -ge 64) { $Style.Voices.Clear() }; $Style.Voices[$key] = $Style.Kernel::Voice($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $VoiceRow) }
-    return , ($Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $Style.Levels, $Pitch))
+    return , ($Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $levels, $Pitch))
 }
 
 function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false, $Reading = $null) {
@@ -7162,6 +7175,7 @@ function New-KokorokuSystem($Manifest, [string] $Root, [string] $Assets, [string
     $made | Add-Member ScriptMethod Open { param([string] $Name) , (Read-KokorokuResource $this $Name) }
     $made | Add-Member ScriptMethod Where { param([string] $Name) Get-KokorokuPath $this $this.Manifest.Resources[$Name] }
     $made | Add-Member ScriptMethod Parts { Get-KokorokuParts $this }
+    $made | Add-Member ScriptMethod Choices { Get-KokorokuChoices $this }
     $made
 }
 
@@ -7170,6 +7184,16 @@ function Get-KokorokuParts($System) {
     $here = { param($needs) $gone = @(foreach ($n in $needs) { if ((Test-KokorokuResource $System $n) -cne 'Here') { $n } }); $gone.Count ? "missing $($gone -join ', ')" : 'here' }
     foreach ($stage in $System.Manifest.Stages.Keys | Sort-Object) { foreach ($name in $System.Manifest.Stages[$stage].Keys | Sort-Object) { $a = $System.Manifest.Stages[$stage][$name]; [pscustomobject]@{ Stage = $stage; Name = $name; Status = $a.Status; Resources = & $here $a.Needs; InUse = $System.Composition[$stage] -ceq $name; Open = $a.Open } } }
     foreach ($name in $System.Manifest.Voices.Keys | Sort-Object) { $a = $System.Manifest.Voices[$name]; [pscustomobject]@{ Stage = 'Voice'; Name = $name; Status = $a.Status; Resources = & $here @($a.Resource).Where({ $_ }); InUse = $System.Composition.Voice -ceq $name; Open = $a.Open } }
+}
+
+# The voices an app offers, Heart first: those calibrated, accepted by ear and here. Name is what Select-Kokoroku and Voices take.
+# GainDb is for the phone generator's sound only; the CPU generator measures its own levels and needs none.
+function Get-KokorokuChoices($System) {
+    [pscustomobject]@{ Name = 'Heart'; Label = 'Heart'; GainDb = 0.0; InUse = $System.Composition.Voice -ceq 'Heart' }
+    foreach ($name in $System.Manifest.VoicePacks.Calibrated.Keys | Sort-Object) {
+        $own = $System.Manifest.VoicePacks.Calibrated[$name]; if (!$own.Heard -or (Test-KokorokuResource $System "Pack:$name") -cne 'Here') { continue }
+        [pscustomobject]@{ Name = $name; Label = $own.Label; GainDb = [double]$own.GainDb; InUse = $System.Composition.Voice -ceq $name }
+    }
 }
 
 function Open-Kokoroku([string] $Source, [string] $Assets, [string] $Composition = 'Shipping') {
@@ -7186,6 +7210,11 @@ function Open-Kokoroku([string] $Source, [string] $Assets, [string] $Composition
     if (!$Assets) { $Assets = $env:KOKOROKU_ASSETS ? $env:KOKOROKU_ASSETS : [IO.Path]::Combine($root, '..', $manifest.Assets) }
     if (!$manifest.Compositions.ContainsKey($Composition)) { throw "No composition $Composition. There are $(@($manifest.Compositions.Keys | Sort-Object) -join ', ')." }
     foreach ($name in $manifest.VoicePacks.SHA256.Keys) { $manifest.Resources["Pack:$name"] = @{ In = 'Assets'; File = "$($manifest.VoicePacks.Folder)/$name.pt"; SHA256 = $manifest.VoicePacks.SHA256[$name]; Kind = 'Voice' }; $manifest.Voices[$name] = @{ Form = 'Pack'; Resource = "Pack:$name"; Status = $manifest.VoicePacks.Status; About = "Kokoro $name"; Open = $manifest.VoicePacks.Open } }
+    foreach ($name in $manifest.VoicePacks.Calibrated.Keys) {
+        $own = $manifest.VoicePacks.Calibrated[$name]; if (!$manifest.VoicePacks.SHA256.ContainsKey($name)) { throw "Kokoroku.psd1 calibrates $name, which is no voice pack." }
+        $manifest.Resources["Levels:$name"] = @{ Pack = $true; In = 'Repository'; File = $own.File; SHA256 = $own.SHA256; Kind = 'Voice' }; $manifest.VoicePacks.Height[$name] = $own.Height
+        if ($own.Heard) { $manifest.Voices[$name].Status = 'Candidate'; $manifest.Voices[$name].Open = $own.Open }
+    }
     $all = [ordered]@{}; foreach ($s in 'Pronunciation', 'Timing', 'Pitch', 'Field', 'Voice', 'Generator', 'Gestures') { $all[$s] = $manifest.Compositions[$Composition][$s] }
     New-KokorokuSystem $manifest $root ([IO.Path]::GetFullPath($Assets)) $Source (Get-FileHash -LiteralPath $Source).Hash $all $cache $packed
 }

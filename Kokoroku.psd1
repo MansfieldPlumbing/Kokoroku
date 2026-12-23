@@ -115,6 +115,14 @@
         Folder = 'consolidation/voices/packs'; Status = 'Reference'; Open = 'With Heart''s timing and pitch, so not the stock speaker''s delivery'
         # Middle pitch against Heart's 194.3 Hz, on five sentences said by the original: Emma 182.5, Adam 113.1. A voice not here speaks at Heart's height.
         Height = @{ bf_emma = 0.939; am_adam = 0.582 }
+        # Voices with their own levels in the phone generator, one entry each. File is made by student/Export-VoiceLevels.ps1, Height is
+        # as above, GainDb brings the phone's sound to the original's loudness. Only an entry with Heard is offered to anyone:
+        # it says who accepted the voice by ear, when, and on what. How to add one: student/Voices.md
+        Calibrated = @{
+            af_alloy = @{ Label = 'Alloy'; Height = 0.717; GainDb = -1.7; File = 'student/voices/af_alloy.f32'; SHA256 = 'CB15B83E9AEBAD30AA95EBEF91AE5EF6A8484AB686BF1CE960D974F6EA7B0BEB'
+                Heard = 'Scott, 2026-12-23: chapter 14, paragraph 3, on SM8550, against the original'
+                Open = 'Heart''s timing and melody at Alloy''s height. Heard on one passage; the gain was matched on that passage' }
+        }
         SHA256 = @{
             af_alloy = '6D877149DD8B348FBAD12E5845B7E43D975390E9F3B68A811D1D86168BEF5AA3'
             af_aoede = 'C03BD1A4C3716C2D8EAA3D50022F62D5C31CFBD6E15933A00B17FEFE13841CC4'
