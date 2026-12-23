@@ -426,7 +426,8 @@ try {
     if (-not $serve -and -not $speech -and -not $procedural) {
     $heartMode = $kv.ContainsKey('StudentHeart')
     $styled = $heartMode -and $kv.ContainsKey('HeartStyle')
-    $streamDocument = $kv.ContainsKey('StreamDocument')
+    $streamDocument = $kv.ContainsKey('StreamDocument'); $frontOnly = $kv.ContainsKey('FrontOnly')
+    if ($frontOnly -and $streamDocument) { throw 'FrontOnly times the front end without the generator stream.' }
     $validPcmOffset = if ($kv.ContainsKey('ValidPcmOffset')) { [int]$kv.ValidPcmOffset } else { -1 }
     if ($validPcmOffset -ge 0 -and (!$styled -or $validPcmOffset -ne 1552128 -or $kv.InputBytes -ne $validPcmOffset + ($hasStreamEntry ? 8 : 4))) {
         throw 'Unexpected Heart valid PCM field.'
@@ -442,6 +443,12 @@ try {
             . $systemScript
             $openClock = [Diagnostics.Stopwatch]::StartNew()
             $heartSystem = Open-Kokoroku $systemScript '' $kv.Composition
+            if ($kv.ContainsKey('VoiceHeight')) { $heartSystem.Manifest.VoicePacks.Height[$kv.VoiceHeight.Split('=')[0]] = [double]$kv.VoiceHeight.Split('=')[1] }
+            # A passage tagged [voice:name] is said in that voice (VoiceTags), its pack beside the system.
+            $taggedVoices = @{}
+            $tagged = { param($text, $clock) $one = $heartSystem
+                if ($kv.ContainsKey('VoiceTags') -and $text -cmatch '^\[voice:([a-z_]+)\] (.*)$') { $text = $Matches[2]; if (!$taggedVoices.ContainsKey($Matches[1])) { $taggedVoices[$Matches[1]] = Select-Kokoroku $heartSystem @{ Voice = $Matches[1] } }; $one = $taggedVoices[$Matches[1]] }
+                if ($null -ne $clock) { Invoke-KokorokuStages $one $text $clock } else { Invoke-KokorokuStages $one $text } }
             $heartKernel = Open-KokorokuKernel $heartSystem 'StudentProsody' 'StudentAcousticField'
             $lines.Add("Composition=$($kv.Composition) OpenMs=$($openClock.Elapsed.TotalMilliseconds.ToString('F3',$inv)) Script=$($heartSystem.SourceSHA256) Package=$($heartSystem.Manifest.Resources.Package.SHA256) Vector512=$([Runtime.Intrinsics.Vector512]::IsHardwareAccelerated) Processors=$([Environment]::ProcessorCount)")
         } else {
@@ -463,7 +470,7 @@ try {
                 $tableStream = $generator.GetMethod('OpenTables').Invoke($null, $null)
                 try { $phoneTables = [byte[]]::new($tableStream.Length); $tableStream.ReadExactly($phoneTables, 0, $phoneTables.Length) } finally { $tableStream.Dispose() }
                 $generatorStyle = Open-KokorokuGeneratorStyle $heartSystem $phoneTables; $styleOpenMs = $styleClock.Elapsed.TotalMilliseconds; $styleClock.Restart()
-                $firstMade = Invoke-KokorokuStages $heartSystem $heartText[0]; $firstStagesMs = $styleClock.Elapsed.TotalMilliseconds; $styleClock.Restart()
+                $firstMade = & $tagged $heartText[0] $null; $firstStagesMs = $styleClock.Elapsed.TotalMilliseconds; $styleClock.Restart()
                 $firstKms = Get-KokorokuGeneratorCoefficients $generatorStyle $firstMade.Style $firstMade.F0
                 $firstDigest = [byte[]]::new(512); [Buffer]::BlockCopy($firstMade.Style, 0, $firstDigest, 0, 512)
                 $heartStyle = [byte[]]::new(110624); [Security.Cryptography.SHA256]::HashData($firstDigest).CopyTo($heartStyle, 0); $firstKms.CopyTo($heartStyle, 32)
@@ -566,7 +573,7 @@ try {
             $weakCount = 0
             $heartTiming = [long[]]::new(5); $heartClock = [ordered]@{}
             foreach ($sentence in $heartText) {
-                $prediction = $heartSystem ? (Invoke-KokorokuStages $heartSystem $sentence $heartClock) : (ConvertTo-StudentHeartInput $heartKernel $heartModel $heartFront $sentence $heartTiming)
+                $prediction = $heartSystem ? (& $tagged $sentence $heartClock) : (ConvertTo-StudentHeartInput $heartKernel $heartModel $heartFront $sentence $heartTiming)
                 $weakCount += $prediction.Unsupported.Length
                 $packStart = $phaseClock.ElapsedTicks
                 $heartKernel::PackHeart($prediction.Field,$prediction.F0,$heartScales,$act,$frame)
@@ -670,6 +677,8 @@ try {
             # Fresh mailbox and slots each run, then the feeder starts before the call.
             $Marshal::Copy($ringClear, 0, [IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox), $ringClear.Length)
             if ($ringField) { $Marshal::Copy($act, [int]$kv.RingFieldSeeds, [IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox + 64), 8) }
+            # A build whose end the producer sets (-SpanEndFromProducer) reads the run's span count at mailbox byte 8.
+            if ([int]$kv.RingEnd) { $Marshal::WriteInt32([IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox + 8), [int]$kv.RingEnd) }
             $ringShell = [powershell]::Create(); $ringShell.Runspace = $ringSpace
             $null = $ringShell.AddScript($ringFeeder).AddArgument($ringInput.Pointer).AddArgument($act).AddArgument([int]$kv.RingSlots).AddArgument([long]$kv.RingAt).AddArgument([long]$kv.RingSlotBytes).AddArgument([long]$kv.RingXBytes).AddArgument([long]$kv.RingSource).AddArgument([long]$kv.RingMailbox).AddArgument($ringSpans).AddArgument([long]$kv.RingPcmAt).AddArgument([long]$kv.RingPcmSlotBytes).AddArgument($ringPcm)
             $ringWorking = $ringShell.BeginInvoke()
@@ -769,7 +778,8 @@ try {
         # one before them. Otherwise it prepares and then renders, with the same workers, buffers and calls. Every fourth pass
         # clears the workspace between calls, and all passes have to give the same PCM.
         $jobs = [Collections.Concurrent.BlockingCollection[object]]::new(); $blank = New-HeartGeneratorInput; $workers = [int]$kv.Workers
-        $inputs = @([pscustomobject]@{ Bytes = $act; Pointer = $Marshal::ReadIntPtr($argBlock, 16) }) + @(for ($i = 0; $i -lt $workers; $i++) { $more = [byte[]]$blank.Clone(); [pscustomobject]@{ Bytes = $more; Pointer = & $pin $more } })
+        # The front end alone packs into buffers of its own: the generator's input may be laid out differently.
+        $inputs = @(if ($frontOnly) { $more = [byte[]]$blank.Clone(); [pscustomobject]@{ Bytes = $more; Pointer = & $pin $more } } else { [pscustomobject]@{ Bytes = $act; Pointer = $Marshal::ReadIntPtr($argBlock, 16) } }) + @(for ($i = 0; $i -lt $workers; $i++) { $more = [byte[]]$blank.Clone(); [pscustomobject]@{ Bytes = $more; Pointer = & $pin $more } })
         $workerState = [initialsessionstate]::CreateDefault2()
         # The app adds its commands after its runspace opens, so the others are given the same ones.
         foreach ($command in Get-Command -CommandType Cmdlet) { if (!@($workerState.Commands[$command.Name]).Count) { $workerState.Commands.Add([Management.Automation.Runspaces.SessionStateCmdletEntry]::new($command.Name, $command.ImplementingType, $null)) } }
@@ -832,24 +842,30 @@ try {
         $crew = @(for ($i = 0; $i -lt $workers; $i++) {
         $worker = [powershell]::Create(); $workerSpace = [runspacefactory]::CreateRunspace($workerState); $workerSpace.Open(); $worker.Runspace = $workerSpace
         $null = $worker.AddScript({
-            param($Script, $Composition, $Jobs, $Scales, $Blank, $Tables, $Ready, $Steady)
+            param($Script, $Composition, $Jobs, $Scales, $Blank, $Tables, $Ready, $Steady, $VoiceTags, $VoiceHeight)
+            $voices = @{}
             $ErrorActionPreference = 'Stop'
             try {
-                . $Script; $system = Open-Kokoroku $Script '' $Composition; $kernel = Open-KokorokuKernel $system 'StudentProsody' 'StudentAcousticField'
+                . $Script; $system = Open-Kokoroku $Script '' $Composition; if ($VoiceHeight) { $system.Manifest.VoicePacks.Height[$VoiceHeight.Split('=')[0]] = [double]$VoiceHeight.Split('=')[1] }; $kernel = Open-KokorokuKernel $system 'StudentProsody' 'StudentAcousticField'
                 $null = Invoke-KokorokuStages $system 'Yes.'; if ($Tables) { $null = Open-KokorokuGeneratorStyle $system $Tables }
             } finally { $null = $Ready.Signal() }
             foreach ($job in $Jobs.GetConsumingEnumerable()) {
                 try {
+                    # The thread's own time on a core (schedstat, ns), against the wall clock: waiting for a core shows as the gap.
+                    $cpu0 = try { [long]([IO.File]::ReadAllText('/proc/thread-self/schedstat').Split(' ')[0]) } catch { -1L }
                     $watch = [Diagnostics.Stopwatch]::StartNew(); [Buffer]::BlockCopy($Blank, 0, $job.Target, 0, $Blank.Length)
-                    $clock = @{}; $made = Invoke-KokorokuStages $system $job.Text $clock; $stage = [Diagnostics.Stopwatch]::StartNew()
+                    $clock = @{}; $said = $system; $text = $job.Text
+                    if ($VoiceTags -and $text -cmatch '^\[voice:([a-z_]+)\] (.*)$') { $text = $Matches[2]; if (!$voices.ContainsKey($Matches[1])) { $voices[$Matches[1]] = Select-Kokoroku $system @{ Voice = $Matches[1] } }; $said = $voices[$Matches[1]] }
+                    $made = Invoke-KokorokuStages $said $text $clock; $stage = [Diagnostics.Stopwatch]::StartNew()
                     $kernel::PackHeart($made.Field, $made.F0, $Scales, $job.Target, 0); $clock['Pack'] = $stage.Elapsed.TotalMilliseconds; $stage.Restart()
                     if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style ($Steady ? $Steady : $made.F0) ; $clock['Levels'] = $stage.Elapsed.TotalMilliseconds; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
+                    if ($cpu0 -ge 0) { try { $job.CpuMs = ([long]([IO.File]::ReadAllText('/proc/thread-self/schedstat').Split(' ')[0]) - $cpu0) / 1e6 } catch { } }
                     $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.F0 = $made.F0; $job.Clock = $clock; $job.Ms = $watch.Elapsed.TotalMilliseconds
                     # The core this passage finished on (field 39 of the thread's stat), for the profile by core.
                     try { $job.Core = [int](([IO.File]::ReadAllText('/proc/thread-self/stat') -replace '^.*\) ', '').Split(' ')[36]) } catch { $job.Core = -1 }
                 } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $job.Done.Set() }
             }
-        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank).AddArgument($phoneTables).AddArgument($ready).AddArgument($steadyPitch)
+        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank).AddArgument($phoneTables).AddArgument($ready).AddArgument($steadyPitch).AddArgument($kv.ContainsKey('VoiceTags')).AddArgument([string]$kv.VoiceHeight)
         [pscustomobject]@{ Shell = $worker; Space = $workerSpace; Working = $worker.BeginInvoke() } })
         $prepare = { param($index, $slot) $job = [hashtable]::Synchronized(@{ Text = $passages[$index]; Index = $index; Input = $inputs[$slot]; Target = $inputs[$slot].Bytes; Done = [Threading.ManualResetEventSlim]::new(); Error = $null }); $jobs.Add($job); $job }
         $render = { param($job)
@@ -875,7 +891,7 @@ try {
         $passes = [int]$kv.Document * ($streamDocument ? 1 : 2)
         try {
         for ($pass = 0; $pass -lt $passes; $pass++) {
-            $overlap = $streamDocument -or $pass % 2 -eq 0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0; $stageTotals = @{}; $trail.Clear(); $coreMs = @{}; $coreN = @{}; $gc0 = @(0..2 | ForEach-Object { [GC]::CollectionCount($_) }); $gcPause0 = [GC]::GetTotalPauseDuration().TotalMilliseconds
+            $overlap = $streamDocument -or $frontOnly -or $pass % 2 -eq 0; $cpuTotal = 0.0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0; $stageTotals = @{}; $trail.Clear(); $coreMs = @{}; $coreN = @{}; $gc0 = @(0..2 | ForEach-Object { [GC]::CollectionCount($_) }); $gcPause0 = [GC]::GetTotalPauseDuration().TotalMilliseconds
             $rendered = [Collections.Generic.List[double]]::new(); $ahead = [Collections.Generic.Queue[object]]::new(); $asked = 0; $deep = $overlap ? $workers : 0
             if ($null -ne $ready) { $null = $ready.Wait(); $lines.Add("WorkersReadyMs=$($readyClock.Elapsed.TotalMilliseconds.ToString('F1',$inv)) Workers=$workers"); $ready = $null }
             $documentClock = [Diagnostics.Stopwatch]::StartNew()
@@ -899,6 +915,7 @@ try {
                     }
                     # Front-end time by stage across the pass (each worker's own clock), for the profile.
                     if ($null -ne $job.Core) { $coreMs["cpu$($job.Core)"] = [double]$coreMs["cpu$($job.Core)"] + $job.Ms; $coreN["cpu$($job.Core)"] = [int]$coreN["cpu$($job.Core)"] + 1 }
+                    if ($null -ne $job.CpuMs) { $cpuTotal += [double]$job.CpuMs }
                     if ($job.Clock) { foreach ($k in @($job.Clock.Keys)) { $stageTotals[$k] = [double]$stageTotals[$k] + [double]$job.Clock[$k] } }
                     if ($streamDocument) {
                         $slot = $slots[$i % 2]
@@ -911,6 +928,10 @@ try {
                         [Threading.Thread]::MemoryBarrier()
                         $Marshal::WriteInt32($slot.State, $slot.Samples)
                         if (!$i) { $streamRunning = $streamShell.BeginInvoke() }
+                    } elseif ($frontOnly) {
+                        # The front end alone: silence of the passage's length stands in for its samples.
+                        $said.Add([byte[]]::new(600 * $job.Ticks))
+                        if (!$i) { $firstMs = $documentClock.Elapsed.TotalMilliseconds }
                     } else {
                         $said.Add((& $finish $job))
                         if (!$i) { $firstMs = $documentClock.Elapsed.TotalMilliseconds }
@@ -934,7 +955,7 @@ try {
                 $lines.Add("StreamPass=$pass RequiredPcmTiles=$requiredTiles RenderedPcmTiles=$executedTiles DspInputWaitMs=$(($dspWaitTicks/19200.0).ToString('F3',$inv)) ProducerCapacityWaitMs=$($capacityWaitMs.ToString('F3',$inv))")
             }
             $generatorMetric = $streamDocument ? 'ConsumerWaitMs' : 'Generator'
-            $lines.Add("DocumentPass=$pass Overlap=$overlap Invocations=$invocations Ms=$($documentMs.ToString('F3',$inv)) Seconds=$(($documentBytes/48000.0).ToString('F3',$inv)) FirstMs=$($firstMs.ToString('F3',$inv)) Cleared=$(!$streamDocument -and $pass % 4 -eq 3) $generatorMetric=$(([Linq.Enumerable]::Average($rendered)).ToString('F1',$inv)) Prepare=$(([Linq.Enumerable]::Average($prepared)).ToString('F1',$inv)) Each=$(@($prepared).ForEach({ $_.ToString('F1',$inv) }) -join ',') Stages=$(@($stageTotals.Keys | Sort-Object).ForEach({ "${_}:$(([double]$stageTotals[$_]).ToString('F0',$inv))" }) -join ',') Cores=$(@($coreMs.Keys | Sort-Object).ForEach({ "${_}:$($coreN[$_])x$(([double]$coreMs[$_]/$coreN[$_]).ToString('F0',$inv))" }) -join ',') GC=$(@(0..2 | ForEach-Object { [GC]::CollectionCount($_) - $gc0[$_] }) -join '/') GcPauseMs=$(([GC]::GetTotalPauseDuration().TotalMilliseconds - $gcPause0).ToString('F0',$inv)) SHA256=$hash")
+            $lines.Add("DocumentPass=$pass Overlap=$overlap Invocations=$invocations Ms=$($documentMs.ToString('F3',$inv)) Seconds=$(($documentBytes/48000.0).ToString('F3',$inv)) FirstMs=$($firstMs.ToString('F3',$inv)) Cleared=$(!$streamDocument -and $pass % 4 -eq 3) $generatorMetric=$(($rendered.Count ? [Linq.Enumerable]::Average($rendered) : 0.0).ToString('F1',$inv)) Prepare=$(([Linq.Enumerable]::Average($prepared)).ToString('F1',$inv)) Each=$(@($prepared).ForEach({ $_.ToString('F1',$inv) }) -join ',') CpuMs=$($cpuTotal.ToString('F0',$inv)) Stages=$(@($stageTotals.Keys | Sort-Object).ForEach({ "${_}:$(([double]$stageTotals[$_]).ToString('F0',$inv))" }) -join ',') Cores=$(@($coreMs.Keys | Sort-Object).ForEach({ "${_}:$($coreN[$_])x$(([double]$coreMs[$_]/$coreN[$_]).ToString('F0',$inv))" }) -join ',') GC=$(@(0..2 | ForEach-Object { [GC]::CollectionCount($_) - $gc0[$_] }) -join '/') GcPauseMs=$(([GC]::GetTotalPauseDuration().TotalMilliseconds - $gcPause0).ToString('F0',$inv)) SHA256=$hash")
         }
         } finally {
             try {

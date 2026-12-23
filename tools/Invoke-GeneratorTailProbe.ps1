@@ -46,9 +46,15 @@ param(
     # Say every line of heart.txt as one document this many times, overlapped and not.
     [ValidateRange(0, 100)][int] $Document,
     [switch] $StreamDocument,
+    # Voice packs (.pt) beside the system on the phone. A passage that starts with [voice:name] is then said in that voice.
+    [string[]] $VoicePacks,
+    # name=ratio: that pack's height on the phone (VoicePacks.Height).
+    [string] $VoiceHeight,
     [ValidatePattern('^[a-zA-Z0-9 _-]+$')][string] $DeviceModel,
     # How many runspaces prepare passages for a document.
     [ValidateRange(1, 8)][int] $Workers = 1,
+    # A document's front end alone, with the generator call left out (silence stands in for each passage's samples).
+    [switch] $FrontOnly,
     [ValidatePattern('^(Passage|Steady|Trailing[0-9]+)$')][string] $LevelMode = 'Passage',
     # The phone makes each passage's generator coefficients from its text, instead of reading heart-style.bin.
     [switch] $PhoneStyle,
@@ -122,7 +128,10 @@ if ($GeneratorAssembly) {
     if ($HeartStyle) { [IO.File]::AppendAllText($spec, "HeartStyle=True`n") }
     if ($PhoneStyle) { [IO.File]::AppendAllText($spec, "PhoneStyle=True`n") }
     if ($Document) { [IO.File]::AppendAllText($spec, "Document=$Document`nWorkers=$Workers`nLevels=$LevelMode`n") }
+    if ($FrontOnly) { [IO.File]::AppendAllText($spec, "FrontOnly=True`n") }
     if ($StreamDocument) { [IO.File]::AppendAllText($spec, "StreamDocument=True`n") }
+    if ($VoicePacks) { [IO.File]::AppendAllText($spec, "VoiceTags=True`n") }
+    if ($VoiceHeight) { [IO.File]::AppendAllText($spec, "VoiceHeight=$VoiceHeight`n") }
     if ($Composition) { [IO.File]::AppendAllText($spec, "Composition=$Composition`n") }
 }
 if ($CapturePcm) {
@@ -136,7 +145,7 @@ if ($RingFeed) {
     $ring = @{}; for ($i = 0; $i -lt $h.Count; $i += 2) { $ring[$h[$i]] = [long]$h[$i + 1] }
     if ($ring.MailboxAt -lt 0) { throw 'The emission has no ring mailbox.' }
     [IO.File]::AppendAllLines($spec, [string[]]@('RingFeed=True', "RingSlots=$($ring.Slots)", "RingAt=$($ring.At)", "RingSlotBytes=$($ring.SlotBytes)", "RingXBytes=$($ring.XBytes)",
-        "RingSource=$($ring.SourceInputOffset)", "RingMailbox=$($ring.MailboxAt)", "RingPcmAt=$(if ($ring.ContainsKey('PcmAt')) { $ring.PcmAt } else { -1 })", "RingPcmSlotBytes=$([long]$ring.PcmSlotBytes)", "RingFieldSeeds=$(if ($ring.ContainsKey('FieldSeeds')) { $ring.FieldSeeds } else { -1 })", "RingSpans=$((@($ringLines | Select-Object -Skip 1 | Where-Object { $_ }) | ForEach-Object { $_ -replace ' ', ':' }) -join ',')"))
+        "RingSource=$($ring.SourceInputOffset)", "RingMailbox=$($ring.MailboxAt)", "RingPcmAt=$(if ($ring.ContainsKey('PcmAt')) { $ring.PcmAt } else { -1 })", "RingPcmSlotBytes=$([long]$ring.PcmSlotBytes)", "RingFieldSeeds=$(if ($ring.ContainsKey('FieldSeeds')) { $ring.FieldSeeds } else { -1 })", "RingEnd=$(if ($ring.ContainsKey('EndMark')) { $ring.EndMark } else { 0 })", "RingSpans=$((@($ringLines | Select-Object -Skip 1 | Where-Object { $_ }) | ForEach-Object { $_ -replace ' ', ':' }) -join ',')"))
 }
 if ($Serve) { [IO.File]::AppendAllText($spec, "Serve=True`n") }
 if ($Speech) { [IO.File]::AppendAllText($spec, "Speech=True`n") }
@@ -190,6 +199,7 @@ try {
             if ($HeartStyle -and !$PhoneStyle) { $files += , @((Join-Path $fixture 'heart-style.bin'), "$target/heart-style.bin") }
             $files += , ($Composition ? @((Join-Path $fixture 'Kokoroku.ps1'), "$target/system/Kokoroku.ps1") : @("$PSScriptRoot/../Kokoroku.ps1", "$target/Open-StudentHeart.ps1"))
             foreach ($n in 'heart.txt','scales.bin') { $files += , @((Join-Path $fixture $n), "$target/$n") }
+            if ($Composition) { foreach ($pack in $VoicePacks) { $files += , @($pack, "$target/system/$([IO.Path]::GetFileName($pack))") } }
         } else {
             $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin")
         }
