@@ -1768,11 +1768,14 @@ class StudentSmallDecoder {
             $c7 = [System.Runtime.Intrinsics.Vector128]::Create($y, $to + 7 * $step + 8)
         }
         for ([int] $k = 0; $k -lt $columns; $k++) {
-            [System.Runtime.Intrinsics.Vector128[float]] $u = [System.Runtime.Intrinsics.Vector128]::Create($x, $at)
-            [System.Runtime.Intrinsics.Vector128[float]] $v = [System.Runtime.Intrinsics.Vector128]::Create($x, $at + 4)
+            # Eight numbers are read with one check of their place, where four and four would take two.
+            [System.Runtime.Intrinsics.Vector256[float]] $uv = [System.Runtime.Intrinsics.Vector256]::Create($x, $at)
+            [System.Runtime.Intrinsics.Vector256[float]] $gh = [System.Runtime.Intrinsics.Vector256]::Create($w, $from)
+            [System.Runtime.Intrinsics.Vector128[float]] $u = [System.Runtime.Intrinsics.Vector256]::GetLower($uv)
+            [System.Runtime.Intrinsics.Vector128[float]] $v = [System.Runtime.Intrinsics.Vector256]::GetUpper($uv)
             [System.Runtime.Intrinsics.Vector128[float]] $z = [System.Runtime.Intrinsics.Vector128]::Create($x, $at + 8)
-            [System.Runtime.Intrinsics.Vector128[float]] $g = [System.Runtime.Intrinsics.Vector128]::Create($w, $from)
-            [System.Runtime.Intrinsics.Vector128[float]] $h = [System.Runtime.Intrinsics.Vector128]::Create($w, $from + 4)
+            [System.Runtime.Intrinsics.Vector128[float]] $g = [System.Runtime.Intrinsics.Vector256]::GetLower($gh)
+            [System.Runtime.Intrinsics.Vector128[float]] $h = [System.Runtime.Intrinsics.Vector256]::GetUpper($gh)
             $a0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::FusedMultiplyAddBySelectedScalar($a0, $u, $g, 0)
             $b0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::FusedMultiplyAddBySelectedScalar($b0, $v, $g, 0)
             $c0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::FusedMultiplyAddBySelectedScalar($c0, $z, $g, 0)
@@ -2552,6 +2555,186 @@ class StudentTextOperation {
         return $numbers
     }
 
+    # --- The same text numbers for ARM64, from weights read once for several tokens. Every row's 32 running
+    # sums, and the order they are added up in, are those of Project, so the numbers are the same to the last bit.
+    # Weights for Fold: two rows at a time, sixteen numbers about.
+    static [float[]] Braid([float[]] $w, [int] $first, [int] $rows, [int] $columns) {
+        [float[]] $q = [float[]]::new($rows * $columns)
+        [int] $at = 0
+        for ([int] $r = 0; $r -lt $rows; $r += 2) {
+            for ([int] $c = 0; $c -lt $columns; $c += 16) {
+                [Array]::Copy($w, $first + $r * $columns + $c, $q, $at, 16)
+                [Array]::Copy($w, $first + ($r + 1) * $columns + $c, $q, $at + 16, 16)
+                $at += 32
+            }
+        }
+        return $q
+    }
+
+    # y[token, row] += w[row, *] . x[token, *] for count tokens. rows is a multiple of 4 and columns of 32. Four rows
+    # stay at hand while every token passes them.
+    static [void] Fold([float[]] $w, [int] $rows, [int] $columns, [float[]] $x, [int] $from, [int] $stride, [int] $count, [float[]] $y, [int] $at, [int] $step) {
+        for ([int] $r = 0; $r -lt $rows; $r += 4) {
+            for ([int] $t = 0; $t -lt $count; $t++) {
+                [int] $p = $r * $columns
+                [System.Runtime.Intrinsics.Vector128[float]] $half = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                for ([int] $two = 0; $two -lt 2; $two++) {
+                    [System.Runtime.Intrinsics.Vector128[float]] $a0 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $a1 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $a2 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $a3 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $a4 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $a5 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $a6 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $a7 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $b0 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $b1 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $b2 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $b3 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $b4 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $b5 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $b6 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [System.Runtime.Intrinsics.Vector128[float]] $b7 = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+                    [int] $s = $from + $t * $stride
+                    [int] $end = $s + $columns
+                    while ($s -lt $end) {
+                        [System.Runtime.Intrinsics.Vector512[float]] $x0 = [System.Runtime.Intrinsics.Vector512]::Create($x, $s)
+                        [System.Runtime.Intrinsics.Vector512[float]] $u = [System.Runtime.Intrinsics.Vector512]::Create($w, $p)
+                        [System.Runtime.Intrinsics.Vector512[float]] $v = [System.Runtime.Intrinsics.Vector512]::Create($w, $p + 16)
+                        [System.Runtime.Intrinsics.Vector128[float]] $q0 = [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetLower($x0))
+                        $a0 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q0, [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetLower($u)), $a0)
+                        $b0 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q0, [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetLower($v)), $b0)
+                        [System.Runtime.Intrinsics.Vector128[float]] $q1 = [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetLower($x0))
+                        $a1 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q1, [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetLower($u)), $a1)
+                        $b1 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q1, [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetLower($v)), $b1)
+                        [System.Runtime.Intrinsics.Vector128[float]] $q2 = [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetUpper($x0))
+                        $a2 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q2, [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetUpper($u)), $a2)
+                        $b2 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q2, [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetUpper($v)), $b2)
+                        [System.Runtime.Intrinsics.Vector128[float]] $q3 = [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetUpper($x0))
+                        $a3 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q3, [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetUpper($u)), $a3)
+                        $b3 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q3, [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetUpper($v)), $b3)
+                        $x0 = [System.Runtime.Intrinsics.Vector512]::Create($x, $s + 16)
+                        $u = [System.Runtime.Intrinsics.Vector512]::Create($w, $p + 32)
+                        $v = [System.Runtime.Intrinsics.Vector512]::Create($w, $p + 48)
+                        $q0 = [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetLower($x0))
+                        $a4 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q0, [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetLower($u)), $a4)
+                        $b4 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q0, [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetLower($v)), $b4)
+                        $q1 = [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetLower($x0))
+                        $a5 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q1, [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetLower($u)), $a5)
+                        $b5 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q1, [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetLower($v)), $b5)
+                        $q2 = [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetUpper($x0))
+                        $a6 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q2, [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetUpper($u)), $a6)
+                        $b6 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q2, [System.Runtime.Intrinsics.Vector256]::GetLower([System.Runtime.Intrinsics.Vector512]::GetUpper($v)), $b6)
+                        $q3 = [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetUpper($x0))
+                        $a7 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q3, [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetUpper($u)), $a7)
+                        $b7 = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($q3, [System.Runtime.Intrinsics.Vector256]::GetUpper([System.Runtime.Intrinsics.Vector512]::GetUpper($v)), $b7)
+                        $s += 32
+                        $p += 64
+                    }
+                    $a0 = [System.Runtime.Intrinsics.Vector128]::Add($a0, $a4)
+                    $a1 = [System.Runtime.Intrinsics.Vector128]::Add($a1, $a5)
+                    $a2 = [System.Runtime.Intrinsics.Vector128]::Add($a2, $a6)
+                    $a3 = [System.Runtime.Intrinsics.Vector128]::Add($a3, $a7)
+                    $b0 = [System.Runtime.Intrinsics.Vector128]::Add($b0, $b4)
+                    $b1 = [System.Runtime.Intrinsics.Vector128]::Add($b1, $b5)
+                    $b2 = [System.Runtime.Intrinsics.Vector128]::Add($b2, $b6)
+                    $b3 = [System.Runtime.Intrinsics.Vector128]::Add($b3, $b7)
+                    if ([System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::IsSupported) {
+                        $a0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise([System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise($a0, $a1), [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise($a2, $a3))
+                        $b0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise([System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise($b0, $b1), [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise($b2, $b3))
+                        $a0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise($a0, $b0)
+                        if ($two -eq 0) { $half = $a0 } else { [System.Runtime.Intrinsics.Vector128]::CopyTo([System.Runtime.Intrinsics.Vector128]::Add([System.Runtime.Intrinsics.Vector128]::Create($y, $at + $t * $step + $r), [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise($half, $a0)), $y, $at + $t * $step + $r) }
+                    } else {
+                        $a0 = [System.Runtime.Intrinsics.X86.Sse3]::HorizontalAdd([System.Runtime.Intrinsics.X86.Sse3]::HorizontalAdd($a0, $a1), [System.Runtime.Intrinsics.X86.Sse3]::HorizontalAdd($a2, $a3))
+                        $b0 = [System.Runtime.Intrinsics.X86.Sse3]::HorizontalAdd([System.Runtime.Intrinsics.X86.Sse3]::HorizontalAdd($b0, $b1), [System.Runtime.Intrinsics.X86.Sse3]::HorizontalAdd($b2, $b3))
+                        $a0 = [System.Runtime.Intrinsics.X86.Sse3]::HorizontalAdd($a0, $b0)
+                        if ($two -eq 0) { $half = $a0 } else { [System.Runtime.Intrinsics.Vector128]::CopyTo([System.Runtime.Intrinsics.Vector128]::Add([System.Runtime.Intrinsics.Vector128]::Create($y, $at + $t * $step + $r), [System.Runtime.Intrinsics.X86.Sse3]::HorizontalAdd($half, $a0)), $y, $at + $t * $step + $r) }
+                    }
+                }
+            }
+        }
+    }
+
+    # Window: count tokens, eight at a time.
+    static [float[]] Slide([float[]] $source, [int] $count, [float[]] $reduce, [float[]] $expand, [int] $rank, [float[]] $bias) {
+        [float[]] $middle = [float[]]::new(8 * $rank)
+        [float[]] $made = [float[]]::new(8 * 512)
+        [float[]] $target = [float[]]::new(512 * ($count + 4))
+        for ([int] $t = 0; $t -lt $count; $t += 8) {
+            [int] $n = [Math]::Min(8, $count - $t)
+            [Array]::Clear($middle, 0, $middle.Length)
+            for ([int] $i = 0; $i -lt $n; $i++) { [Array]::Copy($bias, 0, $made, 512 * $i, 512) }
+            [StudentTextOperation]::Fold($reduce, $rank, 2560, $source, 512 * $t, 512, $n, $middle, 0, $rank)
+            [StudentTextOperation]::Fold($expand, 512, $rank, $middle, 0, $rank, $n, $made, 0, 512)
+            [Array]::Copy($made, 0, $target, 512 * ($t + 2), 512 * $n)
+        }
+        return $target
+    }
+
+    # 1 / (1 + e^-v)
+    static [System.Runtime.Intrinsics.Vector128[float]] Open([System.Runtime.Intrinsics.Vector128[float]] $v) {
+        [System.Runtime.Intrinsics.Vector128[float]] $one = [System.Runtime.Intrinsics.Vector128]::Create([float]1)
+        return [System.Runtime.Intrinsics.Vector128]::Divide($one, [System.Runtime.Intrinsics.Vector128]::Add($one, [System.Runtime.Intrinsics.Vector128]::Exp([System.Runtime.Intrinsics.Vector128]::Negate($v))))
+    }
+
+    # Reach for several pieces of one text side by side, each from nothing: piece p begins at token block * p, and only its first block
+    # tokens are kept. A single piece as long as the text is the forward pass. bias is 1,024 numbers.
+    static [void] March([float[]] $x, [int] $count, [int] $block, [int] $ahead, [float[]] $reduce, [float[]] $expand, [int] $rank, [float[]] $bias, [int] $direction, [float[]] $output) {
+        [int] $pieces = [int][Math]::Floor(($count + $block - 1) / [double]$block)
+        [float[]] $inputs = [float[]]::new(768 * $pieces)
+        [float[]] $cell = [float[]]::new(256 * $pieces)
+        [float[]] $middle = [float[]]::new($rank * $pieces)
+        [float[]] $gates = [float[]]::new(1024 * $pieces)
+        [System.Runtime.Intrinsics.Vector128[float]] $one = [System.Runtime.Intrinsics.Vector128]::Create([float]1)
+        [System.Runtime.Intrinsics.Vector128[float]] $two = [System.Runtime.Intrinsics.Vector128]::Create([float]2)
+        [int] $live = $pieces
+        for ([int] $step = 0; $step -lt $block + $ahead; $step++) {
+            # Later pieces are never longer, so those still going are the first ones.
+            while ($live -gt 0 -and $step -ge [Math]::Min($count - $block * ($live - 1), $block + $ahead)) { $live-- }
+            if ($live -eq 0) { return }
+            for ([int] $p = 0; $p -lt $live; $p++) {
+                [int] $t = $block * $p + $step
+                if ($direction -eq 1) { $t = $block * $p + [Math]::Min($count - $block * $p, $block + $ahead) - 1 - $step }
+                [Array]::Copy($x, 512 * ($t + 2), $inputs, 768 * $p, 512)
+                [Array]::Copy($bias, 0, $gates, 1024 * $p, 1024)
+            }
+            [Array]::Clear($middle, 0, $rank * $live)
+            [StudentTextOperation]::Fold($reduce, $rank, 768, $inputs, 0, 768, $live, $middle, 0, $rank)
+            [StudentTextOperation]::Fold($expand, 1024, $rank, $middle, 0, $rank, $live, $gates, 0, 1024)
+            for ([int] $p = 0; $p -lt $live; $p++) {
+                [int] $t = $step
+                if ($direction -eq 1) { $t = [Math]::Min($count - $block * $p, $block + $ahead) - 1 - $step }
+                [bool] $kept = $t -lt $block
+                [int] $o = 512 * ($block * $p + $t) + 256 * $direction
+                [int] $g = 1024 * $p
+                for ([int] $c = 0; $c -lt 256; $c += 4) {
+                    [System.Runtime.Intrinsics.Vector128[float]] $in = [StudentTextOperation]::Open([System.Runtime.Intrinsics.Vector128]::Create($gates, $g + $c))
+                    [System.Runtime.Intrinsics.Vector128[float]] $keep = [StudentTextOperation]::Open([System.Runtime.Intrinsics.Vector128]::Create($gates, $g + 256 + $c))
+                    [System.Runtime.Intrinsics.Vector128[float]] $out = [StudentTextOperation]::Open([System.Runtime.Intrinsics.Vector128]::Create($gates, $g + 768 + $c))
+                    [System.Runtime.Intrinsics.Vector128[float]] $new = [System.Runtime.Intrinsics.Vector128]::Create($gates, $g + 512 + $c)
+                    $new = [System.Runtime.Intrinsics.Vector128]::Subtract([System.Runtime.Intrinsics.Vector128]::Multiply([StudentTextOperation]::Open([System.Runtime.Intrinsics.Vector128]::Add($new, $new)), $two), $one)
+                    [System.Runtime.Intrinsics.Vector128[float]] $held = [System.Runtime.Intrinsics.Vector128]::FusedMultiplyAdd($keep, [System.Runtime.Intrinsics.Vector128]::Create($cell, 256 * $p + $c), [System.Runtime.Intrinsics.Vector128]::Multiply($in, $new))
+                    [System.Runtime.Intrinsics.Vector128]::CopyTo($held, $cell, 256 * $p + $c)
+                    $held = [System.Runtime.Intrinsics.Vector128]::Multiply($out, [System.Runtime.Intrinsics.Vector128]::Subtract([System.Runtime.Intrinsics.Vector128]::Multiply([StudentTextOperation]::Open([System.Runtime.Intrinsics.Vector128]::Add($held, $held)), $two), $one))
+                    [System.Runtime.Intrinsics.Vector128]::CopyTo($held, $inputs, 768 * $p + 512 + $c)
+                    if ($kept) { [System.Runtime.Intrinsics.Vector128]::CopyTo($held, $output, $o + $c) }
+                }
+            }
+        }
+    }
+
+    # Everything Flow does after Look, from braided weights: reducer and expander of the two windows, the forward and the backward pass.
+    static [float[]] Tell([float[]] $x, [int] $count, [int] $block, [int] $ahead, [float[][]] $braids, [int[]] $ranks, [float[]] $bias0, [float[]] $bias1, [float[]] $forthBias, [float[]] $backBias, [float[]] $gain, [float[]] $shift) {
+        [StudentTextOperation]::Normalize($x, $count, $gain, $shift, 0)
+        $x = [StudentTextOperation]::Slide($x, $count, $braids[0], $braids[1], $ranks[0], $bias0)
+        [StudentTextOperation]::Normalize($x, $count, $gain, $shift, 1)
+        $x = [StudentTextOperation]::Slide($x, $count, $braids[2], $braids[3], $ranks[1], $bias1)
+        [StudentTextOperation]::Normalize($x, $count, $gain, $shift, 2)
+        [float[]] $numbers = [float[]]::new(512 * $count)
+        [StudentTextOperation]::March($x, $count, $count, 0, $braids[4], $braids[5], $ranks[2], $forthBias, 0, $numbers)
+        [StudentTextOperation]::March($x, $count, $block, $ahead, $braids[6], $braids[7], $ranks[3], $backBias, 1, $numbers)
+        return $numbers
+    }
     # Half precision as stored, in little-endian pairs. Finite values only. PSC does not yet convert System.Half.
     static [float[]] Widen([byte[]] $bytes, [int] $first, [int] $count) {
         [float[]] $values = [float[]]::new($count)
@@ -2589,7 +2772,7 @@ function Read-StudentText([type] $Kernel, [byte[]] $Bytes) {
     $ranks = foreach ($i in 0..3) { $reader.ReadInt32() }; $at = [int]$reader.BaseStream.Position; $sizes = @((2560 * $symbols.Length), 1536, 1536)
     foreach ($i in 0..3) { $rows, $columns = $i -lt 2 ? (512, 2560) : (1024, 768); $sizes += ($ranks[$i] ? $ranks[$i] * ($rows + $columns) : $rows * $columns), $rows }
     $blocks = foreach ($size in $sizes) { , $Kernel::Widen($Bytes, $at, $size); $at += 2 * $size }; if ($at -ne $Bytes.Length) { throw 'The text procedure has another length than its header says.' }
-    [pscustomobject]@{ Kernel = $Kernel; Ahead = 0; Block = 32; Symbols = $symbols; Ranks = $ranks; Table = $blocks[0]; Gain = $blocks[1]; Shift = $blocks[2]; Weights = $blocks[3, 5, 7, 9]; Bias = $blocks[4, 6, 8, 10] }
+    [pscustomobject]@{ Kernel = $Kernel; Ahead = 0; Block = 32; Braids = $null; Symbols = $symbols; Ranks = $ranks; Table = $blocks[0]; Gain = $blocks[1]; Shift = $blocks[2]; Weights = $blocks[3, 5, 7, 9]; Bias = $blocks[4, 6, 8, 10] }
 }
 
 # What the three windows make of each token. A window reads two tokens on each side, so the three read six.
@@ -2605,6 +2788,11 @@ function Get-StudentTextWindows($Text, [int[]] $Tokens, [int] $First = 0) {
 # is needed, and the text is one stream (Step-StudentTextStream). 16 ahead moves the field by about 0.3 % on Alice
 # (docs/results/front-end-stream-20261221.md). 0 is the whole pass.
 function Get-StudentTextNumbers($Text, [int[]] $Tokens) {
+    if ($Text.Ahead -gt 0 -and $Text.Braids) {
+        $count = $Tokens.Length; $rows = [int[]]::new($count); $make = $Text.Kernel; $back = [float[]]::new(1024); [Array]::Copy($Text.Bias[3], 0, $back, 0, 1024)
+        for ($i = 0; $i -lt $count; $i++) { $rows[$i] = [Array]::IndexOf($Text.Symbols, $Tokens[$i]); if ($rows[$i] -lt 0) { throw "FAIL_INSUFFICIENT_DATA at token $i (id $($Tokens[$i])): the small text encoder has no row for it" } }
+        return , $make::Tell($make::Look($rows, $Text.Table, $Text.Symbols.Length), $count, $Text.Block, $Text.Ahead, $Text.Braids, [int[]]$Text.Ranks, $Text.Bias[0], $Text.Bias[1], $Text.Bias[2], $back, $Text.Gain, $Text.Shift)
+    }
     if ($Text.Ahead -gt 0) {
         # What Step-StudentTextStream gives for the whole text at once, without its copies.
         $stream = New-StudentTextStream $Text; $x = Get-StudentTextWindows $Text $Tokens
@@ -2653,6 +2841,12 @@ function Step-StudentTextStream($Stream, [int[]] $Tokens, [switch] $End) {
 
 # Levels that never move: a voice's typical ones (student/Measure-DecoderLevels.ps1) in place of the passage's own, a voice row chosen
 # for one length instead of the passage's, and a text encoder that looks 16 sounds ahead. No part of the field then waits for an end.
+# Lays the text weights out for Tell, which ARM64 is faster with. Both ways give the same numbers.
+function Set-StudentTextBraids($Text) {
+    if (@($Text.Ranks.Where({ $_ -lt 32 -or $_ % 32 })).Count) { return }; $braids = [float[][]]::new(8)
+    foreach ($i in 0..3) { $rows, $columns = $i -lt 2 ? (512, 2560) : (1024, 768); $rank = $Text.Ranks[$i]; $braids[2 * $i] = $Text.Kernel::Braid($Text.Weights[$i], 0, $rank, $columns); $braids[2 * $i + 1] = $Text.Kernel::Braid($Text.Weights[$i], $rank * $columns, $rows, $rank) }
+    $Text.Braids = $braids
+}
 function Set-StudentSteadyLevels($Decoder, [byte[]] $Bytes) {
     $reader = [IO.BinaryReader]::new([IO.MemoryStream]::new($Bytes)); if ($reader.ReadString() -cne 'StudentDecoderLevels/1') { throw 'Not decoder levels.' }
     $sounds = $reader.ReadInt32(); $steady = [float[][]]::new(20)
@@ -7326,12 +7520,28 @@ function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]
     return , ($Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $Style.Levels, $Pitch))
 }
 
+# The small decoder. Its numbers are read once and shared by every worker in the process, so that they share the processor's cache
+# too. What a worker writes, the parts settled for a passage and the work buffers, is its own.
+function Open-KokorokuDecoder($System, [string] $Field) {
+    $names = @("Decoder$($Field -ceq 'Streaming' ? 'Balanced' : $Field)") + @($Field -ceq 'Streaming' ? 'DecoderLevels' : @()) + 'SmallDecoderKernel', 'TextKernel'
+    $process = [AppDomain]::CurrentDomain; $key = "Kokoroku.Decoder.$($names.ForEach({ $System.Manifest.Resources[$_].SHA256 }) -join '.')"
+    [Threading.Monitor]::Enter($process)
+    try {
+        $shared = $process.GetData($key)
+        if ($null -eq $shared) {
+            $shared = Open-StudentSmallDecoder (Open-KokorokuKernel $System 'SmallDecoderKernel' 'StudentSmallDecoder') (Open-KokorokuKernel $System 'TextKernel' 'StudentTextOperation') (Read-KokorokuResource $System $names[0])
+            if ($Field -ceq 'Streaming') { Set-StudentSteadyLevels $shared (Read-KokorokuResource $System 'DecoderLevels'); if ([Runtime.Intrinsics.Arm.AdvSimd+Arm64]::IsSupported -or $env:KOKOROKU_BRAIDS) { Set-StudentTextBraids $shared.Text } }
+            $process.SetData($key, $shared)
+        }
+        [pscustomobject]@{ Kernel = $shared.Kernel; Parts = [float[][]]$shared.Parts.Clone(); Shape = $shared.Shape; Directions = $shared.Directions; Levels = $shared.Levels; Shares = $shared.Shares; Hold = [float[][]]::new(16); Work = [float[][]]::new(14); Tiled = $shared.Tiled; Steady = $shared.Steady; Sounds = $shared.Sounds; Text = $shared.Text }
+    } finally { [Threading.Monitor]::Exit($process) }
+}
 function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false, $Reading = $null) {
     $choose = $System.Composition; $watch = [Diagnostics.Stopwatch]::StartNew(); $lap = { param($n) $Clock[$n] += $watch.Elapsed.TotalMilliseconds; $watch.Restart() }
     $front = Open-KokorokuPronunciation $System $choose.Pronunciation; $package = Open-KokorokuPackage $System
     $kernel = Open-KokorokuKernel $System 'StudentProsody' 'StudentAcousticField'; $model = Use-KokorokuPart $System 'Model' { Open-StudentHeart $package }
     $split = if ($choose.Pitch -ceq 'Steady' -or $choose.Field -ceq 'Split') { Use-KokorokuPart $System 'Split' { Open-StudentFieldSplit (Open-KokorokuKernel $System 'StudentFieldSplit' 'StudentFieldSplit') $model } }
-    $decoder = if ($choose.Field -cnotin 'Shipping', 'Split', 'Stock') { Use-KokorokuPart $System "Field:$($choose.Field)" { $d = Open-StudentSmallDecoder (Open-KokorokuKernel $System 'SmallDecoderKernel' 'StudentSmallDecoder') (Open-KokorokuKernel $System 'TextKernel' 'StudentTextOperation') (Read-KokorokuResource $System "Decoder$($choose.Field -ceq 'Streaming' ? 'Balanced' : $choose.Field)"); if ($choose.Field -ceq 'Streaming') { Set-StudentSteadyLevels $d (Read-KokorokuResource $System 'DecoderLevels') }; $d } }
+    $decoder = if ($choose.Field -cnotin 'Shipping', 'Split', 'Stock') { Use-KokorokuPart $System "Field:$($choose.Field)" { Open-KokorokuDecoder $System $choose.Field } }
     $styles = Open-KokorokuVoice $System $choose.Voice; & $lap 'Opening'
 
     $read = $front.Pronounce.Invoke($Text)

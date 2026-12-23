@@ -185,10 +185,10 @@
         LearnerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentLearner.dll'; Kind = 'Realization'; SHA256 = '69CAE3A53E3BFC2ED1517F321382DFFE7D35801C1C49E83E0F8D71D484E4C437'
             Source = 'StudentRule and StudentLearner in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '46285A0E412C0BF246D0F2DE45D3E31B0E8981355B296241F4F75BDBBD7E010C'
+        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '7BB630C6FA8B882A0A601053DF4776EEB6D7063615F8B049DBB74103DF58505F'
             Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '2C042564303E657ADA85231FAA90B24924DDE4D0A4FF05C76156EE9929EF5822'
+        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = 'DB2A70A41FABD25A5A851DC158064B3FF6E7BD18A09DEC82DE4CD5C5E1066CD0'
             Source = 'StudentTextOperation in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         DecoderFidelity = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderFidelity.bin'; Kind = 'Machinery'; SHA256 = '441987B791F00F61B125E7CF81032AE22D96DE8B83DDA02395FF1508039388B3'
