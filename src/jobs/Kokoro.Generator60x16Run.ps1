@@ -255,6 +255,8 @@ function New-KokoroGenerator60x16RunSteps {
         # Voice levels that change inside a stream: per span four banks of K/M/S for all 48 sites and, per channel count, a table of
         # four (first tile, bank), signed tiles from the span's first (SpanTiles k, or 6 SpanTiles k), unused ones 0x7FFFFFFF, in a ring of level slots after the input and PCM slots (InputRingLayout.Levels).
         [switch]$LevelBanks,
+        # In looped spans the tail joins the 128-channel section's free-running region: two more stages per tile, in VTCM.
+        [switch]$JoinedTail,
         # The PCM goes out through the ring too: span k's tail writes its PCM to PCM slot k mod InputRing (in the input
         # buffer, after the input slots) instead of the output, and waits before span k until the consumer has taken
         # span k - InputRing (mailbox byte 4, the host's line: consumed span count).
@@ -371,6 +373,7 @@ function New-KokoroGenerator60x16RunSteps {
     if($InputRingOnly -and -not $PcmRing){ throw 'The ring-only input needs -PcmRing.' }
     if($PcmRing -and (-not $InputRingMailbox -or $ValidPcmSpans -or $DocumentStream)){ throw 'The PCM ring needs -InputRingMailbox, without -ValidPcmSpans or -DocumentStream.' }
     if($LevelBanks -and -not ($InputRingMailbox -and $RoundedKernels -and $OnePass -and $TallBlocks -and $MatrixThread -and $Brigade -and $HostCoefficients) -or ($LevelBanks -and $ControllerContact)){ throw 'Level banks need -InputRingMailbox and the rounded generator with all its options.' }
+    if($JoinedTail -and -not ($Tail -and $WorkspaceWindows -and $RoundedKernels -and $MatrixThread -and $Brigade) -or ($JoinedTail -and ($ValidPcmSpans -or $DocumentStream))){ throw 'The joined tail needs -Tail -WorkspaceWindows and the rounded generator with all its options, without -ValidPcmSpans or -DocumentStream.' }
     if($InputRingMailbox -and (-not $InputRing -or $InputRingSelfFeed)){ throw 'The ring mailbox needs -InputRing without -InputRingSelfFeed.' }
     if($InputRing -and -not ($SpanSource -and $WorkspaceWindows -and $SeededNoise)){ throw 'The input ring needs -SpanSource -WorkspaceWindows -SeededNoise.' }
     if($WorkspaceWindows -and (-not $spanMode -or $ExportFrontTensors)){ throw 'Workspace windows are a span option without exported front tensors.' }
@@ -527,6 +530,13 @@ function New-KokoroGenerator60x16RunSteps {
         foreach($r in @(@('Input',$ringBytes),@('Levels',(3L*$branches*$ringBytes)),@('Stage',(3L*$branches*$ringBytes)),@('Mean',([long]$batch*$tileBytes)),@('Moments',(16L*$Channels)),@('Kms',$(if($LevelBanks){0L}else{6L*$branches*$kmsBytes})),@('Records',(6L*$branches*$recordBytes)),@('Controller',$(if($ControllerContact){$controllerBytes}else{0L})),@('Progress',128L))){ $tileRegions[$r[0]]=$at; $at+=& $al $r[1] }
         $tileWeightAt=[long[]]::new(6*$branches); foreach($g in $tileStages){ $tileWeightAt[6*$g.Branch+$g.Stage]=$at; $at+=$g.WeightBytes }
         if($LevelBanks){ $at=& $al $at; $tileRegions.Kms=$at; $at+=& $al (4L*6*$branches*$kmsBytes); $tileRegions.LevelTable=$at; $at+=128L }
+        if($JoinedTail -and $sfx -ceq '_c128'){
+            # The joined tail: conv_post's input and the spectrum as rings of eight tiles after two guard tiles (copies of
+            # the last two), its weights and tables, and per hand the logits, combined samples and packed PCM of a tile.
+            $at=& $al $at
+            foreach($r in @(@('TailHigh',81920L),@('TailLow',81920L),@('TailSpectrum',40960L),@('TailSpectrumLow',40960L),@('TailWeights',172032L),@('TailTables',16384L),@('TailScratch',($batch*12288L)))){
+                if([math]::Floor($at/1048576) -ne [math]::Floor(($at+$r[1]-1)/1048576)){ $at=[long]([math]::Ceiling($at/1048576)*1048576) }
+                $tileRegions[$r[0]]=$at; $at+=& $al $r[1] } }
         $vtcmBytes=[math]::Max($vtcmBytes,(& $al $at))
         if($vtcmBytes -gt 8388608){throw 'The backward schedule does not fit VTCM.'}
     }
@@ -1726,7 +1736,43 @@ function New-KokoroGenerator60x16RunSteps {
     $packControl={param([int]$from) if(-not $VectorPackets){ return }
         foreach($record in $calls){ $record.low.Pack=0; $record.high.Pack=0 }
         $tail=Group-HexagonPackets $s.GetRange($from,$s.Count-$from).ToArray() -Control; $s.RemoveRange($from,$s.Count-$from); foreach($step in $tail){ $s.Add($step) } }
-    $setState={param([int]$phase) & $listSlot 2 17 128; & $listValue 1 17 4 $phase; $s.Add(@{Op='store';s=2;t=1;Offset=0})}
+    $tailJoin=$false; $phases=6; $stateShift=4
+    # Joined tail (-JoinedTail, a looped span's run): tile t goes on from its mean, the final tensor's tile t - 3, through
+    # stage 6, conv_post of tile t - 4 and its spectrum, and stage 7, the iSTFT of tile t - 5 and its PCM. Both
+    # convolutions read tiles t - 2 .. t of their ring, as the section's do. Its state words are 32 t + phase: 2 st + 1
+    # ready, 30 taken, 31 done. A stage's planes take the tile's slot of the section's planes: six planes of 4 KiB.
+    $joinStride=8L*8192
+    $copyTiles={param([long]$src,[long]$dst,[long]$bytes) & $ptr 7 18 ($src+1024); & $ptr 8 18 ($dst+1024); & $imm 9 ($bytes/2048); & $call 'history_copy_croutons'}
+    # The tile in slot 6 or 7 of a ring goes to its guard tile too. $shift: 13 for 8 KiB tiles, 12 for the spectrum's.
+    $joinMirror={param([long[]]$rings,[int]$shift) $plain=& $label; $bytes=1L -shl $shift
+        $s.Add(@{Op='imm';d=7;i=7}); $s.Add(@{Op='and';d=6;s=17;t=7}); $s.Add(@{Op='imm';d=7;i=6}); $s.Add(@{Op='gtu';d=0;s=7;t=6}); $s.Add(@{Op='jump-p';u=0;Label=$plain})
+        foreach($ring in $rings){ & $joinSlot 7 ($ring+1024) $shift; & $imm 8 (-8*$bytes); $s.Add(@{Op='add';d=8;s=7;t=8}); & $imm 9 ($bytes/2048); & $call 'history_copy_croutons' }
+        $s.Add(@{Op='label';Name=$plain}) }
+    # r <- tile r17's slot in a ring whose first slot (after the guards) is at base.
+    $joinSlot={param([int]$r,[long]$base,[int]$shift) $s.Add(@{Op='imm';d=15;i=7}); $s.Add(@{Op='and';d=$r;s=17;t=15}); $s.Add(@{Op='asl-i';d=$r;s=$r;i=$shift}); & $imm 15 $base; $s.Add(@{Op='add';d=$r;s=$r;t=15}); $s.Add(@{Op='add';d=$r;s=$r;t=18}) }
+    # Before the run: the final tensor's four tiles before its first mean through the leaky ReLU, two spectrum tiles, and
+    # in the list the address tile 0's PCM would have.
+    $joinPrime={
+        & $mark 'Boundary' 'Tail'; & $sync
+        & $wsCheck 'Main128.Final' $span.Index 'Read' ($span.T0-2) ($span.T1+2)
+        $first=$batch*($span.K0-(& $runOrigin $span.K0)); $slot=($first+4)%8
+        if($batch -ne 4 -or $span.T0 -ne $batch*$span.K0-5 -or $span.T1 -ne $batch*$span.K1-5 -or $slot%4){ throw 'A joined tail makes the PCM of its own steps.' }
+        & $dma 18 $tileRegions.TailWeights 21 $tailWeightOffset 172032; & $dma 18 $tileRegions.TailTables 22 $tailParameterOffset 16384
+        & $dma 18 $tileRegions.Mean 25 ($finalOffset+($span.T0-2)*8192L) 32768
+        & $ptr 0 18 $tileRegions.Mean; & $ptr 1 18 ($tileRegions.TailHigh+(2+$slot)*8192L); & $ptr 2 18 ($tileRegions.TailLow+(2+$slot)*8192L); & $imm 3 256; & $call 'body_leaky'
+        if($slot){ foreach($ring in $tileRegions.TailHigh,$tileRegions.TailLow){ & $copyTiles ($ring+8*8192L) $ring 16384 } }
+        $s.Add(@{Op='syncht'})
+        & $ptr 0 18 ($tileRegions.TailHigh+(3+$slot)*8192L); & $ptr 1 18 ($tileRegions.TailLow+(3+$slot)*8192L); & $ptr 2 18 $tileRegions.TailWeights; & $ptr 3 18 $tileRegions.TailTables; & $imm 4 2; & $ptr 5 18 $tileRegions.Planes; & $call 'body_conv_post_j'
+        $s.Add(@{Op='syncht'})
+        & $ptr 0 18 $tileRegions.Planes; & $ptr 1 18 $tileRegions.TailScratch; & $ptr 2 18 ($tileRegions.TailSpectrum+(4+$slot)*4096L); & $ptr 3 18 ($tileRegions.TailTables+8192); & $imm 4 2; & $call 'body_planes_spectrum_j'
+        if($slot){ foreach($ring in $tileRegions.TailSpectrum,$tileRegions.TailSpectrumLow){ & $copyTiles ($ring+8*4096L) $ring 8192 } }
+        $pcmFrom=$s.Count
+        if($PcmRing){ $pcmSlotAt=$pcmRingAt+($span.Index % $InputRing)*$pcmSlotBytes; & $ptr 1 20 ($pcmSlotAt-320L*$first)
+            if($s[$pcmFrom].Op -cne 'lo'){ throw 'A PCM slot address is not an immediate.' }; $s[$pcmFrom].Ring=@{Base=($pcmRingAt-320L*$first);SlotBytes=$pcmSlotBytes;Slots=$InputRing} }
+        else { & $ptr 1 23 ($pcmOffset+320L*($span.T0-$first)) }
+        & $ptr 2 25 $listOffset; $s.Add(@{Op='store';s=2;t=1;Offset=80}); $s.Add(@{Op='syncht'})
+        & $mark 'Tail' 'Main128' }
+    $setState={param([int]$phase) & $listSlot 2 17 128; & $listValue 1 17 $stateShift $phase; $s.Add(@{Op='store';s=2;t=1;Offset=0})}
     $waitWord={param([int]$baseReg,[int]$offset,[int]$valueReg)   # until the word equals the register
         $again=& $label; $ready=& $label
         $s.Add(@{Op='load';d=3;s=$baseReg;Offset=$offset}); $s.Add(@{Op='eq';d=0;s=3;t=$valueReg}); $s.Add(@{Op='jump-p';u=0;Label=$ready}); & $spinStart
@@ -1754,6 +1800,7 @@ function New-KokoroGenerator60x16RunSteps {
         $s.Add(@{Op='addi';d=4;s=4;i=1}); $s.Add(@{Op='lsr-i';d=4;s=4;i=1}); $s.Add(@{Op='asl-i';d=4;s=4;i=1}); $s.Add(@{Op='add';d=4;s=4;t=17}); $s.Add(@{Op='min';d=16;s=4;t=16}) }
     # -halo: at least 0 ends the region at the valid PCM. Hand 0 reads that word once and the others take its limit.
     $pullRegion={param([int]$thread,[int]$halo=-1)
+        $phases=if($tailJoin){8}else{6}; $stateShift=if($tailJoin){5}else{4}; $taken=(1 -shl $stateShift)-2; $done=$taken+1
         $from=$s.Count; $st=0; $batchShift=0; $blockShift=$tileShift   # the ring addresses take a tile in r17 here, not a block
         $loop=& $label; $try=& $label; $begin=& $label; $idle=& $label; $wasIdle=& $label; $leave=& $label; $start=& $label; $got=& $label
         & $ptr 26 25 $listOffset
@@ -1763,33 +1810,33 @@ function New-KokoroGenerator60x16RunSteps {
             $s.Add(@{Op='addi';d=21;s=22;i=-1}); & $waitWord 26 320 21
             if($halo -ge 0){ & $validEnd $halo }
             $s.Add(@{Op='asl-i';d=21;s=17;i=2}); $s.Add(@{Op='store';s=26;t=21;Offset=64}); $s.Add(@{Op='store';s=26;t=21;Offset=72}); $s.Add(@{Op='asl-i';d=1;s=16;i=2}); $s.Add(@{Op='store';s=26;t=1;Offset=68})
-            for($k=1;$k -le 8;$k++){ $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $setState 15; & $setFills 7 }
-            & $addr 0 "body_matrix$sfx"; $s.Add(@{Op='store';s=26;t=0;Offset=8}); $s.Add(@{Op='store';s=26;t=18;Offset=12}); $s.Add(@{Op='store';s=26;t=25;Offset=16})
+            for($k=1;$k -le 8;$k++){ $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $setState $done; & $setFills ($phases+1) }
+            & $addr 0 "body_matrix$sfx$(if($tailJoin){'_j'})"; $s.Add(@{Op='store';s=26;t=0;Offset=8}); $s.Add(@{Op='store';s=26;t=18;Offset=12}); $s.Add(@{Op='store';s=26;t=25;Offset=16})
             $s.Add(@{Op='syncht'}); $s.Add(@{Op='store';s=26;t=22;Offset=0}); $s.Add(@{Op='addi';d=0;s=26;i=0}); $s.Add(@{Op='imm';d=1;i=1}); $s.Add(@{Op='trap0';i=0x11})
         } else { & $waitWord 26 0 22 }
         $s.Add(@{Op='load';d=27;s=26;Offset=68}); $s.Add(@{Op='imm';d=23;i=0})
         if($halo -ge 0 -and $thread){ $s.Add(@{Op='lsr-i';d=16;s=27;i=2}) }
         $s.Add(@{Op='label';Name=$loop}); $s.Add(@{Op='load';d=21;s=26;Offset=64})
         for($k=6;$k -ge 1;$k--){ $next=& $label
-            $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $listSlot 2 17 128; $s.Add(@{Op='load';d=19;s=2;Offset=0}); $s.Add(@{Op='asl-i';d=4;s=17;i=4}); $s.Add(@{Op='sub';d=19;s=19;t=4})
-            $s.Add(@{Op='imm';d=4;i=12}); $s.Add(@{Op='gtu';d=0;s=4;t=19}); $yes=& $label; $s.Add(@{Op='jump-p';u=0;Label=$yes}); & $jump $next
+            $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $listSlot 2 17 128; $s.Add(@{Op='load';d=19;s=2;Offset=0}); $s.Add(@{Op='asl-i';d=4;s=17;i=$stateShift}); $s.Add(@{Op='sub';d=19;s=19;t=4})
+            $s.Add(@{Op='imm';d=4;i=(2*$phases)}); $s.Add(@{Op='gtu';d=0;s=4;t=19}); $yes=& $label; $s.Add(@{Op='jump-p';u=0;Label=$yes}); & $jump $next
             $s.Add(@{Op='label';Name=$yes}); $s.Add(@{Op='imm';d=4;i=1}); $s.Add(@{Op='and';d=5;s=19;t=4}); $s.Add(@{Op='eq';d=0;s=5;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$try})
             $s.Add(@{Op='label';Name=$next}) }
         $s.Add(@{Op='gt';d=0;s=27;t=21}); $s.Add(@{Op='jump-p';u=0;Label=$begin})
         # Every tile has started: leave when the last six are done.
-        for($k=6;$k -ge 1;$k--){ $next=& $label; $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $listSlot 2 17 128; & $listValue 4 17 4 15; $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='eq';d=0;s=3;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$next}); & $jump $idle; $s.Add(@{Op='label';Name=$next}) }
+        for($k=6;$k -ge 1;$k--){ $next=& $label; $s.Add(@{Op='addi';d=17;s=21;i=(-$k)}); & $listSlot 2 17 128; & $listValue 4 17 $stateShift $done; $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='eq';d=0;s=3;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$next}); & $jump $idle; $s.Add(@{Op='label';Name=$next}) }
         & $jump $leave
-        $s.Add(@{Op='label';Name=$begin}); $s.Add(@{Op='addi';d=17;s=21;i=-6}); & $listSlot 2 17 128; & $listValue 4 17 4 15; $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='eq';d=0;s=3;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$start})
+        $s.Add(@{Op='label';Name=$begin}); $s.Add(@{Op='addi';d=17;s=21;i=-6}); & $listSlot 2 17 128; & $listValue 4 17 $stateShift $done; $s.Add(@{Op='load';d=3;s=2;Offset=0}); $s.Add(@{Op='eq';d=0;s=3;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$start})
         $s.Add(@{Op='label';Name=$idle}); $s.Add(@{Op='imm';d=4;i=1}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$wasIdle}); $s.Add(@{Op='imm';d=23;i=1}); & $tickStart $thread; & $spinStart
         $s.Add(@{Op='label';Name=$wasIdle}); $s.Add(@{Op='pause';i=$poolPause}); & $spinCheck 3; & $jump $loop
         # Claims. A lost race takes the timed wait, then looks again from the oldest tile: no path here can repeat without a time limit.
-        $s.Add(@{Op='label';Name=$try}); $s.Add(@{Op='load-locked';d=3;s=2}); $s.Add(@{Op='asl-i';d=4;s=17;i=4}); $s.Add(@{Op='add';d=5;s=4;t=19}); $same=& $label; $s.Add(@{Op='eq';d=0;s=3;t=5}); $s.Add(@{Op='jump-p';u=0;Label=$same}); & $jump $idle
-        $s.Add(@{Op='label';Name=$same}); $s.Add(@{Op='addi';d=4;s=4;i=14}); $s.Add(@{Op='store-locked';d=0;s=2;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$got}); & $jump $idle
+        $s.Add(@{Op='label';Name=$try}); $s.Add(@{Op='load-locked';d=3;s=2}); $s.Add(@{Op='asl-i';d=4;s=17;i=$stateShift}); $s.Add(@{Op='add';d=5;s=4;t=19}); $same=& $label; $s.Add(@{Op='eq';d=0;s=3;t=5}); $s.Add(@{Op='jump-p';u=0;Label=$same}); & $jump $idle
+        $s.Add(@{Op='label';Name=$same}); $s.Add(@{Op='addi';d=4;s=4;i=$taken}); $s.Add(@{Op='store-locked';d=0;s=2;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$got}); & $jump $idle
         $s.Add(@{Op='label';Name=$start}); $s.Add(@{Op='addi';d=2;s=26;i=64}); $s.Add(@{Op='load-locked';d=3;s=2}); $same=& $label; $s.Add(@{Op='eq';d=0;s=3;t=21}); $s.Add(@{Op='jump-p';u=0;Label=$same}); & $jump $idle
         $mine=& $label; $s.Add(@{Op='label';Name=$same}); $s.Add(@{Op='addi';d=4;s=21;i=1}); $s.Add(@{Op='store-locked';d=0;s=2;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$mine}); & $jump $idle
-        $s.Add(@{Op='label';Name=$mine}); $s.Add(@{Op='addi';d=17;s=21;i=0}); & $setState 14; $s.Add(@{Op='imm';d=19;i=13})
+        $s.Add(@{Op='label';Name=$mine}); $s.Add(@{Op='addi';d=17;s=21;i=0}); & $setState $taken; $s.Add(@{Op='imm';d=19;i=($taken-1)})
         $s.Add(@{Op='label';Name=$got}); $busy=& $label; $s.Add(@{Op='imm';d=4;i=0}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$busy}); $s.Add(@{Op='imm';d=23;i=0}); & $tickAdd $thread 8; $s.Add(@{Op='label';Name=$busy})
-        $jobs=@(for($st=0;$st -lt 6;$st++){ & $label }); for($st=0;$st -lt 6;$st++){ $s.Add(@{Op='imm';d=4;i=(2*$st+1)}); $s.Add(@{Op='eq';d=0;s=19;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$jobs[$st]}) }
+        $jobs=@(for($st=0;$st -lt $phases;$st++){ & $label }); for($st=0;$st -lt $phases;$st++){ $s.Add(@{Op='imm';d=4;i=(2*$st+1)}); $s.Add(@{Op='eq';d=0;s=19;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$jobs[$st]}) }
         $st=0; & $tickStart $thread
         # In a looped span a windowed tensor moves with the span: its tiles are addressed from the region's limit r27, which is
         # there the run's planned end, as $lockstepTile addresses them from r16.
@@ -1813,10 +1860,24 @@ function New-KokoroGenerator60x16RunSteps {
                 for($branch=0;$branch -lt 3;$branch++){ & $tileAt $branch ($tileRegions.Levels+(6L+$branch)*$ringBytes) $ringTiles $null 0 }
                 & $ptr 3 18 ($tileRegions.Mean+$thread*[long]$tileBytes); $s.Add(@{Op='imm';d=4;i=1}); & $call "body_mean$sfx"; $s.Add(@{Op='syncht'}); & $ptr 1 18 ($tileRegions.Mean+$thread*[long]$tileBytes)
             } else { & $tileAt 1 ($tileRegions.Levels+2L*$ringBytes) $ringTiles $null 0 }
+            if($tailJoin){ $write=& $label; $written=& $label   # only the next span's tail reads the final tensor: its last four tiles
+                $s.Add(@{Op='sub';d=4;s=17;t=27}); & $imm 5 -5; $s.Add(@{Op='gt';d=0;s=4;t=5}); $s.Add(@{Op='jump-p';u=0;Label=$write}); & $jump $written; $s.Add(@{Op='label';Name=$write}) }
             if($windowedOut){ $s.Add(@{Op='sub';d=2;s=17;t=27}); $s.Add(@{Op='asl-i';d=2;s=2;i=$tileShift}); & $imm 15 ($finalOffset+($batch*[long]$j1-3L)*$tileBytes) }
             else { $s.Add(@{Op='asl-i';d=2;s=17;i=$tileShift}); & $imm 15 ($finalOffset-3L*$tileBytes) }
             $s.Add(@{Op='add';d=2;s=2;t=15}); $s.Add(@{Op='add';d=2;s=2;t=25}); & $dmaRegisters $tileBytes
-            & $tickAdd $thread 20; $s.Add(@{Op='syncht'}); & $setState 15; & $jump $loop
+            if($tailJoin){ $s.Add(@{Op='label';Name=$written})
+                & $ptr 0 18 ($tileRegions.Mean+$thread*[long]$tileBytes); & $joinSlot 1 ($tileRegions.TailHigh+16384) 13; & $joinSlot 2 ($tileRegions.TailLow+16384) 13; & $imm 3 64; & $call 'body_leaky'
+                & $joinMirror @(($tileRegions.TailHigh+16384),($tileRegions.TailLow+16384)) 13
+                & $tickAdd $thread 20; $s.Add(@{Op='syncht'}); & $setFills 7; & $jump $loop; continue }
+            & $tickAdd $thread 20; $s.Add(@{Op='syncht'}); & $setState $done; & $jump $loop
+        }
+        if($tailJoin){ $scratch=$tileRegions.TailScratch+$thread*12288L
+            $s.Add(@{Op='label';Name=$jobs[6]}); & $tickStart $thread; & $joinSlot 0 $tileRegions.Planes 13; & $ptr 1 18 $scratch; & $joinSlot 2 ($tileRegions.TailSpectrum+8192) 12; & $ptr 3 18 ($tileRegions.TailTables+8192); & $imm 4 1; & $call 'body_planes_spectrum_j'
+            & $joinMirror @(($tileRegions.TailSpectrum+8192),($tileRegions.TailSpectrumLow+8192)) 12
+            & $tickAdd $thread 0; $s.Add(@{Op='syncht'}); & $setFills 8; & $jump $loop
+            $s.Add(@{Op='label';Name=$jobs[7]}); & $tickStart $thread; & $joinSlot 0 $tileRegions.Planes 13; & $ptr 1 18 ($scratch+4096); & $ptr 2 18 ($scratch+8192); & $imm 3 1; & $call 'body_pcm_combine_pack_j'
+            $s.Add(@{Op='syncht'}); $s.Add(@{Op='load';d=2;s=26;Offset=80}); $s.Add(@{Op='imm';d=4;i=320}); $s.Add(@{Op='mpyi';d=4;s=17;t=4}); $s.Add(@{Op='add';d=2;s=2;t=4}); & $ptr 1 18 ($scratch+8192); & $dmaRegisters 320
+            & $tickAdd $thread 4; $s.Add(@{Op='syncht'}); & $setState $done; & $jump $loop
         }
         # The steps after the region find this hand's progress word as the region's last step would have left it.
         $s.Add(@{Op='label';Name=$leave}); $idled=& $label; $s.Add(@{Op='imm';d=4;i=0}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$idled}); & $tickAdd $thread 8; $s.Add(@{Op='label';Name=$idled})
@@ -1829,7 +1890,7 @@ function New-KokoroGenerator60x16RunSteps {
     # fills of t, t - 1 and t - 2 are past the stage: next[t] < min(fills[t], fills[t - 1] + 8, fills[t - 2] + 16).
     # r21 the oldest tile with convolutions left, r20 its next word, r16 the fills word of tile r21 - 2, r17 the job.
     $matrixProgram={
-        $thread=4; $st=0; $batchShift=0; $from=$s.Count; $spinExit=$(if($SpinLimitMs){& $label}else{$null})
+        $phases=if($tailJoin){8}else{6}; $thread=4; $st=0; $batchShift=0; $from=$s.Count; $spinExit=$(if($SpinLimitMs){& $label}else{$null})
         $loop=& $label; $run=& $label; $wasIdle=& $label; $leave=& $label; $advance=& $label; $nextAt=64
         $go={param([string]$target) $s.Add(@{Op='eq';d=3;s=0;t=0}); $s.Add(@{Op='jump-p';u=3;Label=$target})}
         $s.Add(@{Op='allocframe';Bytes=128}); foreach($r in 16,18,20,22,24,26){ $s.Add(@{Op='store-d';s=29;t=$r;Offset=(($r-16)*4)}) }
@@ -1853,21 +1914,28 @@ function New-KokoroGenerator60x16RunSteps {
         for($k=5;$k -ge 0;$k--){ $s.Add(@{Op='label';Name=$hits[$k]}); $s.Add(@{Op='addi';d=17;s=(8+$k);i=0}); if($k){ & $go $run } }
         $s.Add(@{Op='label';Name=$run}); $busy=& $label; $s.Add(@{Op='imm';d=4;i=0}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$busy}); $s.Add(@{Op='imm';d=23;i=0}); & $tickAdd $thread 8
         $s.Add(@{Op='label';Name=$busy}); & $tickStart $thread
-        $jobs=@(for($st=0;$st -lt 6;$st++){ & $label })
+        $jobs=@(for($st=0;$st -lt $phases;$st++){ & $label })
         $s.Add(@{Op='imm';d=15;i=7}); $s.Add(@{Op='and';d=6;s=17;t=15}); $s.Add(@{Op='lsr-i';d=24;s=17;i=3}); $s.Add(@{Op='and';d=24;s=24;t=15}); $s.Add(@{Op='asl-i';d=24;s=24;i=$tileShift}); $s.Add(@{Op='add';d=24;s=24;t=18})
         for($st=0;$st -lt 5;$st++){ $s.Add(@{Op='imm';d=(7+$st);i=$st}) }; foreach($st in 0,1,2){ $s.Add(@{Op='eq';d=$st;s=6;t=(7+$st)}) }
         foreach($st in 0,1,2){ $s.Add(@{Op='jump-p';u=$st;Label=$jobs[$st]}); if($st -lt 2){ $s.Add(@{Op='eq';d=$st;s=6;t=(10+$st)}) } }
         foreach($st in 3,4){ $s.Add(@{Op='jump-p';u=($st-3);Label=$jobs[$st]}) }
-        foreach($st in 5,4,3,2,1,0){
-            $s.Add(@{Op='label';Name=$jobs[$st]}); $highBase=$fillAt["High.$st"]+$guardBytes
+        if($tailJoin){ foreach($st in 5,6){ $s.Add(@{Op='imm';d=7;i=$st}); $s.Add(@{Op='eq';d=0;s=6;t=7}); $s.Add(@{Op='jump-p';u=0;Label=$jobs[$st]}) } }
+        foreach($st in @(if($tailJoin){7,6})+@(5,4,3,2,1,0)){
+            $s.Add(@{Op='label';Name=$jobs[$st]})
+            if($st -ge 6){
+                if($st -eq 6){ & $ptr 0 24 ($tileRegions.TailHigh+8192); & $ptr 1 24 ($tileRegions.TailLow+8192); & $ptr 2 18 $tileRegions.TailWeights; & $ptr 3 18 $tileRegions.TailTables }
+                else { $s.Add(@{Op='sub';d=1;s=24;t=18}); $s.Add(@{Op='lsr-i';d=1;s=1;i=1}); $s.Add(@{Op='add';d=1;s=1;t=18}); & $ptr 0 1 ($tileRegions.TailSpectrum+4096); & $ptr 1 1 ($tileRegions.TailSpectrumLow+4096); & $ptr 2 18 ($tileRegions.TailWeights+114688); & $ptr 3 18 ($tileRegions.TailTables+4096) }
+                $s.Add(@{Op='imm';d=4;i=1}); & $ptr 5 24 $tileRegions.Planes; & $call $(if($st -eq 6){'body_conv_post_j'}else{'body_conv_istft_j'})
+            } else {
+            $highBase=$fillAt["High.$st"]+$guardBytes
             for($branch=0;$branch -lt $branches;$branch++){ $at=6*$branch+$st
                 & $ptr 0 24 ($highBase+$branch*$fillBytes); & $ptr 1 24 ($highBase+$branch*$fillBytes); $s.Add(@{Op='imm';d=4;i=1})
                 & $ptr 2 18 $tileWeightAt[$at]; & $ptr 3 18 ($tileRegions.Records+$at*$recordBytes+$tablesAt); & $ptr 5 24 ($tileRegions.Planes+$branch*$planesStride)
-                & $call "body_convB_b${branch}_s$st$sfx" }
+                & $call "body_convB_b${branch}_s$st$sfx" } }
             $s.Add(@{Op='syncht'}); & $tickAdd $thread 4
             # Ready for a hand: 16 t + 2 st + 1 is twice the job plus one. Then this tile's next stage, or tile t + 8's first.
-            $s.Add(@{Op='imm';d=15;i=28}); $s.Add(@{Op='lsr-i';d=2;s=17;i=1}); $s.Add(@{Op='and';d=2;s=2;t=15}); $s.Add(@{Op='asl-i';d=1;s=17;i=1}); $s.Add(@{Op='addi';d=1;s=1;i=1}); $s.Add(@{Op='add';d=3;s=2;t=29}); $s.Add(@{Op='add';d=2;s=2;t=26}); $s.Add(@{Op='addi';d=4;s=17;i=$(if($st -eq 5){59}else{1})})
-            $s.Add(@{Op='store';s=2;t=1;Offset=128}); $s.Add(@{Op='store';s=3;t=4;Offset=$nextAt}); $s.Add(@{Op='store';s=3;t=4;Offset=($nextAt+32)}); & $go $(if($st -eq 5){$advance}else{$loop})
+            $s.Add(@{Op='imm';d=15;i=28}); $s.Add(@{Op='lsr-i';d=2;s=17;i=1}); $s.Add(@{Op='and';d=2;s=2;t=15}); $s.Add(@{Op='asl-i';d=1;s=17;i=1}); $s.Add(@{Op='addi';d=1;s=1;i=1}); if($tailJoin){ $s.Add(@{Op='lsr-i';d=5;s=17;i=3}); $s.Add(@{Op='asl-i';d=5;s=5;i=4}); $s.Add(@{Op='add';d=1;s=1;t=5}) }; $s.Add(@{Op='add';d=3;s=2;t=29}); $s.Add(@{Op='add';d=2;s=2;t=26}); $s.Add(@{Op='addi';d=4;s=17;i=$(if($st -eq $phases-1){65-$phases}else{1})})
+            $s.Add(@{Op='store';s=2;t=1;Offset=128}); $s.Add(@{Op='store';s=3;t=4;Offset=$nextAt}); $s.Add(@{Op='store';s=3;t=4;Offset=($nextAt+32)}); & $go $(if($st -eq $phases-1){$advance}else{$loop})
         }
         # The oldest tile moves on past every tile with no convolutions left.
         $st=0; $s.Add(@{Op='label';Name=$advance}); $s.Add(@{Op='load';d=3;s=20;Offset=0}); $s.Add(@{Op='asl-i';d=4;s=21;i=3}); $s.Add(@{Op='addi';d=4;s=4;i=7}); $more=& $label
@@ -2663,14 +2731,16 @@ function New-KokoroGenerator60x16RunSteps {
         . $bindSpan 1 $span.Index; $chainOffset=$slowMean
         & $mark 'Boundary' 'Front128'
         if($span.S1 -gt $span.S0){ & $spanFront1 $span.S0 $span.S1; if($StopAfterSpanStage -eq 'Front128'){ $spanStopped=$true; return } }
+        $joined=$false
         if($span.K1 -gt $span.K0){
             if($span.K0 -eq 0){ . $sectionInit } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes; & $sync }
             & $levelLoad 1 $span.Index $(if($Generic -and $sectionSchedule -eq 'Backward'){& $runOrigin $span.K0}else{0})
-            if($Generic -and $sectionSchedule -eq 'Backward'){ . $backwardRun $span.K0 $span.K1 $runName -Runtime } else { . $sectionRun $span.K0 $span.K1 $runName }
+            $tailJoin=$JoinedTail -and $Generic -and $sectionSchedule -eq 'Backward' -and $span.T1 -gt $span.T0; if($tailJoin){ & $joinPrime }; $joined=$tailJoin
+            if($Generic -and $sectionSchedule -eq 'Backward'){ . $backwardRun $span.K0 $span.K1 $runName -Runtime; $tailJoin=$false } else { . $sectionRun $span.K0 $span.K1 $runName }
             if($span.K1 -lt $fastSteps){ & $sync; & $dma 25 $stateSlot 18 $stateFrom $stateBytes }
             if($StopAfterSpanStage -eq 'Section128'){ $spanStopped=$true; return }
         }
-        if($span.T1 -gt $span.T0){ & $tailRange $span.T0 $span.T1 }
+        if($span.T1 -gt $span.T0 -and -not $joined){ & $tailRange $span.T0 $span.T1 }
         if($InputRingMailbox){
             # Done = k + 1 on the DSP's own line of the mailbox, cleaned so the producer sees it.
             & $sync; & $ptr 4 20 ($ringMailboxAt+128); & $imm 5 ($span.Index+1); $s.Add(@{Op='store';s=4;t=5;Offset=0}); $s.Add(@{Op='dccleana';s=4}); $s.Add(@{Op='syncht'})
@@ -2975,7 +3045,8 @@ function New-KokoroGenerator60x16RunSteps {
     $bodies.Add(@("body_combine_residual$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidual$sfx"))))
     if($sectionSchedule -ne 'Layer'){
         # This section's thread programs (body_lockstep_t<k><suffix>_s<run>).
-        if($pull){ $mainSteps=$s; $s=[Collections.Generic.List[hashtable]]::new(); $marksOff=$true; & $matrixProgram; $bodies.Add(@("body_matrix$sfx",$s.ToArray())); $s=$mainSteps; $marksOff=$false }
+        if($pull){ $mainSteps=$s; $s=[Collections.Generic.List[hashtable]]::new(); $marksOff=$true; & $matrixProgram; $bodies.Add(@("body_matrix$sfx",$s.ToArray()))
+            if($JoinedTail -and $sfx -ceq '_c128'){ $s=[Collections.Generic.List[hashtable]]::new(); $tailJoin=$true; & $matrixProgram; $tailJoin=$false; $bodies.Add(@("body_matrix${sfx}_j",$s.ToArray())) }; $s=$mainSteps; $marksOff=$false }
         if($sectionSchedule -eq 'Backward'){ foreach($pair in $lockstepBodies){ if($pair[0] -cmatch "^body_lockstep_t\d+$([regex]::Escape($sfx))_s"){ $bodies.Add($pair) } } }
         # A computed source's noise_convs convolves both weight planes: its sum is the three-group combine.
         if($sec.Source){ $bodies.Add(@("body_combine_noise$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -Mode Residual -Channels $Channels -Groups 3 -Group3Shifts -PlaneStride $frontStride -ZeroResidual -LabelPrefix "combinenoise$sfx")))) }
@@ -3072,6 +3143,12 @@ function New-KokoroGenerator60x16RunSteps {
         foreach($pair in (Get-KokoroGeneratorTail16Bodies -PlaneStride $tailLayout.PlaneStride -SpectrumLowDelta ($tailLayout.Regions.SpectrumLow.Offset-$tailLayout.Regions.Spectrum.Offset))){
             if($VectorPackets -and $pair[0] -in 'body_leaky','body_combine','body_pcm_combine','body_spectrum'){ $pair[1]=Group-HexagonPackets $pair[1] }
             $bodies.Add($pair)
+        }
+        if($JoinedTail){
+            foreach($pair in (Get-KokoroGeneratorTail16Bodies -PlaneStride $joinStride -SpectrumLowDelta ($tileRegions.TailSpectrumLow-$tileRegions.TailSpectrum))){
+                if($pair[0] -notin 'body_conv_post','body_planes_spectrum','body_conv_istft','body_pcm_combine_pack'){ continue }
+                $bodies.Add(@("$($pair[0])_j",@(foreach($step in $pair[1]){ $one=$step.Clone(); foreach($key in 'Name','Label'){ if($one.Contains($key)){ $one[$key]="$($one[$key])_j" } }; $one })))
+            }
         }
     }
     }
