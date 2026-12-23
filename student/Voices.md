@@ -39,6 +39,6 @@ The model behind `heart-levels.f32` never sees the voice, so every voice used to
 ## What is known
 
 - Alloy, 2026-12-23: the export reproduces the constants of the accepted clip bit for bit, and all six of its passages get the same coefficients as in that phone run.
-- That run set levels once per passage. The live generator sets them every 1.6 s from the pitch around, and Alloy has not been heard that way.
+- That run set levels once per passage. The live generator does the same for a passage of up to 6.75 s. In a longer one it sets them about every 1.6 s from the pitch around. Alloy has not been heard through it yet.
 - Alloy's gain was matched by hand to the original's clip, -1.7 dB. The CPU generator on the same six passages gives -2.2 dB, so the original need not be rendered for each voice. By passage it runs from -1.0 to -2.1 dB, and -6.2 dB on the shortest (2.5 s).
 - Only Alloy has shown that this recipe is enough. Timing and melody are Heart's for every voice.
