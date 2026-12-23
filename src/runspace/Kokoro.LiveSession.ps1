@@ -75,8 +75,26 @@ function Send-KokoroLiveSpan($Live) {
     for ($bank = 0; $bank -lt 4; $bank++) { foreach ($part in $Live.Parts) { $M::Copy($Live.Sets[$bank].Kms, $part[1], [IntPtr]::Add($Live.Base, [int]($levelAt + $part[0] + $bank * $part[2])), $part[2]) } }
     [Buffer]::BlockCopy([int[]]$Live.Session.InputType::Switches($k), 0, $Live.Switches, 0, 64); $M::Copy($Live.Switches, 0, [IntPtr]::Add($Live.Base, [int]$levelAt), 64)
     $feed.Take($Live.Slot); $M::Copy($Live.Slot, 0, [IntPtr]::Add($Live.Base, [int]([long]$r.At + $q * $r.SlotBytes)), $Live.Slot.Length)
-    while ($Live.Voices.Count -gt 1 -and $Live.Voices[1].From -lt 384 * $k - 1024) { $Live.Voices.RemoveAt(0) }
+    while ($Live.Voices.Count -gt 1 -and $Live.Voices[1].From -lt 384 * $k - 2048) { $Live.Voices.RemoveAt(0) }
     [Threading.Thread]::MemoryBarrier(); $M::WriteInt32($Live.Base, 0, [int]($k + 1)); $Live.CopyMs += $watch.Elapsed.TotalMilliseconds
+}
+
+# A calibrated voice's own volume (GainDb in the manifest), in 1/32768. Heart and every other voice: 32768, left as made.
+function Get-KokoroLiveGain($Live, [string] $Voice) {
+    if (!$Voice) { $Voice = $Live.Kokoroku.Composition.Voice }
+    $all = $Live.Kokoroku.Manifest.VoicePacks['Calibrated']; $db = if ($all -and $all[$Voice]) { [double]$all[$Voice].GainDb } else { 0.0 }
+    [int][Math]::Round(32768 * [Math]::Pow(10, $db / 20))
+}
+
+# Each voice's volume on its own part of a piece of sound that starts at sample $At of the stream.
+function Set-KokoroLiveVolume($Live, [byte[]] $Sound, [long] $At) {
+    $count = $Sound.Length / 2; $start = 0
+    while ($start -lt $count) {
+        # The voice here is the last one given whose passage has begun; it goes on to the next passage's start.
+        $gain = 32768; $end = $count
+        foreach ($voice in $Live.Voices) { $from = 300 * $voice.From - $At; if ($from -le $start) { $gain = $voice.Gain; $end = $count } elseif ($from -lt $end) { $end = [int]$from } }
+        if ($gain -ne 32768) { $Live.Session.InputType::Trim($Sound, $start, $end - $start, $gain) }; $start = $end
+    }
 }
 
 # Does whatever can be done now, and says whether that was anything. -Hold keeps unfinished speech back: more is coming.
@@ -86,14 +104,14 @@ function Step-KokoroLive($Live, [switch] $Hold, [switch] $Stop) {
     if ($done -eq $feed.Next) { $Live.Idle ??= $Live.Clock.Elapsed.TotalMilliseconds } elseif ($null -ne $Live.Idle) { $Live.DspWaitMs += $Live.Clock.Elapsed.TotalMilliseconds - $Live.Idle; $Live.Idle = $null }
     if ($done -gt $Live.Taken) {
         $k = $Live.Taken; $slot = [long]$r.PcmAt + ($k % $r.Slots) * $r.PcmSlotBytes
-        if ($k -ge $Live.Mute) { $pairs = [int[]]$feed.Speech($k); for ($i = 0; $i -lt $pairs.Length; $i += 2) { $bytes = [byte[]]::new(2 * $pairs[$i + 1]); $M::Copy([IntPtr]::Add($Live.Base, [int]($slot + 2 * $pairs[$i])), $bytes, 0, $bytes.Length); $Live.Sound.Add($bytes); $Live.Samples += $pairs[$i + 1]; $Live.FirstAt ??= $Live.Clock.Elapsed.TotalMilliseconds } }
+        if ($k -ge $Live.Mute) { $pairs = [int[]]$feed.Speech($k); for ($i = 0; $i -lt $pairs.Length; $i += 2) { $bytes = [byte[]]::new(2 * $pairs[$i + 1]); $M::Copy([IntPtr]::Add($Live.Base, [int]($slot + 2 * $pairs[$i])), $bytes, 0, $bytes.Length); Set-KokoroLiveVolume $Live $bytes ([Math]::Max(0L, 115200L * $k - 4640) + $pairs[$i]); $Live.Sound.Add($bytes); $Live.Samples += $pairs[$i + 1]; $Live.FirstAt ??= $Live.Clock.Elapsed.TotalMilliseconds } }
         [Threading.Thread]::MemoryBarrier(); $M::WriteInt32($Live.Base, 4, [int]($k + 1)); $Live.Taken = $k + 1; return $true
     }
     if ($Live.Calling.IsCompleted -and (!$feed.Spans -or $done -lt $feed.Spans)) { throw "The generator returned early: $($Live.Call.EndInvoke($Live.Calling)), done $done, sent $($feed.Next)." }
     if ($feed.Ready()) { if ($feed.Next -lt $done + $r.Slots) { Send-KokoroLiveSpan $Live; return $true }; return $false }
     if ($Live.Waiting.Count) {
         $job = $Live.Waiting.Peek(); if (!$job.Done) { return $false }; if ($job.Error) { throw $job.Error }
-        if ($feed.Fits($job.F0.Length)) { $watch = [Diagnostics.Stopwatch]::StartNew(); $Live.Voices.Add([pscustomobject]@{ From = $feed.Ticks; Style = $job.Style }); $feed.Add($job.Field, $job.F0, $Live.Session.Scales); $null = $Live.Waiting.Dequeue(); $Live.PackMs += $watch.Elapsed.TotalMilliseconds; return $true }
+        if ($feed.Fits($job.F0.Length)) { $watch = [Diagnostics.Stopwatch]::StartNew(); $Live.Voices.Add([pscustomobject]@{ From = $feed.Ticks; Style = $job.Style; Gain = Get-KokoroLiveGain $Live $job.Voice }); $feed.Add($job.Field, $job.F0, $Live.Session.Scales); $null = $Live.Waiting.Dequeue(); $Live.PackMs += $watch.Elapsed.TotalMilliseconds; return $true }
         return $false
     }
     if (!$feed.Flushed) { if (!$Hold) { $feed.Flush(); return $true }; return $false }

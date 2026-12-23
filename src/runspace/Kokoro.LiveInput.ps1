@@ -221,4 +221,17 @@ class KokoroLiveInput {
         [Array]::Copy($found, $out, $count)
         return $out
     }
+
+    # Multiplies $count samples from $from by $gain / 32768, rounded to nearest: a voice's own volume.
+    static [void] Trim([byte[]] $pcm, [int] $from, [int] $count, [int] $gain) {
+        for ([int] $i = 2 * $from; $i -lt 2 * ($from + $count); $i += 2) {
+            [int] $v = [int]$pcm[$i] -bor ([int]$pcm[$i + 1] -shl 8)
+            if ($v -ge 32768) { $v = $v - 65536 }
+            [long] $w = ([long]$v * $gain + 16384) -shr 15
+            if ($w -gt 32767) { $w = 32767 }
+            if ($w -lt -32768) { $w = -32768 }
+            $v = [int]($w -band 65535)
+            $pcm[$i] = [byte]($v -band 255); $pcm[$i + 1] = [byte]($v -shr 8)
+        }
+    }
 }
