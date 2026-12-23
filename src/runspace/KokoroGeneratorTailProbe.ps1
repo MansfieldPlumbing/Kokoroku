@@ -994,6 +994,25 @@ try {
             }
         }
         [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, 'tail-pcm.bin'), $whole); $lines.Add("CapturePcmSHA256=$documentHash")
+        # The first words after a silence, one passage alone with nothing else running: when its pitch, its first 4.8 s and all of it
+        # are ready, by how many threads share it. In turn, so that heat and clocks fall on all alike.
+        if ($frontOnly -and (Get-Command Invoke-StudentParts -ErrorAction Ignore)) {
+            $replies = [ordered]@{ Short = 'Yes, I can do that for you now.'; Middle = 'It was cold, and the wind had been blowing since morning, but nobody in the house seemed to mind it very much.'
+                Long = 'When they reached the bridge at half past ten, the water was so high that they had to turn back, and the road behind them, which had been dry an hour before, was already under the river, so they left the cart where it stood and went on over the hill on foot.' }
+            Start-KokorokuStages $heartSystem; $took = @{}; $same = @{}; $long = @{}
+            for ($round = 0; $round -lt 12; $round++) {
+                foreach ($reply in $replies.Keys) { foreach ($n in 1, 2, 3, 4, 5, 6) {
+                    $replyAt = @{ Shaped = 0.0; Early = 0.0 }; $clock = @{}; $replyWatch = [Diagnostics.Stopwatch]::StartNew()
+                    $made = Invoke-KokorokuStages $heartSystem $replies[$reply] $clock $null $false $null @{ Threads = $n; Lead = 384; Shaped = { $replyAt.Shaped = $replyWatch.Elapsed.TotalMilliseconds }; Early = { if (!$replyAt.Early) { $replyAt.Early = $replyWatch.Elapsed.TotalMilliseconds } } }
+                    $all = $replyWatch.Elapsed.TotalMilliseconds; $bytes = [byte[]]::new(4 * $made.Field.Length); [Buffer]::BlockCopy($made.Field, 0, $bytes, 0, $bytes.Length); $digest = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))
+                    if (!$same[$reply]) { $same[$reply] = $digest; $long[$reply] = $made.F0.Length }; if ($same[$reply] -cne $digest) { throw "Shared by $n, the field of $reply differs." }
+                    if ($round -lt 3) { continue }
+                    foreach ($pair in @('Shaped', $replyAt.Shaped), @('Early', $replyAt.Early), @('All', $all), @('Pronunciation', $clock['Pronunciation']), @('Timing', $clock['Timing']), @('Pitch', $clock['Pitch']), @('Field', $clock['Field'])) { $key = "$reply $n $($pair[0])"; if (!$took[$key]) { $took[$key] = [Collections.Generic.List[double]]::new() }; $took[$key].Add([double]$pair[1]) }
+                } }
+            }
+            foreach ($reply in $replies.Keys) { foreach ($n in 1, 2, 3, 4, 5, 6) { $lines.Add("Reply=$reply Ticks=$($long[$reply]) Threads=$n " + (@('Pronunciation', 'Timing', 'Pitch', 'Field', 'Shaped', 'Early', 'All').ForEach({ $v = [double[]]@($took["$reply $n $_"] | Sort-Object); "$_=$($v[$v.Length -shr 1].ToString('F1',$inv))/$($v[-1].ToString('F1',$inv))" }) -join ' ')) } }
+            $lines.Add('ReplyFieldsSame=True')
+        }
     }
     if ($requestLifetime) {
         $lines.Add("RequestsComplete=30 RequestSpanMs=$($requestClock.Elapsed.TotalMilliseconds.ToString('F3',$inv))")

@@ -2787,10 +2787,99 @@ function Get-StudentTextWindows($Text, [int[]] $Tokens, [int] $First = 0) {
 # 512 numbers for each token. Half of them come from a pass that reads backward from the end of the text. With Ahead above 0 no end
 # is needed, and the text is one stream (Step-StudentTextStream). 16 ahead moves the field by about 0.3 % on Alice
 # (docs/results/front-end-stream-20261221.md). 0 is the whole pass.
-function Get-StudentTextNumbers($Text, [int[]] $Tokens) {
+# A share of one passage's text step, for a thread of its own: the windows of some of the tokens, or one of the two readings, which
+# need all the windows first. The windows see two tokens each way, twice, so a share reads four more on either side and drops them.
+class StudentTextPart {
+    [int] $Kind                          # 0 windows, 1 the reading forward, 2 the one back
+    [float[]] $Source
+    [float[]] $Target
+    [int] $Count
+    [int] $From
+    [int] $To
+    [int] $Block
+    [int] $Ahead
+    [int[]] $Ranks
+    [float[][]] $Braids
+    [float[][]] $Bias
+    [float[]] $Gain
+    [float[]] $Shift
+    [void] Go() {
+        if ($this.Kind -eq 1) { [StudentTextOperation]::March($this.Source, $this.Count, $this.Count, 0, $this.Braids[4], $this.Braids[5], $this.Ranks[2], $this.Bias[2], 0, $this.Target); return }
+        if ($this.Kind -eq 2) { [StudentTextOperation]::March($this.Source, $this.Count, $this.Block, $this.Ahead, $this.Braids[6], $this.Braids[7], $this.Ranks[3], $this.Bias[3], 1, $this.Target); return }
+        [int] $low = [Math]::Max(0, $this.From - 4)
+        [int] $n = [Math]::Min($this.Count, $this.To + 4) - $low
+        [float[]] $x = [float[]]::new(512 * ($n + 4))
+        [Array]::Copy($this.Source, 512 * ($low + 2), $x, 1024, 512 * $n)
+        [StudentTextOperation]::Normalize($x, $n, $this.Gain, $this.Shift, 0)
+        $x = [StudentTextOperation]::Slide($x, $n, $this.Braids[0], $this.Braids[1], $this.Ranks[0], $this.Bias[0])
+        [StudentTextOperation]::Normalize($x, $n, $this.Gain, $this.Shift, 1)
+        $x = [StudentTextOperation]::Slide($x, $n, $this.Braids[2], $this.Braids[3], $this.Ranks[1], $this.Bias[1])
+        [StudentTextOperation]::Normalize($x, $n, $this.Gain, $this.Shift, 2)
+        [Array]::Copy($x, 512 * ($this.From - $low + 2), $this.Target, 512 * ($this.From + 2), 512 * ($this.To - $this.From))
+    }
+}
+# A share of one passage's field, for a thread of its own: frames From up to To. No layer sees far, and with steady levels nothing
+# is weighed over the passage, a frame needs the ten on either side, so a share plays twelve more there, drops them, and has the same numbers.
+class StudentPlayPart {
+    [float[][]] $Parts
+    [int[]] $Shape
+    [float[]] $Text
+    [int[]] $Durations
+    [float[]] $Pitch
+    [float[]] $Noise
+    [float[][]] $Work
+    [float[][]] $Steady
+    [float[]] $Field
+    [int] $Frames
+    [int] $From
+    [int] $To
+    [int] $Margin
+    [void] Go() {
+        [int] $low = [Math]::Max(0, $this.From - $this.Margin)
+        [int] $high = [Math]::Min($this.Frames, $this.To + $this.Margin)
+        [int] $first = -1
+        [int] $last = -1
+        [int] $at = 0
+        [int[]] $held = [int[]]::new($this.Durations.Length)
+        for ([int] $i = 0; $i -lt $held.Length; $i++) {
+            [int] $end = $at + $this.Durations[$i]
+            $held[$i] = [Math]::Max(0, [Math]::Min($end, $high) - [Math]::Max($at, $low))
+            if ($held[$i] -gt 0) { if ($first -lt 0) { $first = $i }; $last = $i }
+            $at = $end
+        }
+        [int] $count = $last - $first + 1
+        [int] $n = 2 * ($high - $low)
+        [int[]] $lengths = [int[]]::new($count)
+        [Array]::Copy($held, $first, $lengths, 0, $count)
+        [float[]] $numbers = [float[]]::new(512 * $count)
+        [Array]::Copy($this.Text, 512 * $first, $numbers, 0, $numbers.Length)
+        [float[]] $curve = [float[]]::new($n)
+        [Array]::Copy($this.Pitch, 2 * $low, $curve, 0, $n)
+        [float[]] $breath = [float[]]::new($n)
+        [Array]::Copy($this.Noise, 2 * $low, $breath, 0, $n)
+        [float[]] $made = [StudentSmallDecoder]::Play($this.Parts, $this.Shape, $numbers, $lengths, $curve, $breath, $this.Work, $this.Steady)
+        for ([int] $c = 0; $c -lt 512; $c++) { [Array]::Copy($made, $c * $n + 2 * ($this.From - $low), $this.Field, 2 * ($c * $this.Frames + $this.From), 2 * ($this.To - $this.From)) }
+    }
+}
+# Runs shares side by side, on the pool's threads and this one, and returns when all are done.
+function Invoke-StudentParts([object[]] $Shares) {
+    $go = [Action[]]@(foreach ($share in $Shares) { [Action][Delegate]::CreateDelegate([Action], $share, 'Go') })
+    if ($go.Length -eq 1) { $go[0].Invoke() } else { [Threading.Tasks.Parallel]::Invoke($go) }
+}
+function Get-StudentTextShared($Text, [float[]] $Source, [int] $Count, [float[]] $Back, [int] $Threads) {
+    $type = $Text.Kernel.Assembly.GetType('StudentTextPart', $true); $x = [float[]]::new(512 * ($Count + 4)); $numbers = [float[]]::new(512 * $Count); $bias = [float[][]]($Text.Bias[0], $Text.Bias[1], $Text.Bias[2], $Back)
+    $share = { param($Kind, $From, $To, $In, $Out) $p = $type::new(); $p.Kind = $Kind; $p.From = $From; $p.To = $To; $p.Source = $In; $p.Target = $Out; $p.Count = $Count; $p.Block = $Text.Block; $p.Ahead = $Text.Ahead; $p.Ranks = $Text.Ranks; $p.Braids = $Text.Braids; $p.Bias = $bias; $p.Gain = $Text.Gain; $p.Shift = $Text.Shift; $p }
+    # Eight tokens go through the windows together.
+    $eights = [int][Math]::Ceiling($Count / 8.0); $n = [Math]::Max(1, [Math]::Min($Threads, $eights))
+    Invoke-StudentParts @(for ($i = 0; $i -lt $n; $i++) { & $share 0 ([Math]::Min($Count, 8 * [int][Math]::Floor($eights * $i / $n))) ([Math]::Min($Count, 8 * [int][Math]::Floor($eights * ($i + 1) / $n))) $Source $x })
+    Invoke-StudentParts @((& $share 1 0 $Count $x $numbers), (& $share 2 0 $Count $x $numbers))
+    , $numbers
+}
+function Get-StudentTextNumbers($Text, [int[]] $Tokens, [int] $Threads = 1) {
     if ($Text.Ahead -gt 0 -and $Text.Braids) {
         $count = $Tokens.Length; $rows = [int[]]::new($count); $make = $Text.Kernel; $back = [float[]]::new(1024); [Array]::Copy($Text.Bias[3], 0, $back, 0, 1024)
         for ($i = 0; $i -lt $count; $i++) { $rows[$i] = [Array]::IndexOf($Text.Symbols, $Tokens[$i]); if ($rows[$i] -lt 0) { throw "FAIL_INSUFFICIENT_DATA at token $i (id $($Tokens[$i])): the small text encoder has no row for it" } }
+        if ($Threads -gt 1) { return , (Get-StudentTextShared $Text ($make::Look($rows, $Text.Table, $Text.Symbols.Length)) $count $back $Threads) }
         return , $make::Tell($make::Look($rows, $Text.Table, $Text.Symbols.Length), $count, $Text.Block, $Text.Ahead, $Text.Braids, [int[]]$Text.Ranks, $Text.Bias[0], $Text.Bias[1], $Text.Bias[2], $back, $Text.Gain, $Text.Shift)
     }
     if ($Text.Ahead -gt 0) {
@@ -2855,11 +2944,27 @@ function Set-StudentSteadyLevels($Decoder, [byte[]] $Bytes) {
     $Decoder.Steady = $steady; $Decoder.Sounds = $sounds; $Decoder.Text.Ahead = 16
 }
 
-function Invoke-StudentSmallDecoder($Decoder, [int[]] $Tokens, [int[]] $Durations, [float[]] $Pitch, [float[]] $Noise) {
-    $numbers = Get-StudentTextNumbers $Decoder.Text $Tokens; $parts = $Decoder.Parts
+# Threads above 1 spreads this one passage over that many: for the first words after a silence, when nothing else is waiting. With
+# Lead, that many ticks are made before the rest, and Early is called with the field as soon as they are in it. The same field each way.
+function Invoke-StudentSmallDecoder($Decoder, [int[]] $Tokens, [int[]] $Durations, [float[]] $Pitch, [float[]] $Noise, [int] $Threads = 1, [int] $Lead = 0, $Early = $null, [int] $Margin = 12) {
+    $numbers = Get-StudentTextNumbers $Decoder.Text $Tokens $Threads; $parts = $Decoder.Parts
     $sounds = $Decoder.Sounds -gt 0 ? $Decoder.Sounds : $Tokens.Length
     for ($i = 0; $i -lt 20; $i++) { $parts[54 + $i] = $Decoder.Kernel::Settle($Decoder.Levels, $i, $Decoder.Directions, $Decoder.Shares, ($sounds - 3) * $Decoder.Directions) }
     if ($Decoder.Steady.Length -and !$Decoder.Tiled) { throw 'Steady levels need a decoder that plays in tiles.' }
+    if (($Threads -gt 1 -or $Early) -and $Decoder.Tiled -and $Decoder.Steady.Length) {
+        $type = $Decoder.Kernel.Assembly.GetType('StudentPlayPart', $true); $frames = $Pitch.Length -shr 1; $field = [float[]]::new(1024 * $frames); if (!$Decoder.Desks) { $Decoder.Desks = [Collections.Generic.List[object]]::new() }
+        $head = $Early -and $Lead -gt 0 ? [Math]::Min($frames, 12 * [int][Math]::Ceiling($Lead / 24.0)) : $frames; $from = 0
+        foreach ($to in @($head, $frames)) {
+            if ($to -le $from) { continue }
+            # A share under a tile is mostly margin.
+            $n = [Math]::Max(1, [Math]::Min($Threads, [int][Math]::Ceiling(($to - $from) / 36.0))); while ($Decoder.Desks.Count -lt $n) { $Decoder.Desks.Add([float[][]]::new(14)) }
+            Invoke-StudentParts @(for ($i = 0; $i -lt $n; $i++) {
+                $p = $type::new(); $p.Parts = $parts; $p.Shape = $Decoder.Shape; $p.Text = $numbers; $p.Durations = $Durations; $p.Pitch = $Pitch; $p.Noise = $Noise; $p.Work = $Decoder.Desks[$i]; $p.Steady = $Decoder.Steady
+                $p.Field = $field; $p.Frames = $frames; $p.Margin = $Margin; $p.From = $from + [int][Math]::Floor(($to - $from) * $i / $n); $p.To = $from + [int][Math]::Floor(($to - $from) * ($i + 1) / $n); $p })
+            $from = $to; if ($Early) { & $Early $field (2 * $to) }
+        }
+        return , $field
+    }
     # Both give the same field. Tiled is the fast one, and a file with a whole convolution in its blocks needs the other.
     if ($Decoder.Tiled) { return , $Decoder.Kernel::Play($parts, $Decoder.Shape, $numbers, $Durations, $Pitch, $Noise, $Decoder.Work, $Decoder.Steady) }
     , $Decoder.Kernel::Run($parts, $Decoder.Shape, $numbers, $Durations, $Pitch, $Noise, [float[][]]::new(0), $Decoder.Hold)
@@ -7544,10 +7649,13 @@ function Open-KokorokuDecoder($System, [string] $Field) {
             if ($Field -ceq 'Streaming') { Set-StudentSteadyLevels $shared (Read-KokorokuResource $System 'DecoderLevels'); if ([Runtime.Intrinsics.Arm.AdvSimd+Arm64]::IsSupported -or $env:KOKOROKU_BRAIDS) { Set-StudentTextBraids $shared.Text } }
             $process.SetData($key, $shared)
         }
-        [pscustomobject]@{ Kernel = $shared.Kernel; Parts = [float[][]]$shared.Parts.Clone(); Shape = $shared.Shape; Directions = $shared.Directions; Levels = $shared.Levels; Shares = $shared.Shares; Hold = [float[][]]::new(16); Work = [float[][]]::new(14); Tiled = $shared.Tiled; Steady = $shared.Steady; Sounds = $shared.Sounds; Text = $shared.Text }
+        [pscustomobject]@{ Kernel = $shared.Kernel; Parts = [float[][]]$shared.Parts.Clone(); Shape = $shared.Shape; Directions = $shared.Directions; Levels = $shared.Levels; Shares = $shared.Shares; Hold = [float[][]]::new(16); Work = [float[][]]::new(14); Desks = $null; Tiled = $shared.Tiled; Steady = $shared.Steady; Sounds = $shared.Sounds; Text = $shared.Text }
     } finally { [Threading.Monitor]::Exit($process) }
 }
-function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false, $Reading = $null) {
+# Haste is for the first words after a silence: Threads spreads this one passage over that many, Shaped is called with the pitch
+# and the style as soon as they are settled, before the field, and Early with the field and how many of its ticks are made, first at
+# Lead ticks and again at the end. The result is the same without it.
+function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false, $Reading = $null, $Haste = $null) {
     $choose = $System.Composition; $watch = [Diagnostics.Stopwatch]::StartNew(); $lap = { param($n) $Clock[$n] += $watch.Elapsed.TotalMilliseconds; $watch.Restart() }
     $front = Open-KokorokuPronunciation $System $choose.Pronunciation; $package = Open-KokorokuPackage $System
     $kernel = Open-KokorokuKernel $System 'StudentProsody' 'StudentAcousticField'; $model = Use-KokorokuPart $System 'Model' { Open-StudentHeart $package }
@@ -7612,7 +7720,8 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     if ($choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts) { Set-StudentVoicing (Use-KokorokuPart $System 'Voicing' { [StudentVoicing]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'VoiceRules'))) }) $phones $durations $pitch $ticksKernel }
     # Every rule above speaks at Heart's height. Another voice says the same melody at its own, by the ratio of the two middles.
     $height = $System.Manifest.VoicePacks.Height ? $System.Manifest.VoicePacks.Height[$choose.Voice] : $null; if ($height -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian') { for ($t = 0; $t -lt $pitch.Length; $t++) { if ($pitch[$t] -ge 40) { $pitch[$t] *= $height } } }; & $lap 'Pitch'
-    if ($decoder) { $field = Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy }
+    if ($Haste.Shaped) { & $Haste.Shaped $pitch $style }
+    if ($decoder) { $field = $Haste ? (Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy ([Math]::Max(1, [int]$Haste.Threads)) ([int]$Haste.Lead) $Haste.Early) : (Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy) }
         elseif ($choose.Field -ceq 'Stock') { $field = [float[]](Invoke-KokorokuStock $System $phones $style $durations $pitch $energy).Features }
         elseif ($choose.Field -ceq 'Split') { $field = $split.Kernel::Play($tokens, $durations, $split.Kernel::Add($rows, $factors, $split.Rows), $pitch, $energy, $split.Steady, $split.Columns) }
         else { $field = $kernel::Predict($tokens, $durations, $kernel::Encode($rows, $factors, $model.Coefficients), $pitch, $energy, $model.Mean, $model.Scale, $model.Bias, $model.Indices, $model.Weights) }
@@ -7626,6 +7735,7 @@ function Start-KokorokuStages($System) {
     foreach ($line in 'Yes.', 'Well, she said, "Is it really 1984 already?" and he laughed.', 'He gave the red book to her, and she gave the blue one to him; that was all.',
         'It was cold, and the wind had been blowing since morning, but nobody in the house seemed to mind it very much.', '"No!" cried Anna. "Leave me here, then, if you must go."',
         'When they reached the bridge at half past ten, the water was so high that they had to turn back.') { $null = Invoke-KokorokuStages $System $line }
+    $null = Invoke-KokorokuStages $System 'It was cold, and the wind had been blowing since morning.' @{} $null $false $null @{ Threads = 2; Lead = 96; Shaped = { }; Early = { } }
 }
 
 # Text to speech with everything that was decided on the way. Without Sound it stops before the generator.
