@@ -33,6 +33,8 @@ try {
         $declaration = $unit.Ast.Extent.Text
         if ($ClassName -ceq 'StudentLearner') { $declaration = $api.SelectUnit('StudentRule').Ast.Extent.Text + "`n" + $declaration }
         if ($ClassName -ceq 'StudentSpeller') { $declaration = $api.SelectUnit('StudentSpelling').Ast.Extent.Text + "`n" + $declaration }
+        $beside = @{ StudentTextOperation = 'StudentTextPart'; StudentSmallDecoder = 'StudentPlayPart'; StudentCurves = 'StudentSpoken' }[$ClassName]
+        if ($beside) { $declaration = $declaration + "`n" + $api.SelectUnit($beside).Ast.Extent.Text }
         if ($ClassName -ceq 'StudentWordParts') { $declaration = (@('StudentWordPiece', 'StudentWord' | ForEach-Object { $api.SelectUnit($_).Ast.Extent.Text }) + $declaration) -join "`n" }
     } finally { $runtime.Close() }
 } finally { $api.CloseSession() }
