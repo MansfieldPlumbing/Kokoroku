@@ -42,7 +42,7 @@ function Start-KokoroLive($Live, [long] $Origin = 0) {
     $M = $Live.M; $r = $Live.Ring
     $Live.Feed = $Live.Session.InputType::new([int]$r.LoopFirst, [int]$r.Closing, [int]$r.XBytes, [int]$r.SeedsAt, [int]$r.SlotBytes, 1, 5417); $Live.Feed.Origin = $Origin
     $M::Copy([byte[]]::new(4096), 0, $Live.Base, 4096); $M::WriteInt32($Live.Base, 72, [BitConverter]::ToInt32([BitConverter]::GetBytes([long]($Origin % 4294967296 * 115200 % 4294967296)), 0))
-    $Live.Taken = 0L; $Live.Mute = 0L; $Live.Sound.Clear(); $Live.Samples = 0L; $Live.FirstAt = $null; $Live.Sets = @{}; $Live.Voices = [Collections.Generic.List[object]]::new(); $Live.LevelMs = 0.0; $Live.LevelSets = 0; $Live.PackMs = 0.0; $Live.CopyMs = 0.0; $Live.StarvedMs = 0.0
+    $Live.Taken = 0L; $Live.Mute = 0L; $Live.Sound.Clear(); $Live.Samples = 0L; $Live.FirstAt = $null; $Live.Sets = @{}; $Live.Voices = [Collections.Generic.List[object]]::new(); $Live.LevelMs = 0.0; $Live.LevelSets = 0; $Live.PackMs = 0.0; $Live.CopyMs = 0.0; $Live.DspWaitMs = 0.0; $Live.Idle = $null
     $Live.Clock = [Diagnostics.Stopwatch]::StartNew()
     $Live.Call = [powershell]::Create(); $Live.Call.Runspace = $Live.CallSpace
     $null = $Live.Call.AddScript($Live.Session.CallScript ? $Live.Session.CallScript : { param($Invoke, $Arguments) [int]$Invoke.DynamicInvoke($Arguments) }).AddArgument($Live.Session.Invoke).AddArgument([object[]]@($Live.Session.Handle, [uint32]0x02040100, $Live.Arguments))
@@ -79,6 +79,8 @@ function Send-KokoroLiveSpan($Live) {
 # Does whatever can be done now, and says whether that was anything. -Hold keeps unfinished speech back: more is coming.
 function Step-KokoroLive($Live, [switch] $Hold, [switch] $Stop) {
     $M = $Live.M; $r = $Live.Ring; $feed = $Live.Feed; $done = $M::ReadInt32($Live.Base, 128)
+    # The generator has nothing to work on: how long, as seen from here.
+    if ($done -eq $feed.Next) { $Live.Idle ??= $Live.Clock.Elapsed.TotalMilliseconds } elseif ($null -ne $Live.Idle) { $Live.DspWaitMs += $Live.Clock.Elapsed.TotalMilliseconds - $Live.Idle; $Live.Idle = $null }
     if ($done -gt $Live.Taken) {
         $k = $Live.Taken; $slot = [long]$r.PcmAt + ($k % $r.Slots) * $r.PcmSlotBytes
         if ($k -ge $Live.Mute) { $pairs = [int[]]$feed.Speech($k); for ($i = 0; $i -lt $pairs.Length; $i += 2) { $bytes = [byte[]]::new(2 * $pairs[$i + 1]); $M::Copy([IntPtr]::Add($Live.Base, [int]($slot + 2 * $pairs[$i])), $bytes, 0, $bytes.Length); $Live.Sound.Add($bytes); $Live.Samples += $pairs[$i + 1]; $Live.FirstAt ??= $Live.Clock.Elapsed.TotalMilliseconds } }
