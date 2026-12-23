@@ -1,0 +1,55 @@
+# The live generator's input on this PC, with random speech-like ticks and no phone or model. The same speech cut in many ways
+# has to give the same slots, levels and speech samples to the last byte, and those have to equal ones worked out plainly.
+# Also: gaps, interruptions, ending, and positions past 32 bits. Pass -Assembly (the class compiled by PSC); one -Part per process.
+param([Parameter(Mandatory)][string]$Assembly,[ValidateSet('Cuts','Gaps','Far')][string[]]$Part=@('Cuts','Gaps','Far'))
+$ErrorActionPreference='Stop'
+$type=[Reflection.Assembly]::LoadFile((Resolve-Path -LiteralPath $Assembly).Path).GetType('KokoroLiveInput',$true)
+$random=[Random]::new(20261223); $scales=[double[]]::new(512); for($c=0;$c -lt 512;$c++){ $scales[$c]=0.0001+$random.NextDouble()/8000 }
+$live=0,31,32,300,511; $new={ $type::new(2,2,458752,460416,462848,1,5417) }
+$speech={param([int]$n) $h=[float[]]::new($n); for($i=0;$i -lt $n;$i++){ $h[$i]=$random.Next(5) ? 90+160*$random.NextDouble() : 0 }
+    $f=@{}; foreach($c in $live){ $v=[float[]]::new($n); for($i=0;$i -lt $n;$i++){ $v[$i]=4*$random.NextDouble()-2 }; $f[$c]=$v }; [pscustomobject]@{Ticks=$n;Hertz=$h;Field=$f} }
+$say={param($feed,$one,[int]$at,[int]$n) if(-not $feed.Fits($n)){ throw 'No room though no span was ready.' }
+    $field=[float[]]::new(512*$n); foreach($c in $live){ [Array]::Copy($one.Field[$c],$at,$field,$c*$n,$n) }; $h=[float[]]::new($n); [Array]::Copy($one.Hertz,$at,$h,0,$n); $feed.Add($field,$h,$scales) }
+$slot=[byte[]]::new(462848)
+# Hands over every ready span: a digest of all it holds goes to $log, and the speech samples found so far are counted in $box.
+$take={param($feed,$log,$box) while($feed.Ready()){ $k=$feed.Next; $all=[Security.Cryptography.IncrementalHash]::CreateHash('SHA256')
+    for($e=0;$e -lt 4;$e++){ $p=[float[]]$feed.LevelPitch($e); $b=[byte[]]::new(4*$p.Length); [Buffer]::BlockCopy($p,0,$b,0,$b.Length); $all.AppendData($b); $all.AppendData([byte[]]@(7)) }
+    $feed.Take($slot); $all.AppendData($slot); $log.Add([Convert]::ToHexString($all.GetHashAndReset()))
+    $pairs=[int[]]$feed.Speech($k); for($i=1;$i -lt $pairs.Length;$i+=2){ $box.Samples+=$pairs[$i] }; if($box.Check){ . $box.Check $k } } }
+if('Cuts' -in $Part){ foreach($total in 1,53,369,370,541,1700,2943){
+    $one=& $speech $total; $first=$null
+    for($cut=0;$cut -lt 3;$cut++){
+        $feed=& $new; $log=[Collections.Generic.List[string]]::new(); $box=@{Samples=0L}; $at=0
+        if(-not $cut){ $box.Check={param($k) $tile=[Math]::Max(0,12*$k-1); $frame=$k ? 384*$k+16 : 0
+            foreach($c in $live){ for($t=32*$tile;$t -lt 32*($tile+14);$t+=3){ $o=$t-32*$tile; $o=($o -shr 5)*32768+($c -shr 5)*2048+4*($c%32)+64*(($t%32) -band 30)+2*($t%2)
+                $want=$t -lt $total ? 32768+[Math]::Clamp([int][Math]::Round([double]$one.Field[$c][$t]/$scales[$c]),-32767,32767) : 32768; if([BitConverter]::ToUInt16($slot,$o) -ne $want){ throw "Field at tick $t channel $c of $total." } } }
+            for($i=0;$i -lt 416;$i++){ $want=$i -lt 404 -and $frame+$i -lt $total ? [int][Math]::Round([double]$one.Hertz[$frame+$i]*65536) : 0; if([BitConverter]::ToInt32($slot,458752+4*$i) -ne $want){ throw "Pitch at $($frame+$i) of $total." } } } }
+        while($at -lt $total){ $n=[Math]::Min($total-$at,$(switch($cut){0{942}1{$random.Next(1,90)}2{$random.Next(1,943)}})); & $say $feed $one $at $n; $at+=$n; & $take $feed $log $box }
+        $feed.Flush(); & $take $feed $log $box; $sound=$log.Count; if($box.Samples -ne 300*$total){ throw "$($box.Samples) samples for $total ticks." }
+        if(115200*$sound-4640 -lt 300*$total -or ($sound -gt 1 -and 115200*($sound-1)-4640 -ge 300*$total)){ throw "$sound spans for $total ticks." }
+        $feed.End(); if($feed.Spans -ne [Math]::Max($sound,2)+3){ throw "End mark $($feed.Spans) after $sound spans." }; & $take $feed $log $box; if($log.Count -ne $feed.Spans){ throw 'The end was not reached.' }
+        $digest=$log -join ' '; $first ??= $digest; if($digest -cne $first){ throw "Cut $cut of $total ticks changed the generator's input." } }
+    "Ticks=$total Spans=$sound+$($log.Count-$sound) the same for 3 cuts, and right" } }
+if('Gaps' -in $Part){
+    $feed=& $new; $log=[Collections.Generic.List[string]]::new(); $box=@{Samples=0L}; $sum=0
+    foreach($n in 40,400,942,7,370){ $one=& $speech $n; & $say $feed $one 0 $n; & $take $feed $log $box; $feed.Flush(); & $take $feed $log $box; $sum+=$n
+        if($box.Samples -ne 300*$sum){ throw "After a flush $($box.Samples) samples of $(300*$sum) were out." }; if($n -eq 942){ foreach($i in 1..3){ $feed.Idle(); & $take $feed $log $box } }; if($feed.Fits(942) -ne $true){ throw 'No room after a flush.' } }
+    if($box.Samples -ne 300*$sum){ throw 'Idle spans gave speech.' }
+    # Interrupted with speech laid down but not handed over: it leaves no trace in what follows.
+    $one=& $speech 900; & $say $feed $one 0 900; & $take $feed $log $box; $feed.Drop(); if($feed.Ready()){ throw 'A dropped span is ready.' }; $was=$box.Samples; $now=$feed.Ticks
+    $two=& $speech 100; & $say $feed $two 0 100; $feed.Flush(); $box.Check={param($k) $tile=12*$k-1; foreach($c in $live){ for($t=32*$tile;$t -lt 32*($tile+14);$t++){ if($t -lt 384*$k+32){ continue }; $o=$t-32*$tile; $o=($o -shr 5)*32768+($c -shr 5)*2048+4*($c%32)+64*(($t%32) -band 30)+2*($t%2)
+        $want=$t -ge $now -and $t -lt $now+100 ? 32768+[Math]::Clamp([int][Math]::Round([double]$two.Field[$c][$t-$now]/$scales[$c]),-32767,32767) : 32768; if([BitConverter]::ToUInt16($slot,$o) -ne $want){ throw "Dropped speech shows at tick $t." } } } }
+    & $take $feed $log $box; if($box.Samples-$was -ne 30000){ throw "$($box.Samples-$was) samples after an interruption." }; $feed.End(); & $take $feed $log $box
+    "Gaps, waiting and interruption: all speech came out, nothing dropped came back. Spans=$($feed.Spans)" }
+if('Far' -in $Part){
+    # The seed's mix against big integers; then the same speech at the start and 300 years in: only the seed may differ.
+    $mix={param($x) $m=[bigint]4294967295; $x=[bigint]$x; $x=$x -bxor ($x -shr 16); $x=($x*2146121005) -band $m; $x=$x -bxor ($x -shr 15); $x=($x*2221713035) -band $m; $x -bxor ($x -shr 16) }
+    foreach($h in 0L,1L,2L,3L,65535L,4294967295L,4294967296L,81604378625L){ $want=$h ? (& $mix (([bigint]$h -band 4294967295) -bxor (& $mix ($h -shr 32)))) -bxor 1 : [bigint]1; $got=[bigint]([long]$type::SpanSeed(1,$h*16384+77) -band 4294967295L); if($got -ne $want){ throw "Seed $h : $got, not $want." } }
+    $one=& $speech 700; $slots=@{}; foreach($from in 0L,2000000000L){ $feed=& $new; $feed.Origin=$from; & $say $feed $one 0 700; $feed.Flush(); $list=@(); while($feed.Ready()){ $feed.Take($slot); $list+=,[byte[]]$slot.Clone() }; $slots[$from]=$list }
+    # Far along in its own count too: positions, rings and sample ranges past 2^32.
+    $far=& $new; $at=3L*1000000000; $far.Next=$at; $far.Ticks=384*$at+32; $far.Touched=12*$at+1; $far.Spoken=0; for($i=0;$i -lt 4096;$i++){ $far.SpokenAt[$i]=0 }; for($t=0;$t -lt $far.Tiles.Length;$t+=2){ $far.Tiles[$t+1]=128 }
+    $near=& $new; $near.Next=3; $near.Ticks=3*384+32; $near.Touched=37; for($t=0;$t -lt $near.Tiles.Length;$t+=2){ $near.Tiles[$t+1]=128 }
+    foreach($f in $far,$near){ & $say $f $one 0 700; $f.Flush() }; $n=0; while($near.Ready()){ $k=$near.Next; $q=$far.Next; $l0=[string]::Join(',',[float[]]$near.LevelPitch(3)); $l1=[string]::Join(',',[float[]]$far.LevelPitch(3)); $near.Take($slot); $a=[byte[]]$slot.Clone(); $far.Take($slot); if($l0 -cne $l1 -or -not [Linq.Enumerable]::SequenceEqual([ArraySegment[byte]]::new($a,0,460416),[ArraySegment[byte]]::new($slot,0,460416)) -or "$($near.Speech($k))" -cne "$($far.Speech($q))"){ throw "Span $k differs far along." }; $n++ }
+    for($i=0;$i -lt $slots[0L].Count;$i++){ $a=$slots[0L][$i]; $b=$slots[2000000000L][$i]; if(-not [Linq.Enumerable]::SequenceEqual([ArraySegment[byte]]::new($a,0,460416),[ArraySegment[byte]]::new($b,0,460416)) -or [BitConverter]::ToInt32($a,460416) -ne 1 -or [BitConverter]::ToInt32($b,460416) -eq 1){ throw 'The origin changed more than the seed.' } }
+    "Far along: $n spans the same at span 3 and span 3,000,000,000 (about 450 years); seeds right" }
+'Passed'
