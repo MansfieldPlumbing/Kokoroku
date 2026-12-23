@@ -41,7 +41,7 @@ $mark={ param($x) [Console]::Error.WriteLine("$([DateTime]::Now.ToString('HH:mm:
 try{ try{
     if($Part -ceq 'Document'){
         $expected=& $want $text; foreach($pass in 1,2){ Start-KokoroLive $live; Add-KokoroLiveText $live $text; Wait-KokoroLive $live -Stop; & $same (& $got) $expected "Document pass $pass"; & $own $text; $stand.Levels.Clear()
-            "Document pass=$pass Seconds=$($live.Samples/24000) Ms=$([int]$live.Clock.Elapsed.TotalMilliseconds) FirstMs=$([int]$live.FirstAt) Spans=$($live.Feed.Spans) LevelSets=$($live.LevelSets) LevelMs=$([int]$live.LevelMs) PackMs=$([int]$live.PackMs) CopyMs=$([int]$live.CopyMs)" } }
+            "Document pass=$pass Seconds=$($live.Samples/24000) Ms=$([int]$live.Clock.Elapsed.TotalMilliseconds) FirstMs=$([int]$live.FirstAt) Spans=$($live.Feed.Spans) LevelSets=$($live.LevelSets) LevelMs=$([int]$live.LevelMs) PackMs=$([int]$live.PackMs) CopyMs=$([int]$live.CopyMs) $(Get-KokoroLivePace $live)" } }
     if($Part -ceq 'Talk'){
         # A line, a pause, a line; then a line interrupted while it is being said, and the answer to it; then the stop.
         $a=& $want $text[0]; $b=& $want $text[2]; $c=& $want $text[4]; Start-KokoroLive $live; Add-KokoroLiveText $live $text[0]; Wait-KokoroLive $live; "First sound after $([int]$live.FirstAt) ms"; & $same (& $got) $a 'First line'
@@ -49,6 +49,9 @@ try{ try{
         $w=[Diagnostics.Stopwatch]::StartNew(); while($w.ElapsedMilliseconds -lt 1500){ $null=Step-KokoroLive $live; [Threading.Thread]::Sleep(1) }; if($live.IdleSpans -lt 2){ throw 'No silent spans in the pause.' }; & $same (& $got) $a 'Silence during the pause'; Add-KokoroLiveText $live $text[2]; Wait-KokoroLive $live; & $same (& $got) ([int16[]]($a+$b)) 'After a pause'
         Add-KokoroLiveText $live $text[3]; while($live.Samples -le $a.Length+$b.Length){ if(-not (Step-KokoroLive $live)){ [Threading.Thread]::Sleep(0) } }; $said=$live.Samples; $prefix=[int16[]](& $got)
         $w=[Diagnostics.Stopwatch]::StartNew(); Clear-KokoroLive $live; Add-KokoroLiveText $live $text[4]; Wait-KokoroLive $live; "Answer after an interruption in $([int]$w.Elapsed.TotalMilliseconds) ms"; & $same (& $got) ([int16[]]($prefix+$c)) 'After an interruption'
+        # Prepared while something else is said: not heard until asked for, kept through an interruption, never heard once dropped.
+        $prefix=[int16[]](& $got); $early=Start-KokoroLiveText $live $text[2]; $never=Start-KokoroLiveText $live $text[1]; Stop-KokoroLiveText $never; Clear-KokoroLive $live; while(-not $early.Done){ [Threading.Thread]::Sleep(1) }; & $same (& $got) $prefix 'Prepared only'
+        $w=[Diagnostics.Stopwatch]::StartNew(); Add-KokoroLivePrepared $live $early; Wait-KokoroLive $live; "Prepared text said in $([int]$w.Elapsed.TotalMilliseconds) ms"; & $same (& $got) ([int16[]]($prefix+$b)) 'Prepared'
         $w.Restart(); Wait-KokoroLive $live -Stop; "Stopped in $([int]$w.Elapsed.TotalMilliseconds) ms, $($live.Feed.Spans) spans" }
     if($Part -ceq 'Voices'){
         # A line in the composition's voice, one in another, and the first again: each as that voice alone says it. The other is given a

@@ -435,18 +435,23 @@ try {
             InputType = [Reflection.Assembly]::LoadFile([IO.Path]::Combine($dir, 'KokoroLiveInput.dll')).GetType('KokoroLiveInput', $true); System = $systemScript; Composition = $kv.Composition; Scales = $scales; Workers = [int]$kv.Workers }
         try {
             $lines.Add("LiveOpenMs=$($watch.Elapsed.TotalMilliseconds.ToString('F1', $inv)) LiveScript=$($live.Kokoroku.SourceSHA256) Workers=$($kv.Workers) Passages=$($text.Length)"); $first = $null
-            for ($pass = 0; $pass -lt $runs; $pass++) {
-                Start-KokoroLive $live ([long]$kv.LiveOrigin); Add-KokoroLiveText $live $text; Wait-KokoroLive $live
+            # After the -Runs passes three more: Ahead, as before, Ahead. An Ahead pass has its whole front end done beforehand: what the generator and the feeding side do by themselves.
+            for ($pass = 0; $pass -lt $runs + 3; $pass++) {
+                $ahead = $pass -in $runs, ($runs + 2); if ($ahead) { Add-KokoroLiveText $live $text; $limit = [Diagnostics.Stopwatch]::StartNew(); while (@($live.Waiting).Where({ !$_.Done }).Count) { if ($limit.ElapsedMilliseconds -gt 60000) { throw 'The front end took over a minute.' }; [Threading.Thread]::Sleep(5) } }
+                Start-KokoroLive $live ([long]$kv.LiveOrigin); if (!$ahead) { Add-KokoroLiveText $live $text }; Wait-KokoroLive $live
                 $ms = $live.Clock.Elapsed.TotalMilliseconds; $seconds = $live.Samples / 24000.0; $watch = [Diagnostics.Stopwatch]::StartNew(); Wait-KokoroLive $live -Stop
-                $sound = Get-KokoroLiveSound $live; $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($sound)); $first ??= $hash
-                $lines.Add("LivePass=$pass Seconds=$($seconds.ToString('F3', $inv)) Ms=$($ms.ToString('F1', $inv)) Times=$((1000 * $seconds / $ms).ToString('F1', $inv)) FirstMs=$($live.FirstAt.ToString('F1', $inv)) StopMs=$($watch.Elapsed.TotalMilliseconds.ToString('F1', $inv)) Spans=$($live.Feed.Spans) LevelSets=$($live.LevelSets) LevelMs=$($live.LevelMs.ToString('F1', $inv)) PackMs=$($live.PackMs.ToString('F1', $inv)) CopyMs=$($live.CopyMs.ToString('F1', $inv)) FrontMs=$($live.FrontMs.ToString('F1', $inv)) DspWaitMs=$($live.DspWaitMs.ToString('F1', $inv)) PcmSHA256=$hash")
+                $sound = Get-KokoroLiveSound $live; $hash = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($sound)); $first ??= $hash; $pace = Get-KokoroLivePace $live
+                $lines.Add("LivePass=$pass Ahead=$ahead SpanMs=$($pace.SpanMs.ToString('F2', $inv)) FirstQuarter=$($pace.FirstMs.ToString('F2', $inv)) LastQuarter=$($pace.LastMs.ToString('F2', $inv)) WaitedSpanMs=$($pace.WaitedMs.ToString('F2', $inv)) Backed=$($pace.Backed) StarvedMs=$($pace.StarvedMs.ToString('F1', $inv)) Seconds=$($seconds.ToString('F3', $inv)) Ms=$($ms.ToString('F1', $inv)) Times=$((1000 * $seconds / $ms).ToString('F1', $inv)) FirstMs=$($live.FirstAt.ToString('F1', $inv)) StopMs=$($watch.Elapsed.TotalMilliseconds.ToString('F1', $inv)) Spans=$($live.Feed.Spans) LevelSets=$($live.LevelSets) LevelMs=$($live.LevelMs.ToString('F1', $inv)) PackMs=$($live.PackMs.ToString('F1', $inv)) CopyMs=$($live.CopyMs.ToString('F1', $inv)) FrontMs=$($live.FrontMs.ToString('F1', $inv)) DspWaitMs=$($live.DspWaitMs.ToString('F1', $inv)) PcmSHA256=$hash")
                 [IO.File]::WriteAllLines($receipt, $lines); if ($hash -cne $first) { throw 'The same text sounded different the second time.' }
             }
             [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, 'tail-pcm.bin'), $sound); $lines.Add("CapturePcmSHA256=$first")
             Start-KokoroLive $live; $watch = [Diagnostics.Stopwatch]::new()
-            foreach ($gap in 0, 200, 3000, 0, 1000) {
-                [Threading.Thread]::Sleep($gap); $live.FirstAt = $null; $from = $live.Clock.Elapsed.TotalMilliseconds; $had = $live.Samples; Add-KokoroLiveText $live $line; Wait-KokoroLive $live
-                $lines.Add("LiveLine After=$gap FirstSoundMs=$(($live.FirstAt - $from).ToString('F1', $inv)) AllMs=$(($live.Clock.Elapsed.TotalMilliseconds - $from).ToString('F1', $inv)) Seconds=$((($live.Samples - $had) / 24000.0).ToString('F3', $inv))")
+            # First sound, and where it went: the front end, laying it down, waiting for levels and the like, the generator's first span.
+            # Then the same with the text prepared before it is asked for.
+            foreach ($gap in 0, 200, 3000, 0, 1000, -1, -1, -1) {
+                $early = if ($gap -lt 0) { Start-KokoroLiveText $live $line } else { $null }
+                [Threading.Thread]::Sleep($gap -lt 0 ? 300 : $gap); $frontWas = $live.FrontMs; $packWas = $live.PackMs; $nextWas = $live.Feed.Next; $live.FirstAt = $null; $from = $live.Clock.Elapsed.TotalMilliseconds; $had = $live.Samples; if ($early) { Add-KokoroLivePrepared $live $early } else { Add-KokoroLiveText $live $line }; Wait-KokoroLive $live
+                $lines.Add("LiveLine Prepared=$([bool]$early) FrontMs=$(($live.FrontMs - $frontWas).ToString('F1', $inv)) LayMs=$(($live.PackMs - $packWas).ToString('F1', $inv)) SentAtMs=$(($live.SentAt[$nextWas] - $from).ToString('F1', $inv)) FirstSpanMs=$(($live.DoneAt[$nextWas] - $live.SentAt[$nextWas]).ToString('F1', $inv)) After=$gap FirstSoundMs=$(($live.FirstAt - $from).ToString('F1', $inv)) AllMs=$(($live.Clock.Elapsed.TotalMilliseconds - $from).ToString('F1', $inv)) Seconds=$((($live.Samples - $had) / 24000.0).ToString('F3', $inv))")
             }
             for ($i = 0; $i -lt 5; $i++) {
                 $had = $live.Samples; Add-KokoroLiveText $live @($long, $long, $long); while ($live.Samples -eq $had) { if (!(Step-KokoroLive $live)) { [Threading.Thread]::Sleep(0) } }
