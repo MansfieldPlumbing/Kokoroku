@@ -23,7 +23,7 @@ if('Cuts' -in $Part){ foreach($total in 1,53,369,370,541,1700,2943){
         if(-not $cut){ $box.Check={param($k) $tile=[Math]::Max(0,12*$k-1); $frame=$k ? 384*$k+16 : 0
             foreach($c in $live){ for($t=32*$tile;$t -lt 32*($tile+14);$t+=3){ $o=$t-32*$tile; $o=($o -shr 5)*32768+($c -shr 5)*2048+4*($c%32)+64*(($t%32) -band 30)+2*($t%2)
                 $want=$t -lt $total ? 32768+[Math]::Clamp([int][Math]::Round([double]$one.Field[$c][$t]/$scales[$c]),-32767,32767) : 32768; if([BitConverter]::ToUInt16($slot,$o) -ne $want){ throw "Field at tick $t channel $c of $total." } } }
-            for($i=0;$i -lt 416;$i++){ $want=$i -lt 404 -and $frame+$i -lt $total ? [int][Math]::Round([double]$one.Hertz[$frame+$i]*65536) : 0; if([BitConverter]::ToInt32($slot,458752+4*$i) -ne $want){ throw "Pitch at $($frame+$i) of $total." } } } }
+            for($i=0;$i -lt 416;$i++){ $want=$i -lt ($k ? 388 : 404) -and $frame+$i -lt $total ? [int][Math]::Round([double]$one.Hertz[$frame+$i]*65536) : 0; if([BitConverter]::ToInt32($slot,458752+4*$i) -ne $want){ throw "Pitch at $($frame+$i) of $total." } } } }
         while($at -lt $total){ $n=[Math]::Min($total-$at,$(switch($cut){0{942}1{$random.Next(1,90)}2{$random.Next(1,943)}})); & $say $feed $one $at $n; $at+=$n; & $take $feed $log $box }
         $feed.Flush(); & $take $feed $log $box; $sound=$log.Count; if($box.Samples -ne 300*$total){ throw "$($box.Samples) samples for $total ticks." }
         if(115200*$sound-4640 -lt 300*$total -or ($sound -gt 1 -and 115200*($sound-1)-4640 -ge 300*$total)){ throw "$sound spans for $total ticks." }

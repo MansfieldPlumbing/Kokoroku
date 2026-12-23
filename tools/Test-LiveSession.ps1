@@ -1,0 +1,48 @@
+# The live session on this PC with the real front end, and in the DSP's place a stand-in that keeps its side of the protocol and
+# "speaks" the pitch: every sample is its tick's pitch. So each sound that comes out can be checked, tick by tick, against what the
+# front end made. -Pair is a folder from Build-Kokoroku.ps1. It also checks that overlapping parts of consecutive spans agree. It says nothing about the generator itself.
+param([Parameter(Mandatory)][string]$Assembly,[Parameter(Mandatory)][string]$Tables,[Parameter(Mandatory)][string]$Scales,[Parameter(Mandatory)][string]$Pair,[ValidateSet('Document','Talk','Long')][string]$Part='Document',[int]$Workers=2,[int]$SpanMs=23)
+$ErrorActionPreference='Stop'; $M=[Runtime.InteropServices.Marshal]
+. "$PSScriptRoot/../src/runspace/Kokoro.LiveSession.ps1"; $systemScript=(Resolve-Path "$Pair/Kokoroku.ps1").Path; . $systemScript
+$ring=@{Slots=4;At=4096;SlotBytes=462848;XBytes=458752;SeedsAt=460416;PcmAt=1855488;PcmSlotBytes=233472;LevelsAt=2789376;LevelSlotBytes=446464;LoopFirst=2;Closing=2;Tiles=5299;InputBytes=4575232;OutputBytes=4096}
+$standIn=@'
+param($Invoke,$Arguments) $ErrorActionPreference='Stop'; $M=[Runtime.InteropServices.Marshal]; $base=$Invoke.Base; $r=$Invoke.Ring; $tail=$null; $pitch=@{}; $last=$null
+for($k=0;;$k++){
+    $w=[Diagnostics.Stopwatch]::StartNew(); while($M::ReadInt32($base,0) -le $k -or $M::ReadInt32($base,4)+$r.Slots -le $k){ if($w.ElapsedMilliseconds -gt 60000){ return 1 }; [Threading.Thread]::Sleep(1) }
+    $w.Restart(); $slot=[IntPtr]::Add($base,[int]($r.At+($k%$r.Slots)*$r.SlotBytes)); $x=[byte[]]::new(458752); $M::Copy($slot,$x,0,$x.Length); $f=[int[]]::new(404); $M::Copy([IntPtr]::Add($slot,458752),$f,0,404)
+    # This span's first two tiles are the last two of the one before (one, after span 0).
+    if($k){ if(-not [Linq.Enumerable]::SequenceEqual([ArraySegment[byte]]::new($x,0,65536),[ArraySegment[byte]]::new($tail,$(if($k -eq 1){11}else{12})*32768,65536))){ throw "Span $k does not overlap the one before." } }
+    $tail=$x; $from=if($k){384*$k+16}else{0}; for($i=0;$i -lt $(if($k){388}else{404});$i++){ $t=$from+$i; if($pitch.ContainsKey($t) -and $pitch[$t] -ne $f[$i]){ throw "Pitch at tick $t changed." }; $pitch[$t]=$f[$i] }
+    $level=[int[]]::new(16); $levelAt=[IntPtr]::Add($base,[int]($r.LevelsAt+($k%$r.Slots)*$r.LevelSlotBytes)); $M::Copy($levelAt,$level,0,16); if("$level" -cne "$($Invoke.Type::Switches($k))"){ throw 'Switch table.' }
+    $first=[Math]::Max(0,115200*$k-4640); $n=115200*$k+110560-$first; $pcm=[int16[]]::new($n)
+    for($s=0;$s -lt $n;){ $t=[Math]::Floor(($first+$s)/300); $e=[Math]::Min($n,300*($t+1)-$first); $v=[int16](($pitch[[int]$t] -shr 10) -band 32767); [Array]::Fill($pcm,$v,$s,$e-$s); $s=$e }
+    $M::Copy($pcm,0,[IntPtr]::Add($base,[int]($r.PcmAt+($k%$r.Slots)*$r.PcmSlotBytes)),$n)
+    foreach($t in @($pitch.Keys)){ if($t -lt 384*$k-64){ $pitch.Remove($t) } }
+    while($w.ElapsedMilliseconds -lt $Invoke.SpanMs){ [Threading.Thread]::Sleep(1) }; [Threading.Thread]::MemoryBarrier(); $M::WriteInt32($base,128,$k+1)
+    # The loop's end mark, read after each span from 2 on; then the two closing spans.
+    if($null -eq $last -and $k -ge 2){ $mark=$M::ReadInt32($base,8); if($k+1 -eq $mark-2){ $last=$mark-1 } }; if($null -ne $last -and $k -eq $last){ return 0 } }
+'@
+$payloads=[Collections.Generic.List[object]]::new(); $abi=[pscustomobject]@{NewSharedPayload={param($Library,[byte[]]$Bytes,[int]$AllocationBytes=0) $n=[Math]::Max($AllocationBytes,$Bytes.Length); [pscustomobject]@{Pointer=[Runtime.InteropServices.Marshal]::AllocHGlobal($n)}}}
+$raw=[IO.File]::ReadAllBytes($Scales); $scale=[double[]]::new(512); [Buffer]::BlockCopy($raw,0,$scale,0,4096)
+$type=[Reflection.Assembly]::LoadFile((Resolve-Path -LiteralPath $Assembly).Path).GetType('KokoroLiveInput',$true)
+$stand=@{Ring=$ring;Type=$type;SpanMs=$SpanMs;Base=[IntPtr]::Zero}
+$live=Open-KokoroLive @{Abi=$abi;Native=[IntPtr]::Zero;Invoke=$stand;Handle=0;Weights=[byte[]]::new(4);Tables=[IO.File]::ReadAllBytes($Tables);Payloads=$payloads;Ring=$ring;InputType=$type;System=$systemScript;Composition='Preferred';Scales=$scale;Workers=$Workers;CallScript=$standIn;State=[initialsessionstate]::CreateDefault2()}
+$stand.Base=$live.Base
+$text='The kettle was already warm.','Nobody had touched it since morning, so she stood by the window and tried to remember who else had a key.','Yes.','It took the better part of an hour to find the drawer, and when it opened there was only a folded map, two pencils, and a note that said, "Not here."','Try the shed.'
+$want={param([string[]]$lines) $all=[Collections.Generic.List[int16]]::new(); foreach($l in $lines){ foreach($h in (Invoke-KokorokuStages $live.Kokoroku $l).F0){ $v=[int16](([int][Math]::Round([double]$h*65536) -shr 10) -band 32767); for($i=0;$i -lt 300;$i++){ $all.Add($v) } } }; ,$all.ToArray() }
+$got={ $b=Get-KokoroLiveSound $live; $o=[int16[]]::new($b.Length/2); [Buffer]::BlockCopy($b,0,$o,0,$b.Length); ,$o }
+$same={param([int16[]]$a,[int16[]]$b,$what) if(-not [Linq.Enumerable]::SequenceEqual($a,$b)){ throw "$what : $($a.Length) samples, wanted $($b.Length)." } }
+trap { $x=$_.Exception; while($x){ "$($x.GetType().Name): $($x.Message) $($x.ErrorRecord.ScriptStackTrace)"; $x=$x.InnerException }; $_.ScriptStackTrace; exit 1 }
+try{
+    if($Part -ceq 'Document'){
+        $expected=& $want $text; foreach($pass in 1,2){ Start-KokoroLive $live; Add-KokoroLiveText $live $text; Wait-KokoroLive $live -Stop; & $same (& $got) $expected "Document pass $pass"
+            "Document pass=$pass Seconds=$($live.Samples/24000) Ms=$([int]$live.Clock.Elapsed.TotalMilliseconds) FirstMs=$([int]$live.FirstAt) Spans=$($live.Feed.Spans) LevelSets=$($live.LevelSets) LevelMs=$([int]$live.LevelMs) PackMs=$([int]$live.PackMs) CopyMs=$([int]$live.CopyMs)" } }
+    if($Part -ceq 'Talk'){
+        # A line, a pause, a line; then a line interrupted while it is being said, and the answer to it; then the stop.
+        $a=& $want $text[0]; $b=& $want $text[2]; $c=& $want $text[4]; Start-KokoroLive $live; Add-KokoroLiveText $live $text[0]; Wait-KokoroLive $live; "First sound after $([int]$live.FirstAt) ms"; & $same (& $got) $a 'First line'
+        [Threading.Thread]::Sleep(700); Add-KokoroLiveText $live $text[2]; Wait-KokoroLive $live; & $same (& $got) ([int16[]]($a+$b)) 'After a pause'
+        Add-KokoroLiveText $live $text[3]; while($live.Samples -le $a.Length+$b.Length){ if(-not (Step-KokoroLive $live)){ [Threading.Thread]::Sleep(0) } }; $said=$live.Samples; $prefix=[int16[]](& $got)
+        $w=[Diagnostics.Stopwatch]::StartNew(); Clear-KokoroLive $live; Add-KokoroLiveText $live $text[4]; Wait-KokoroLive $live; "Answer after an interruption in $([int]$w.Elapsed.TotalMilliseconds) ms"; & $same (& $got) ([int16[]]($prefix+$c)) 'After an interruption'
+        $w.Restart(); Wait-KokoroLive $live -Stop; "Stopped in $([int]$w.Elapsed.TotalMilliseconds) ms, $($live.Feed.Spans) spans" }
+    'Passed'
+} finally { Close-KokoroLive $live; foreach($p in $payloads){ $M::FreeHGlobal($p.Pointer) } }

@@ -1,0 +1,127 @@
+# Text to sound through the generator that starts once and stops once. Front end workers make passages in any order, the live
+# input (Kokoro.LiveInput.ps1) turns them into spans in theirs, and the DSP runs in one call from start to stop.
+# $Session holds what the caller opened: Abi, Native, Invoke, Handle, Weights, Tables (bytes), Payloads (freed by the caller),
+# Ring (live-layout.json's numbers), InputType, System (Kokoroku.ps1), Composition, Scales, Workers. CallScript stands in for the
+# DSP in tools/Test-LiveSession.ps1.
+function Open-KokoroLive($Session) {
+    $M = [Runtime.InteropServices.Marshal]; $r = $Session.Ring
+    $live = [hashtable]::Synchronized(@{ Session = $Session; Ring = $r; M = $M; Jobs = [Collections.Concurrent.BlockingCollection[object]]::new(); Waiting = [Collections.Generic.Queue[object]]::new(); Sound = [Collections.Generic.List[byte[]]]::new(); Pinned = [Collections.Generic.List[object]]::new() })
+    foreach ($name in 'Weights', 'Tables') { $p = & $Session.Abi.NewSharedPayload $Session.Native $Session.$name; $Session.Payloads.Add($p); $live[$name] = $p }
+    foreach ($name in 'Input', 'Output') { $p = & $Session.Abi.NewSharedPayload $Session.Native -AllocationBytes $r["${name}Bytes"]; $Session.Payloads.Add($p); $live[$name] = $p }
+    $live.Base = $live.Input.Pointer
+    # In the app the commands were added after its runspace opened, so the workers are given the same ones. Elsewhere pass State.
+    $state = $Session.State ? $Session.State : [initialsessionstate]::CreateDefault2()
+    if (!$Session.State) { foreach ($command in Get-Command -CommandType Cmdlet) { if (!@($state.Commands[$command.Name]).Count) { $state.Commands.Add([Management.Automation.Runspaces.SessionStateCmdletEntry]::new($command.Name, $command.ImplementingType, $null)) } } }
+    $live.State = $state; $ready = [Threading.CountdownEvent]::new($Session.Workers)
+    $live.Crew = @(for ($i = 0; $i -lt $Session.Workers; $i++) {
+        $shell = [powershell]::Create(); $space = [runspacefactory]::CreateRunspace($state); $space.Open(); $shell.Runspace = $space
+        $null = $shell.AddScript({ param($Script, $Composition, $Jobs, $Ready)
+            $ErrorActionPreference = 'Stop'
+            try { . $Script; $system = Open-Kokoroku $Script '' $Composition; $null = Invoke-KokorokuStages $system 'Yes.' } finally { $null = $Ready.Signal() }
+            foreach ($job in $Jobs.GetConsumingEnumerable()) {
+                $watch = [Diagnostics.Stopwatch]::StartNew()
+                try { $made = Invoke-KokorokuStages $system $job.Text; $job.Field = $made.Field; $job.F0 = $made.F0; $job.Style = $made.Style } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" }
+                $job.Ms = $watch.Elapsed.TotalMilliseconds; $job.Done = $true
+            } }).AddArgument($Session.System).AddArgument($Session.Composition).AddArgument($live.Jobs).AddArgument($ready)
+        [pscustomobject]@{ Shell = $shell; Space = $space; Working = $shell.BeginInvoke() } })
+    $live.Kokoroku = Open-Kokoroku $Session.System '' $Session.Composition
+    $live.Style = Open-KokorokuGeneratorStyle $live.Kokoroku $Session.Tables
+    $ready.Wait(); foreach ($one in $live.Crew) { if ($one.Working.IsCompleted) { $null = $one.Shell.EndInvoke($one.Working); throw 'A front end worker stopped.' } }
+    # The DSP call: tile count, input, weights, tables, output.
+    $pin = { param([byte[]] $bytes) $h = [Runtime.InteropServices.GCHandle]::Alloc($bytes, 'Pinned'); $live.Pinned.Add($h); $h.AddrOfPinnedObject() }
+    $live.Arguments = $M::AllocHGlobal(80); $at = 0
+    foreach ($pair in @((& $pin ([BitConverter]::GetBytes([uint32]$r.Tiles))), 4L), @($live.Input.Pointer, [long]$r.InputBytes), @($live.Weights.Pointer, [long]$Session.Weights.Length), @($live.Tables.Pointer, [long]$Session.Tables.Length), @($live.Output.Pointer, [long]$r.OutputBytes)) {
+        $M::WriteIntPtr($live.Arguments, $at, $pair[0]); $M::WriteInt64($live.Arguments, $at + 8, $pair[1]); $at += 16 }
+    $live.CallSpace = [runspacefactory]::CreateRunspace($state); $live.CallSpace.Open()
+    $live.Slot = [byte[]]::new($r.SlotBytes); $live.Switches = [byte[]]::new(64); $live.Parts = @(@(128, 0, 55296), @(221312, 73728, 27648), @(331904, 55296, 18432), @(405632, 101376, 9216))
+    $live
+}
+
+# Starts the one DSP call. $Origin: spans taken to have gone before, for testing long runs without speaking for days.
+function Start-KokoroLive($Live, [long] $Origin = 0) {
+    $M = $Live.M; $r = $Live.Ring
+    $Live.Feed = $Live.Session.InputType::new([int]$r.LoopFirst, [int]$r.Closing, [int]$r.XBytes, [int]$r.SeedsAt, [int]$r.SlotBytes, 1, 5417); $Live.Feed.Origin = $Origin
+    $M::Copy([byte[]]::new(4096), 0, $Live.Base, 4096); $M::WriteInt32($Live.Base, 72, [BitConverter]::ToInt32([BitConverter]::GetBytes([long]($Origin % 4294967296 * 115200 % 4294967296)), 0))
+    $Live.Taken = 0L; $Live.Mute = 0L; $Live.Sound.Clear(); $Live.Samples = 0L; $Live.FirstAt = $null; $Live.Sets = @{}; $Live.Voices = [Collections.Generic.List[object]]::new(); $Live.LevelMs = 0.0; $Live.LevelSets = 0; $Live.PackMs = 0.0; $Live.CopyMs = 0.0; $Live.StarvedMs = 0.0
+    $Live.Clock = [Diagnostics.Stopwatch]::StartNew()
+    $Live.Call = [powershell]::Create(); $Live.Call.Runspace = $Live.CallSpace
+    $null = $Live.Call.AddScript($Live.Session.CallScript ? $Live.Session.CallScript : { param($Invoke, $Arguments) [int]$Invoke.DynamicInvoke($Arguments) }).AddArgument($Live.Session.Invoke).AddArgument([object[]]@($Live.Session.Handle, [uint32]0x02040100, $Live.Arguments))
+    $Live.Calling = $Live.Call.BeginInvoke()
+}
+
+# Text to say next, a passage at a time. Returns at once.
+function Add-KokoroLiveText($Live, [string[]] $Text) { foreach ($one in $Text) { $job = [hashtable]::Synchronized(@{ Text = $one; Done = $false; Error = $null }); $Live.Waiting.Enqueue($job); $Live.Jobs.Add($job) } }
+
+# The next span into its slot, with the four level sets it may use.
+function Send-KokoroLiveSpan($Live) {
+    $M = $Live.M; $r = $Live.Ring; $feed = $Live.Feed; $k = $feed.Next; $q = $k % $r.Slots
+    $watch = [Diagnostics.Stopwatch]::StartNew(); $levelAt = [long]$r.LevelsAt + $q * $r.LevelSlotBytes
+    for ($e = 0; $e -lt 4; $e++) {
+        $step = 3 * $k + $e; $bank = [int]($step % 4); $set = $Live.Sets[$bank]
+        if (!$set -or $set.Step -ne $step -or $set.Turn -ne $feed.Turn) {
+            # The voice speaking at the step's centre; before any speech, the bank stays as it is.
+            $pitch = [float[]]$feed.LevelPitch($e); $tick = [Math]::Min(128 * $step, $feed.Ticks - 1); $style = $null
+            foreach ($voice in $Live.Voices) { if ($voice.From -le $tick -or !$style) { $style = $voice.Style } }
+            # Assigned whole: as a value of an expression the pipeline would unroll the bytes.
+            $kms = [byte[]]::new(110592); if ($pitch.Length -and $style) { $kms = Get-KokorokuGeneratorCoefficients $Live.Style $style $pitch }
+            if ($kms -isnot [byte[]]) { throw 'The levels came back in pieces.' }
+            $set = @{ Step = $step; Turn = $feed.Turn; Kms = $kms }; $Live.Sets[$bank] = $set; $Live.LevelSets++
+        }
+    }
+    $Live.LevelMs += $watch.Elapsed.TotalMilliseconds; $watch.Restart()
+    for ($bank = 0; $bank -lt 4; $bank++) { foreach ($part in $Live.Parts) { $M::Copy($Live.Sets[$bank].Kms, $part[1], [IntPtr]::Add($Live.Base, [int]($levelAt + $part[0] + $bank * $part[2])), $part[2]) } }
+    [Buffer]::BlockCopy([int[]]$Live.Session.InputType::Switches($k), 0, $Live.Switches, 0, 64); $M::Copy($Live.Switches, 0, [IntPtr]::Add($Live.Base, [int]$levelAt), 64)
+    $feed.Take($Live.Slot); $M::Copy($Live.Slot, 0, [IntPtr]::Add($Live.Base, [int]([long]$r.At + $q * $r.SlotBytes)), $Live.Slot.Length)
+    while ($Live.Voices.Count -gt 1 -and $Live.Voices[1].From -lt 384 * $k - 1024) { $Live.Voices.RemoveAt(0) }
+    [Threading.Thread]::MemoryBarrier(); $M::WriteInt32($Live.Base, 0, [int]($k + 1)); $Live.CopyMs += $watch.Elapsed.TotalMilliseconds
+}
+
+# Does whatever can be done now, and says whether that was anything. -Hold keeps unfinished speech back: more is coming.
+function Step-KokoroLive($Live, [switch] $Hold, [switch] $Stop) {
+    $M = $Live.M; $r = $Live.Ring; $feed = $Live.Feed; $done = $M::ReadInt32($Live.Base, 128)
+    if ($done -gt $Live.Taken) {
+        $k = $Live.Taken; $slot = [long]$r.PcmAt + ($k % $r.Slots) * $r.PcmSlotBytes
+        if ($k -ge $Live.Mute) { $pairs = [int[]]$feed.Speech($k); for ($i = 0; $i -lt $pairs.Length; $i += 2) { $bytes = [byte[]]::new(2 * $pairs[$i + 1]); $M::Copy([IntPtr]::Add($Live.Base, [int]($slot + 2 * $pairs[$i])), $bytes, 0, $bytes.Length); $Live.Sound.Add($bytes); $Live.Samples += $pairs[$i + 1]; $Live.FirstAt ??= $Live.Clock.Elapsed.TotalMilliseconds } }
+        [Threading.Thread]::MemoryBarrier(); $M::WriteInt32($Live.Base, 4, [int]($k + 1)); $Live.Taken = $k + 1; return $true
+    }
+    if ($Live.Calling.IsCompleted -and (!$feed.Spans -or $done -lt $feed.Spans)) { throw "The generator returned early: $($Live.Call.EndInvoke($Live.Calling)), done $done, sent $($feed.Next)." }
+    if ($feed.Ready()) { if ($feed.Next -lt $done + $r.Slots) { Send-KokoroLiveSpan $Live; return $true }; return $false }
+    if ($Live.Waiting.Count) {
+        $job = $Live.Waiting.Peek(); if (!$job.Done) { return $false }; if ($job.Error) { throw $job.Error }
+        if ($feed.Fits($job.F0.Length)) { $watch = [Diagnostics.Stopwatch]::StartNew(); $Live.Voices.Add([pscustomobject]@{ From = $feed.Ticks; Style = $job.Style }); $feed.Add($job.Field, $job.F0, $Live.Session.Scales); $null = $Live.Waiting.Dequeue(); $Live.PackMs += $watch.Elapsed.TotalMilliseconds; return $true }
+        return $false
+    }
+    if (!$feed.Flushed) { if (!$Hold) { $feed.Flush(); return $true }; return $false }
+    # The end mark goes before the span after which the generator reads it.
+    if ($Stop -and !$feed.Spans) { $feed.End(); $M::WriteInt32($Live.Base, 8, [int]$feed.Spans); [Threading.Thread]::MemoryBarrier(); return $true }
+    $false
+}
+
+# Runs until everything given has been said (or, with -Stop, until the generator has returned).
+function Wait-KokoroLive($Live, [switch] $Stop, [int] $TimeoutMs = 20000) {
+    $quiet = [Diagnostics.Stopwatch]::StartNew()
+    while ($true) {
+        if (Step-KokoroLive $Live -Stop:$Stop) { $quiet.Restart(); continue }
+        if ($Stop) { if ($Live.Feed.Spans -and $Live.Taken -eq $Live.Feed.Spans) { break } }
+        elseif (!$Live.Waiting.Count -and $Live.Feed.Flushed -and !$Live.Feed.Ready() -and $Live.Taken -eq $Live.Feed.Next) { break }
+        if ($quiet.ElapsedMilliseconds -gt $TimeoutMs) { throw "Stalled: sent $($Live.Feed.Next), done $($Live.M::ReadInt32($Live.Base, 128)), taken $($Live.Taken), waiting $($Live.Waiting.Count)." }
+        foreach ($one in $Live.Crew) { if ($one.Working.IsCompleted) { throw 'A front end worker stopped.' } }
+        [Threading.Thread]::Sleep(0)
+    }
+    if ($Stop) {
+        $code = [int]$Live.Call.EndInvoke($Live.Calling)[0]; $Live.Call.Dispose(); $Live.Call = $null; $late = $Live.M::ReadInt32($Live.Base, 132)
+        if ($code -or $late) { throw "The generator returned $code with $late spans that gave up waiting." }
+    }
+}
+
+# Interrupted: nothing said so far is heard any more, and what was not made yet is not made.
+function Clear-KokoroLive($Live) { $Live.Waiting.Clear(); $gone = $null; while ($Live.Jobs.TryTake([ref]$gone)) { }; $Live.Feed.Drop(); $Live.Mute = $Live.Feed.Next; $Live.FirstAt = $null }
+
+function Get-KokoroLiveSound($Live) { $all = [byte[]]::new(2 * $Live.Samples); $at = 0; foreach ($part in $Live.Sound) { [Buffer]::BlockCopy($part, 0, $all, $at, $part.Length); $at += $part.Length }; , $all }
+
+function Close-KokoroLive($Live) {
+    # A call still running is told to end: the mark, then silent spans up to it.
+    if ($Live.Call) { try { Clear-KokoroLive $Live; Wait-KokoroLive $Live -Stop -TimeoutMs 5000 } catch { } }
+    $Live.Jobs.CompleteAdding(); foreach ($one in $Live.Crew) { try { $null = $one.Shell.EndInvoke($one.Working) } finally { $one.Shell.Dispose(); $one.Space.Dispose() } }
+    $Live.CallSpace.Dispose(); foreach ($h in $Live.Pinned) { $h.Free() }; $Live.M::FreeHGlobal($Live.Arguments)
+}

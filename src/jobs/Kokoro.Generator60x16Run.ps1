@@ -3325,12 +3325,13 @@ $resultLayout.DmaLedger=@($dmaLedger | Group-Object Section,Span,Class | ForEach
 # slot; there each becomes a function of r16 as the loop left it (kept at mailbox byte 136). The run's length is then
 # Layout.Frames + Layout.Stream.SpanFrames * (spans - Layout.Spans.Count), its spans the end mark the producer writes.
 function New-KokoroGenerator60x16StreamSteps {
-    param([Parameter(Mandatory)][hashtable]$Options)
+    param([Parameter(Mandatory)][hashtable]$Options,[object[]]$Built)
     $o=$Options.Clone(); $o.SpanEndFromProducer=$true; $o.KeepRingTags=$true
-    $jobs=[Collections.Generic.List[object]]::new(); $jobs.Add((New-KokoroGenerator60x16RunSteps @o))
+    # -Built: the three builds, a span apart, made beforehand (tools/Export-LiveGenerator.ps1 makes them side by side).
+    $jobs=[Collections.Generic.List[object]]::new(); $jobs.Add($(if($Built){$Built[0]}else{New-KokoroGenerator60x16RunSteps @o}))
     $first=$jobs[0].Layout; $u1=$first.SpanLoop.End; $loopSpan=$first.Spans[$first.SpanLoop.First]
     $spanFrames=32L*($loopSpan.T1-$loopSpan.T0)
-    foreach($j in 1,2){ $o.Frames=$Options.Frames+$j*$spanFrames; $jobs.Add((New-KokoroGenerator60x16RunSteps @o)) }
+    foreach($j in 1,2){ $o.Frames=$Options.Frames+$j*$spanFrames; $jobs.Add($(if($Built){$Built[$j]}else{New-KokoroGenerator60x16RunSteps @o})); if($jobs[$j].Layout.Frames -ne $o.Frames){ throw 'The builds are not a span apart.' } }
     $A,$B,$C=$jobs[0].Steps,$jobs[1].Steps,$jobs[2].Steps
     if($A.Count -ne $B.Count -or $A.Count -ne $C.Count){throw 'Builds a span apart emit different instruction counts.'}
     foreach($job in $jobs[1],$jobs[2]){ if($job.Layout.SpanLoop.ClosingFrom -ne $first.SpanLoop.ClosingFrom -or $job.Layout.SpanLoop.ClosingTo -ne $first.SpanLoop.ClosingTo){throw 'Builds a span apart close at different steps.'} }
@@ -3391,7 +3392,8 @@ function New-KokoroGenerator60x16StreamSteps {
             $out[$k+1]=@{Op='lo';x=$out[$k+1].x;i=($delta -band 65535)}; $out[$k+2]=@{Op='hi';x=$out[$k+2].x;i=($delta -shr 16)}
             $y=$step.Clone(); $y.Remove('CallTo'); $out[$k]=$y } }
     foreach($step in $out){ if($step.ContainsKey('CallPart')){throw 'A call immediate was left unresolved.'} }
-    $layout=$first; $layout.Stream=[pscustomobject]@{SpanFrames=$spanFrames;ClosingSpans=($first.Spans.Count-$u1);MovedImmediates=$moved
+    $layout=$first; $stream=[pscustomobject]@{SpanFrames=$spanFrames;ClosingSpans=($first.Spans.Count-$u1);MovedImmediates=$moved
         Layouts=@($jobs | ForEach-Object { $_.Layout })}
+    if($layout -is [Collections.IDictionary]){ $layout.Stream=$stream } else { $layout | Add-Member -NotePropertyName Stream -NotePropertyValue $stream }
     [pscustomobject]@{Steps=$out.ToArray();Layout=$layout}
 }

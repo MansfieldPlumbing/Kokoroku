@@ -185,9 +185,10 @@ class KokoroLiveInput {
         $this.Blank($tile + 14)
         for ([int] $i = 0; $i -lt 14; $i++) { [Buffer]::BlockCopy($this.Tiles, [int](($tile + $i) % 64) * 32768, $slot, $i * 32768, 32768) }
         [int[]] $words = [int[]]::new(404)
-        [long] $frame = 0
-        if ($k -gt 0) { $frame = 384 * $k + 16 }
-        for ([int] $i = 0; $i -lt 404; $i++) { if ($frame + $i -lt $this.Ticks) { $words[$i] = $this.Pitch[[int](($frame + $i) % 4096)] } }
+        # The pitch frames the generator reads: to 404 past the span's first tick.
+        [long] $frame = 0; [int] $frames = 404
+        if ($k -gt 0) { $frame = 384 * $k + 16; $frames = 388 }
+        for ([int] $i = 0; $i -lt $frames; $i++) { if ($frame + $i -lt $this.Ticks) { $words[$i] = $this.Pitch[[int](($frame + $i) % 4096)] } }
         [Buffer]::BlockCopy($words, 0, $slot, $this.FieldBytes, 1616)
         [int[]] $noise = [int[]]::new(2)
         $noise[0] = [KokoroLiveInput]::SpanSeed($this.Seed, $this.Origin + $k); $noise[1] = $this.NoiseScale

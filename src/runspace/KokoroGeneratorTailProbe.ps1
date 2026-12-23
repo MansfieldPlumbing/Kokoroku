@@ -677,6 +677,18 @@ try {
             # Fresh mailbox and slots each run, then the feeder starts before the call.
             $Marshal::Copy($ringClear, 0, [IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox), $ringClear.Length)
             if ($ringField) { $Marshal::Copy($act, [int]$kv.RingFieldSeeds, [IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox + 64), 8) }
+            # A build with noise seeds per slot (-StreamSeeds) reads each slot's own, here the fixture's one throughout.
+            if ([long]$kv.RingSeedsAt -gt 0) { for ($q = 0; $q -lt [int]$kv.RingSlots; $q++) { $Marshal::Copy($act, [int]$kv.RingFieldSeeds, [IntPtr]::Add($ringInput.Pointer, [int]([long]$kv.RingAt + $q * [long]$kv.RingSlotBytes + [long]$kv.RingSeedsAt)), 8) } }
+            # A build with switchable levels (-LevelBanks): every bank of every slot holds the tables' levels, which run in the
+            # order 256 channels' blocks, their noise block, 128 channels' blocks, their noise block. All four banks are used.
+            if ([long]$kv.RingLevelsAt -gt 0) {
+                $switches = [byte[]]::new(64); [Buffer]::BlockCopy([int[]]@(0,0,20,1,60,2,100,3,0,0,120,1,360,2,600,3), 0, $switches, 0, 64)
+                for ($q = 0; $q -lt [int]$kv.RingSlots; $q++) {
+                    $levelSlot = [long]$kv.RingLevelsAt + $q * [long]$kv.RingLevelSlotBytes; $Marshal::Copy($switches, 0, [IntPtr]::Add($ringInput.Pointer, [int]$levelSlot), 64)
+                    foreach ($levelPart in @(128,0,55296), @(221312,73728,27648), @(331904,55296,18432), @(405632,101376,9216)) { for ($bank = 0; $bank -lt 4; $bank++) {
+                        $Marshal::Copy($tbl, 1593344 + $levelPart[1], [IntPtr]::Add($ringInput.Pointer, [int]($levelSlot + $levelPart[0] + $bank * $levelPart[2])), $levelPart[2]) } }
+                }
+            }
             # A build whose end the producer sets (-SpanEndFromProducer) reads the run's span count at mailbox byte 8.
             if ([int]$kv.RingEnd) { $Marshal::WriteInt32([IntPtr]::Add($ringInput.Pointer, [int]$kv.RingMailbox + 8), [int]$kv.RingEnd) }
             $ringShell = [powershell]::Create(); $ringShell.Runspace = $ringSpace
