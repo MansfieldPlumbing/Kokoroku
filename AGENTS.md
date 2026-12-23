@@ -7,7 +7,7 @@
 ## The generator
 
 - The Hexagon generator stays depth-first and is the same generator on every device. Do not change its schedule, arithmetic or layout to make room for a smaller chip, and do not swap in a layer-first or approximate generator.
-- Open work, 4 MiB VTCM phones such as the SM8635 (Hexagon v75, moto razr 2024+): the program loads, but the generator asks for 7.6 MiB of VTCM and the smallest layout from existing settings is 5.4 MiB. Support needs a 4 MiB layout of the same generator with identical audio, qualified against the PC, and only with Scott's go-ahead. `tools/Invoke-GeneratorTailProbe.ps1 -Soc SM8635` and `student/Invoke-HeartUtterance.ps1 -Soc SM8635` already target that chip.
+- Open work, 4 MiB VTCM phones such as the SM8635 (Hexagon v73, moto razr 2024+): the program loads, but the generator asks for 7.6 MiB of VTCM and the smallest layout from existing settings is 5.4 MiB. Support needs a 4 MiB layout of the same generator with identical audio, qualified against the PC, and only with Scott's go-ahead. `tools/Invoke-GeneratorTailProbe.ps1 -Soc SM8635` and `student/Invoke-HeartUtterance.ps1 -Soc SM8635` already target that chip.
 
 ## Testing the generator
 

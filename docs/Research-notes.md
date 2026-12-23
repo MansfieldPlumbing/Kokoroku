@@ -32,7 +32,7 @@ The ready-made generator in `assets/` is this generator, built with the document
 | Chip | Hexagon | VTCM | Status |
 | --- | --- | ---: | --- |
 | Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified. Generator 208× real time alone (default build); 153× peak / 147–153× sustained end to end on the OnePlus 11 (document stream, story chapter 1, December 21 front end; 145–148× with the front end on main), sound matched to the PC by ear and by measurement. |
-| Snapdragon 8s Gen 3 (SM8635), e.g. moto razr 2024+ | v75 | 4 MiB | **Not supported yet.** The app and DSP program load, but the generator needs 7.6 MiB of VTCM. The smallest layout the existing settings produce is 5.4 MiB. |
+| Snapdragon 8s Gen 3 (SM8635), e.g. moto razr 2024+ | v73 | 4 MiB | **Not supported yet.** The app and DSP program load, but the generator needs 7.6 MiB of VTCM. The smallest layout the existing settings produce is 5.4 MiB. |
 
 The generator must stay the same depth-first generator on every phone. Supporting 4 MiB VTCM phones is open work: it needs a layout of that same generator that fits in 4 MiB, with the same arithmetic and the same audio, qualified against the PC.
 
