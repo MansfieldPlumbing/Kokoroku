@@ -10,9 +10,17 @@ param(
     # Passages in Text are then said as one document this many times, overlapped and not.
     [ValidateRange(0, 100)][int] $Document,
     [switch] $StreamDocument,
+    # Voice packs for passages tagged [voice:name] (on the phone).
+    [string[]] $VoicePacks,
+    # With -PreparedOnPc: the voice the PC says each passage in, and a levels file per passage in place of LevelsPath.
+    [string] $Voice = 'Heart',
+    # name=ratio: that pack's height against Heart's, on the PC and the phone (as VoicePacks.Height).
+    [string] $VoiceHeight,
+    [string[]] $PassageLevels,
     [switch] $Silent,
     [string] $DeviceModel,
     [ValidateRange(1, 8)][int] $Workers = 1,
+    [switch] $FrontOnly,
     [ValidatePattern('^(Passage|Steady|Trailing[0-9]+)$')][string] $LevelMode = 'Passage',
     [string] $ScalesPath = "$HeartDirectory/scales.bin",
     # How the voice's signal levels follow a sentence's length, voicing and pitch, in place of the generator's fixed levels.
@@ -102,11 +110,15 @@ function Read-OfflineWeight([string] $Name) {
     [Buffer]::BlockCopy($bytes,$offset,$values,0,$bytes.Length-$offset)
     return ,$values
 }
-$voice = $Composition ? (& (Resolve-Path "$HeartDirectory/Kokoroku.ps1").Path -Mode Api).With($Composition).Voices.Heart : $null
+$kokoroku = $Composition ? (& (Resolve-Path "$HeartDirectory/Kokoroku.ps1").Path -Mode Api).With($Composition) : $null
+$voice = $Composition ? $kokoroku.Voices.$Voice : $null
 $onPhone = $Composition -and !$PreparedOnPc
 $payloads = foreach ($Passage in ($onPhone ? @() : $Text)) {
 if ($Composition) {
-    $made = $voice.Analyze($Passage)
+    $said = $voice; $spoken = $Passage
+    if ($Passage -cmatch '^\[voice:([a-z_]+)\] (.*)$') { $said = $kokoroku.Voices[$Matches[1]]; $spoken = $Matches[2] }
+    if ($VoiceHeight) { $said.System.Manifest.VoicePacks.Height[$VoiceHeight.Split('=')[0]] = [double]$VoiceHeight.Split('=')[1] }
+    $made = $said.Analyze($spoken)
     if ($made.Pitch.Length -gt 942) { throw "The generator takes 942 ticks and this is $($made.Pitch.Length)." }
     $style = $made.Style; Write-Host "Ticks=$($made.Pitch.Length) Seconds=$($made.Pitch.Length / 80.0)"
 } else {
@@ -121,7 +133,8 @@ $style = [float[]]::new(128)
 $styleBytes = [byte[]]::new(512)
 [Buffer]::BlockCopy($style,0,$styleBytes,0,512)
 Set-OfflineGeneratorStyle $tables $packing.MomentSites $style
-if ($LevelsPath) { Set-OfflineGeneratorLevels $tables $packing $levels $made.Pitch }
+if ($PassageLevels) { $at = [Array]::IndexOf([string[]]$Text, $Passage); $raw = [IO.File]::ReadAllBytes($PassageLevels[$at]); $one = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $one, 0, $raw.Length); Set-OfflineGeneratorLevels $tables $packing $one $made.Pitch }
+elseif ($LevelsPath) { Set-OfflineGeneratorLevels $tables $packing $levels $made.Pitch }
 $kms = ConvertTo-KokoroGeneratorStageCoefficients $tables $layout
 # One row is the generator's own, so a document may hold a passage that changes nothing.
 if (!$Document -and [Linq.Enumerable]::SequenceEqual[byte]($kms,$original)) { throw 'Style failed to change coefficients' }
@@ -138,9 +151,11 @@ Get-FileHash -LiteralPath (@($CpuPackage,$GeneratorAssembly,$PackingPath) + @($o
 $probeOptions = @{
     EmissionDirectory = $dest; FixtureDirectory = $dest; GeneratorAssembly = (Resolve-Path $GeneratorAssembly).Path
     StudentHeart = $true; HeartStyle = $true; SharedWorkspace = $true; ResidentPayloads = $true; CapturePcm = $true
-    Composition = $Composition; Document = $Document; Workers = $Workers; LevelMode = $LevelMode; Runs = $Runs; TimeoutSeconds = $TimeoutSeconds
+    Composition = $Composition; Document = $Document; Workers = $Workers; FrontOnly = $FrontOnly; LevelMode = $LevelMode; Runs = $Runs; TimeoutSeconds = $TimeoutSeconds
     Soc = $Soc; PhoneStyle = $onPhone; Adb = $Adb; Silent = ($Silent -or $StreamDocument); StreamDocument = $StreamDocument.IsPresent
 }
+if ($VoiceHeight) { $probeOptions.VoiceHeight = $VoiceHeight }
+if ($VoicePacks) { $probeOptions.VoicePacks = @($VoicePacks | ForEach-Object { (Resolve-Path $_).Path }) }
 if ($DeviceModel) { $probeOptions.DeviceModel = $DeviceModel }
 & "$PSScriptRoot/../tools/Invoke-GeneratorTailProbe.ps1" @probeOptions | Tee-Object -FilePath "$dest/phone.log"
 $log = Get-Content "$dest/phone.log" -Raw

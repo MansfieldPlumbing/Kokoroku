@@ -96,7 +96,8 @@ function Add-KokoroGeneratorTail16JobSteps {
         $s.Add(@{Op='mpy-d';d=10;s=8;t=9}); $s.Add(@{Op='imm';d=14;i=8192}); $s.Add(@{Op='imm';d=15;i=0})
         $s.Add(@{Op='add-d';d=10;s=10;t=14}); $s.Add(@{Op='asr-d-i';d=10;s=10;i=14})
         & $imm 12 -32768; & $imm 13 32767; $s.Add(@{Op='max';d=10;s=10;t=12}); $s.Add(@{Op='min';d=10;s=10;t=13})
-        & $ptr 5 $PcmBase ($PcmOffset+2*$sampleIndex); $s.Add(@{Op='store-h';s=5;t=10;Offset=0})
+        $edgeStep=$s.Count; & $ptr 5 $PcmBase ($PcmOffset+2*$sampleIndex); $s.Add(@{Op='store-h';s=5;t=10;Offset=0})
+        if($PcmTagger){ & $PcmTagger $edgeStep ($PcmOffset+2*$sampleIndex) }
         # Into a PCM ring the host reads during the run: clean the line out of the DSP's cache (batches arrive by DMA).
         if($PcmTagger){ $s.Add(@{Op='dccleana';s=5}) }
     }

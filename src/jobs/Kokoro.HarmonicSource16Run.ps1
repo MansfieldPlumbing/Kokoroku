@@ -49,6 +49,9 @@ function Add-KokoroHarmonicSource16JobSteps {
         # A windowed piece's frames from InputBase + F0Slot instead (an input ring slot, frame fa first); F0Tagger, given
         # the step index of that address's immediate and F0Tag, marks it for the span loop.
         [long]$F0Slot=-1,[long]$F0Tag=-1,[scriptblock]$F0Tagger=$null,[int]$F0SlotBase=-1,
+        # A stream's noise: the seed and scale from F0SlotBase + SeedSlot (the span's own slot, tagged by F0Tagger with
+        # SeedTag), and a first sample index offset by the word at InputBase + IndexBaseAt (a start offset, mod 2^32).
+        [long]$SeedSlot=-1,[long]$SeedTag=-1,[long]$IndexBaseAt=-1,
         # -SeededNoise: the input holds the noise seed (uint32) and scale (int32) where z would be; the noise is generated on
         # the DSP (New-KokoroSourceNoiseSteps) into the same VTCM region, from sample 0.
         [switch]$SeededNoise,
@@ -106,8 +109,11 @@ function Add-KokoroHarmonicSource16JobSteps {
             $psiE=$reg.PsiEven.Offset-2*$b0; $psiO=$reg.PsiOdd.Offset-2*$b0; $masks=$reg.Masks.Offset-2*$b0
             $signalAt=$reg.Signal.Offset-320L*$t0
             if($SeededNoise){
-                & $ptr 5 $InputBase ($InputOffset+$layout.F0Bytes); $s.Add(@{Op='load';d=2;s=5;Offset=0}); $s.Add(@{Op='load';d=3;s=5;Offset=4})
+                if($SeedSlot -ge 0){ $seedStep=$s.Count; & $ptr 5 $F0SlotBase $SeedSlot; & $F0Tagger $seedStep $SeedTag }
+                else { & $ptr 5 $InputBase ($InputOffset+$layout.F0Bytes) }
+                $s.Add(@{Op='load';d=2;s=5;Offset=0}); $s.Add(@{Op='load';d=3;s=5;Offset=4})
                 & $ptr 0 18 $reg.Noise.Offset; & $imm 1 ($m1-$m0); & $imm 4 $m0
+                if($IndexBaseAt -ge 0){ & $ptr 5 $InputBase $IndexBaseAt; $s.Add(@{Op='load';d=5;s=5;Offset=0}); $s.Add(@{Op='add';d=4;s=4;t=5}) }
                 & $call 'body_source_noise'
             }
             else { & $dma 18 $reg.Noise.Offset $InputBase ($InputOffset+$layout.F0Bytes+2*$m0) (2*($m1-$m0)) }
