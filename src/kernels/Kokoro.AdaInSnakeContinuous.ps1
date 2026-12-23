@@ -4,10 +4,10 @@
 # memory, so the pipeline does not restart when the channel block changes: M and S load once a row pair and are reused,
 # K for both of its uses. Loading all three for every use (8 loads) stalled on VTCM and was no faster than the plain fill. r2 is not used: one output window only.
 #   r0 input, r1 output window, r3 K[C] M[C] S[C], r4 tiles. -OnePass writes out ^ 0x8000; otherwise the rounded high byte.
-$script:ContinuousFillPrograms=@{}
-function Get-KokoroContinuousFillProgram {
-    param([switch]$OnePass,[switch]$Mirror)
-    $key="$OnePass $Mirror"; if($script:ContinuousFillPrograms.ContainsKey($key)){ return $script:ContinuousFillPrograms[$key] }
+# A pipelined program from PSC's PacketIssue. -Kernel: one line per operation, operation|form|results|inputs|option (an
+# option is a stream number, pair, acc or same); -Constants take the first registers and are never written.
+function Get-KokoroIssueProgram {
+    param([Parameter(Mandatory)][string[]]$Kernel,[Parameter(Mandatory)][string[]]$Constants,[int]$Iterations=64,[int]$Registers=32,[string]$Name='fill')
     # PSC's scheduler, the resource AndroidPacketIssue in Kokoroku.psd1.
     $root=Join-Path $PSScriptRoot '../..'; $assets=if($env:KOKOROKU_ASSETS){$env:KOKOROKU_ASSETS}else{Join-Path $root '../Kokoroku-Heart-release-assets'}
     $path=@((Join-Path $root 'PacketIssue.dll'),(Join-Path $assets 'hexagon-sound/PacketIssue.dll')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
@@ -19,6 +19,32 @@ function Get-KokoroContinuousFillProgram {
     $forms=@{ load=$F::Create('load',3,[int[]]@(17,18,20,24)); loadJoined=$F::Create('load.tmp',3,[int[]]@(16)); store=$F::Create('store',1,[int[]]@(33,34,36,40))
         multiply=$F::Create('multiply',12,[int[]]@(3)); multiplyOne=$F::Create('multiply.one',12,[int[]]@(1,2)); shift=$F::Create('shift',15,[int[]]@(4)); alu=$F::Create('alu',15,[int[]]@(1,2,4,8)) }
     foreach($n in 'load','loadJoined','store'){ $forms[$n].Memory=$true } # a packet's only memory operation takes slot 0
+    $ids=[Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal); foreach($n in $Constants){ $ids.Add($n,$ids.Count) }
+    $ops=[Array]::CreateInstance($O,$Kernel.Count); $info=@()
+    for($n=0;$n -lt $Kernel.Count;$n++){
+        $part=$Kernel[$n].Split('|'); $op=$O::new(); $op.Name="$($part[0])"; $op.Form=$forms[$part[1]]
+        $writes=@($part[2].Split(' ',[StringSplitOptions]::RemoveEmptyEntries)); foreach($w in $writes){ $ids.Add($w,$ids.Count) }
+        $op.Writes=[int[]]@($writes | ForEach-Object { $ids[$_] }); $op.Reads=[int[]]@($part[3].Split(' ',[StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { $ids[$_] })
+        $op.Gaps=[int[]]::new($op.Reads.Length); if($part[1] -in 'multiply','multiplyOne','shift'){ [Array]::Fill($op.Gaps,1) }
+        if($part[4] -eq 'pair'){ $op.Pair=$true } elseif($part[4] -eq 'acc'){ $op.Accumulate=0; $op.Gaps[0]=0 }
+        elseif($part[1] -in 'load','store'){ $op.Stream=[int]$part[4]; $op.Store=$part[1] -eq 'store'; if(-not $op.Store){ $op.Joined=$forms.loadJoined } }
+        $ops.SetValue($op,$n); $info+=,@($part[0],$part[1],$part[4])
+    }
+    $fixed=[int[]]::new($ids.Count); [Array]::Fill($fixed,-1); for($n=0;$n -lt $Constants.Count;$n++){ $fixed[$n]=$n }
+    $schedule=$I::Pipeline($ops,$ids.Count,4,$Registers,$fixed,1500,20); if($null -eq $schedule){ throw "The continuous $Name has no schedule." }
+    $program=$I::Expand($ops,$schedule,$Iterations,4); $check=$R::Check($ops,$ids.Count,$fixed,$program,$Iterations,4,$Registers)
+    if($check.ShortGaps){ throw "The continuous $Name reads a result early." }
+    # Body packets repeat; their iterations advance by the unroll factor each time round.
+    $packets=[Collections.Generic.List[object]]::new()
+    foreach($p in $program.Lead){ $packets.Add(@{Members=$p;Shift=0}) }
+    for($n=0;$n -lt $program.Repeat;$n++){ foreach($p in $program.Body){ $packets.Add(@{Members=$p;Shift=($n*$schedule.Unroll)}) } }
+    foreach($p in $program.Tail){ $packets.Add(@{Members=$p;Shift=0}) }
+    @{Info=$info;Constants=$Constants;Packets=$packets;Interval=$schedule.Interval;Count=$check.Packets}
+}
+$script:ContinuousFillPrograms=@{}
+function Get-KokoroContinuousFillProgram {
+    param([switch]$OnePass,[switch]$Mirror)
+    $key="$OnePass $Mirror"; if($script:ContinuousFillPrograms.ContainsKey($key)){ return $script:ContinuousFillPrograms[$key] }
     # operation | form | results | inputs | option
     $kernel=@(
         'x|load|x||0','S0|load|S||5','M0|load|M||3','K0|load|K0||1','K1|load|K1||2',
@@ -31,27 +57,7 @@ function Get-KokoroContinuousFillProgram {
     if($OnePass){ $kernel+='vxor|alu|y|r bias|' } else { $kernel+='vadd-h-sat|alu|r1|r round|','vand|alu|y1|r1 mask|','vxor|alu|y|y1 bias|' }
     $kernel+='out|store||y|9'; if($Mirror){ $kernel+='guard|store||y|10' }
     $constants=@('bias','one','h0','h1','h2','h3','h4','turn'); if(-not $OnePass){ $constants+='mask','round' }
-    $ids=[Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal); foreach($n in $constants){ $ids.Add($n,$ids.Count) }
-    $ops=[Array]::CreateInstance($O,$kernel.Count); $info=@()
-    for($n=0;$n -lt $kernel.Count;$n++){
-        $part=$kernel[$n].Split('|'); $op=$O::new(); $op.Name="$($part[0])"; $op.Form=$forms[$part[1]]
-        $writes=@($part[2].Split(' ',[StringSplitOptions]::RemoveEmptyEntries)); foreach($w in $writes){ $ids.Add($w,$ids.Count) }
-        $op.Writes=[int[]]@($writes | ForEach-Object { $ids[$_] }); $op.Reads=[int[]]@($part[3].Split(' ',[StringSplitOptions]::RemoveEmptyEntries) | ForEach-Object { $ids[$_] })
-        $op.Gaps=[int[]]::new($op.Reads.Length); if($part[1] -in 'multiply','multiplyOne','shift'){ [Array]::Fill($op.Gaps,1) }
-        if($part[4] -eq 'pair'){ $op.Pair=$true } elseif($part[4] -eq 'acc'){ $op.Accumulate=0; $op.Gaps[0]=0 }
-        elseif($part[1] -in 'load','store'){ $op.Stream=[int]$part[4]; $op.Store=$part[1] -eq 'store'; if(-not $op.Store){ $op.Joined=$forms.loadJoined } }
-        $ops.SetValue($op,$n); $info+=,@($part[0],$part[1],$part[4])
-    }
-    $fixed=[int[]]::new($ids.Count); [Array]::Fill($fixed,-1); for($n=0;$n -lt $constants.Count;$n++){ $fixed[$n]=$n }
-    $schedule=$I::Pipeline($ops,$ids.Count,4,32,$fixed,1500,20); if($null -eq $schedule){ throw 'The continuous fill has no schedule.' }
-    $program=$I::Expand($ops,$schedule,64,4); $check=$R::Check($ops,$ids.Count,$fixed,$program,64,4,32)
-    if($check.ShortGaps){ throw 'The continuous fill reads a result early.' }
-    # Body packets repeat; their iterations advance by the unroll factor each time round.
-    $packets=[Collections.Generic.List[object]]::new()
-    foreach($p in $program.Lead){ $packets.Add(@{Members=$p;Shift=0}) }
-    for($n=0;$n -lt $program.Repeat;$n++){ foreach($p in $program.Body){ $packets.Add(@{Members=$p;Shift=($n*$schedule.Unroll)}) } }
-    foreach($p in $program.Tail){ $packets.Add(@{Members=$p;Shift=0}) }
-    $result=@{Info=$info;Constants=$constants;Packets=$packets;Interval=$schedule.Interval;Count=$check.Packets}
+    $result=Get-KokoroIssueProgram -Kernel $kernel -Constants $constants
     $script:ContinuousFillPrograms[$key]=$result; $result
 }
 function New-KokoroAdaInSnakeContinuousSteps {

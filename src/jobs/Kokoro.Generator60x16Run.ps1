@@ -214,6 +214,9 @@ function New-KokoroGenerator60x16RunSteps {
         [switch]$TallBlocks,
         # Every fill as one pipeline over 64 row pairs, scheduled by PSC's PacketIssue (Kokoro.AdaInSnakeContinuous.ps1).
         [switch]$ContinuousFill,
+        # The combines of the sections with folded groups as one pipeline over a tile (Kokoro.PlaneCombineContinuous.ps1): the
+        # same bytes in about half the packets. Joins whichever rounded build it is named with; off by default.
+        [switch]$ContinuousCombine,
         # The 128-channel lockstep sections run their matrix work on a thread of its own, with six tiles on the go.
         [switch]$MatrixThread,
         # Backward schedule: the controller contact. Each fill reads the controller value v of its tile's position (one
@@ -289,6 +292,7 @@ function New-KokoroGenerator60x16RunSteps {
         if(-not $PSBoundParameters.ContainsKey('SpinLimitMs')){ $SpinLimitMs=1000 }
     }
     if(($OnePass -or $FoldGroups -or $TallBlocks -or $ContinuousFill -or $MatrixThread -or $Brigade) -and -not $RoundedKernels){ throw 'These options build on -RoundedKernels.' }
+    if($ContinuousCombine -and -not $FoldGroups){ throw 'The continuous combine needs folded groups.' }
     if($TallBlocks -and (-not $OnePass -or -not $AsyncWeights -or $BatchTiles -ne $HvxThreads -or ($SpanTiles % (2*$BatchTiles)))){ throw 'Tall blocks need one pass, queued weights, a tile per thread elsewhere and spans of whole blocks.' }
     $slowBatch=if($TallBlocks){2*$BatchTiles}else{$BatchTiles}
     if($FoldGroups -and ($WeightPlanes -ne 1 -or $Schedule -ne 'Backward')){ throw 'Folded groups are an option of the one-weight-plane backward schedule.' }
@@ -321,7 +325,7 @@ function New-KokoroGenerator60x16RunSteps {
         . (Join-Path $PSScriptRoot 'Kokoro.ResidentPayload.ps1')
     }
     . (Join-Path $PSScriptRoot 'Kokoro.ResBlockRun.ps1')
-    foreach($file in '../kernels/Kokoro.GeneratorFront16.ps1','Kokoro.GeneratorTail16Run.ps1','../kernels/Kokoro.LeakyRelu16.ps1','../kernels/Kokoro.TailSpectrum16.ps1','../kernels/Kokoro.HmxConvPlanes.ps1','../kernels/Kokoro.PlaneCombine.ps1','../kernels/Kokoro.AdaInMoments16.ps1','../kernels/Kokoro.AdaInTurnsCoefficients.ps1','../kernels/Kokoro.AdaInSnakeTurns.ps1','../kernels/Kokoro.AdaInSnakeContinuous.ps1','../kernels/Kokoro.BranchMean16.ps1','../hexagon/Kokoro.DmaCopy.ps1','../kernels/Kokoro.StftWindow16.ps1','../kernels/Kokoro.StftPolar16.ps1','Kokoro.HarmonicStft16Run.ps1','../kernels/Kokoro.HarmonicSource16.ps1','Kokoro.HarmonicSource16Run.ps1','../kernels/Kokoro.HarPhaseMajor16.ps1','../kernels/Kokoro.AdaInLeaky16.ps1','../kernels/Kokoro.Decoder16.ps1','Kokoro.DecoderRun16.ps1') { . (Join-Path $PSScriptRoot $file) }
+    foreach($file in '../kernels/Kokoro.GeneratorFront16.ps1','Kokoro.GeneratorTail16Run.ps1','../kernels/Kokoro.LeakyRelu16.ps1','../kernels/Kokoro.TailSpectrum16.ps1','../kernels/Kokoro.HmxConvPlanes.ps1','../kernels/Kokoro.PlaneCombine.ps1','../kernels/Kokoro.AdaInMoments16.ps1','../kernels/Kokoro.AdaInTurnsCoefficients.ps1','../kernels/Kokoro.AdaInSnakeTurns.ps1','../kernels/Kokoro.AdaInSnakeContinuous.ps1','../kernels/Kokoro.PlaneCombineContinuous.ps1','../kernels/Kokoro.BranchMean16.ps1','../hexagon/Kokoro.DmaCopy.ps1','../kernels/Kokoro.StftWindow16.ps1','../kernels/Kokoro.StftPolar16.ps1','Kokoro.HarmonicStft16Run.ps1','../kernels/Kokoro.HarmonicSource16.ps1','Kokoro.HarmonicSource16Run.ps1','../kernels/Kokoro.HarPhaseMajor16.ps1','../kernels/Kokoro.AdaInLeaky16.ps1','../kernels/Kokoro.Decoder16.ps1','Kokoro.DecoderRun16.ps1') { . (Join-Path $PSScriptRoot $file) }
     if($Whole){
         if($StopAfterStage -ge 0 -or $Kernels.Count -ne 3){throw '-Whole runs both whole sections'}
         $upFramesWhole=[int](($Frames-1)/6); if(6*$upFramesWhole+1 -ne $Frames){throw 'Frames is not 6 m + 1'}
@@ -3064,7 +3068,8 @@ function New-KokoroGenerator60x16RunSteps {
     }
     $combineGroups=if($foldHere){@{Groups=1}}elseif($WeightPlanes -eq 2){@{Groups=3;Group3Shifts=$true}}else{@{Groups=2}}
     $convPlanes=if($WeightPlanes -eq 2){@{WeightPlanes=2}}else{@{WeightPlanes=1;TableGroups=3}}
-    $bodies.Add(@("body_combine_conv$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Conv -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineconv$sfx"))))
+    if($ContinuousCombine -and $foldHere){ $bodies.Add(@("body_combine_conv$sfx",@(New-KokoroPlaneCombineContinuousSteps -Mode Conv -Channels $Channels -PlaneStride $planeStride -LabelPrefix "combineconv$sfx"))) }
+    else { $bodies.Add(@("body_combine_conv$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Conv -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineconv$sfx")))) }
     # ups.0 convolves both weight planes: with one resblock weight plane its combine is the three-group form.
     if($front10 -and $WeightPlanes -eq 1){ $bodies.Add(@("body_combine_front$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -Mode Conv -Channels $Channels -Groups 3 -Group3Shifts -PlaneStride $frontStride -LabelPrefix "combinefront$sfx")))) }
     $bodies.Add(@("body_combine_residual$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidual$sfx"))))
@@ -3126,7 +3131,8 @@ function New-KokoroGenerator60x16RunSteps {
             $bodies.Add((& $leveledFill "body_turns$sfx"))
         }
         if($sectionSchedule -eq 'Backward'){ if($ContinuousFill){ $bodies.Add(@("body_turns_mirror$sfx",@(New-KokoroAdaInSnakeContinuousSteps -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -MirrorDelta (-$ringBytes)))) } else { $bodies.Add(@("body_turns_mirror$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($RoundedKernels -and $WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -ControllerContact:$ControllerContact -Pipelined:$RoundedKernels -MirrorDelta (-$ringBytes))))) } }
-        $bodies.Add(@("body_combine_residual_separate$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidualseparate$sfx" -SeparateResidual))))
+        if($ContinuousCombine -and $foldHere){ $bodies.Add(@("body_combine_residual_separate$sfx",@(New-KokoroPlaneCombineContinuousSteps -Mode Residual -Channels $Channels -PlaneStride $planeStride -LabelPrefix "combineresidualseparate$sfx"))) }
+        else { $bodies.Add(@("body_combine_residual_separate$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidualseparate$sfx" -SeparateResidual)))) }
         foreach($sharing in @(@('shared',0L),@('branch',$ringBytes))){
             $bodies.Add((& $branchBodies "body_turnsB_$($sharing[0])$sfx" "body_turns$sfx" @($sharing[1],$fillBytes,$fillBytes,(6L*$kmsBytes),0L,0L)))
             if($leveled){ $bodies.Add((& $leveledFill "body_turnsB_$($sharing[0])$sfx")); if($sectionSchedule -eq 'Backward'){ $bodies.Add((& $leveledFill "body_turnsB_$($sharing[0])_mirror$sfx")) } }
