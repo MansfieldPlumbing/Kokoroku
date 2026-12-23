@@ -301,7 +301,6 @@ $script:KokoroJsonUses = @(
     'Kokoroku.ps1'
     'phonemizer/Invoke-EnglishPhonemizer.ps1'
     'src/build/Import-PwshBuildFunction.ps1'
-    'src/jobs/Kokoro.Albert16Run.ps1'
     'src/jobs/Kokoro.FoldedTables.ps1'
     'src/runspace/KokoroGeneratorTailProbe.ps1'
     'student/Find-Distinctions.ps1'
