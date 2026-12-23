@@ -847,7 +847,7 @@ try {
             $ErrorActionPreference = 'Stop'
             try {
                 . $Script; $system = Open-Kokoroku $Script '' $Composition; if ($VoiceHeight) { $system.Manifest.VoicePacks.Height[$VoiceHeight.Split('=')[0]] = [double]$VoiceHeight.Split('=')[1] }; $kernel = Open-KokorokuKernel $system 'StudentProsody' 'StudentAcousticField'
-                $null = Invoke-KokorokuStages $system 'Yes.'; if ($Tables) { $null = Open-KokorokuGeneratorStyle $system $Tables }
+                if (Get-Command Start-KokorokuStages -ErrorAction Ignore) { Start-KokorokuStages $system } else { $null = Invoke-KokorokuStages $system 'Yes.' }; if ($Tables) { $null = Open-KokorokuGeneratorStyle $system $Tables }
             } finally { $null = $Ready.Signal() }
             foreach ($job in $Jobs.GetConsumingEnumerable()) {
                 try {

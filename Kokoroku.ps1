@@ -7620,6 +7620,14 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; F0 = $pitch; N = $energy; Field = $field; Style = $style; Unsupported = $unsupported; Questions = $questions; Contexts = $contexts; Commas = $commas }
 }
 
+# Says a few sentences to nobody, so that the rules are compiled before the first words that count. Nothing in them is remembered:
+# what is said afterwards is the same as without. Between them they have a quotation, numbers, a question, stops of every kind and long runs.
+function Start-KokorokuStages($System) {
+    foreach ($line in 'Yes.', 'Well, she said, "Is it really 1984 already?" and he laughed.', 'He gave the red book to her, and she gave the blue one to him; that was all.',
+        'It was cold, and the wind had been blowing since morning, but nobody in the house seemed to mind it very much.', '"No!" cried Anna. "Leave me here, then, if you must go."',
+        'When they reached the bridge at half past ten, the water was so high that they had to turn back.') { $null = Invoke-KokorokuStages $System $line }
+}
+
 # Text to speech with everything that was decided on the way. Without Sound it stops before the generator.
 function Invoke-KokorokuSpeech($System, [string] $Text, [bool] $Sound = $true, $Hold = $null, $Reading = $null) {
     $hesitations = $null
