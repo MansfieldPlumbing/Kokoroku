@@ -11,7 +11,9 @@ function Open-KokoroLive($Session) {
     $live.Base = $live.Input.Pointer
     # In the app the commands were added after its runspace opened, so the workers are given the same ones. Elsewhere pass State.
     $state = $Session.State ? $Session.State : [initialsessionstate]::CreateDefault2()
-    if (!$Session.State) { foreach ($command in Get-Command -CommandType Cmdlet) { if (!@($state.Commands[$command.Name]).Count) { $state.Commands.Add([Management.Automation.Runspaces.SessionStateCmdletEntry]::new($command.Name, $command.ImplementingType, $null)) } } }
+    # A command whose module isn't loaded yet is listed without its type; these two modules are what the front end uses.
+    if (!$Session.State) { foreach ($module in 'Microsoft.PowerShell.Utility', 'Microsoft.PowerShell.Management') { try { Import-Module $module -ErrorAction Stop } catch {} } }
+    if (!$Session.State) { foreach ($command in Get-Command -CommandType Cmdlet | Where-Object ImplementingType) { if (!@($state.Commands[$command.Name]).Count) { $state.Commands.Add([Management.Automation.Runspaces.SessionStateCmdletEntry]::new($command.Name, $command.ImplementingType, $null)) } } }
     $live.State = $state; $ready = [Threading.CountdownEvent]::new($Session.Workers)
     $live.Crew = @(for ($i = 0; $i -lt $Session.Workers; $i++) {
         $shell = [powershell]::Create(); $space = [runspacefactory]::CreateRunspace($state); $space.Open(); $shell.Runspace = $space

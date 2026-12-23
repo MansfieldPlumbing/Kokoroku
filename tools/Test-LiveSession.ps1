@@ -1,7 +1,7 @@
 # The live session on this PC with the real front end, and in the DSP's place a stand-in that keeps its side of the protocol and
 # "speaks" the pitch: every sample is its tick's pitch. So each sound that comes out can be checked, tick by tick, against what the
 # front end made. -Pair is a folder from Build-Kokoroku.ps1. It also checks that overlapping parts of consecutive spans agree. It says nothing about the generator itself.
-param([Parameter(Mandatory)][string]$Assembly,[Parameter(Mandatory)][string]$Tables,[Parameter(Mandatory)][string]$Scales,[Parameter(Mandatory)][string]$Pair,[ValidateSet('Document','Talk','Long')][string]$Part='Document',[int]$Workers=2,[int]$SpanMs=23)
+param([Parameter(Mandatory)][string]$Assembly,[Parameter(Mandatory)][string]$Tables,[Parameter(Mandatory)][string]$Scales,[Parameter(Mandatory)][string]$Pair,[ValidateSet('Document','Talk','Long')][string]$Part='Document',[int]$Workers=2,[int]$SpanMs=23,[switch]$OwnState)
 $ErrorActionPreference='Stop'; $M=[Runtime.InteropServices.Marshal]
 . "$PSScriptRoot/../src/runspace/Kokoro.LiveSession.ps1"; $systemScript=(Resolve-Path "$Pair/Kokoroku.ps1").Path; . $systemScript
 $ring=@{Slots=4;At=4096;SlotBytes=462848;XBytes=458752;SeedsAt=460416;PcmAt=1855488;PcmSlotBytes=233472;LevelsAt=2789376;LevelSlotBytes=446464;LoopFirst=2;Closing=2;Tiles=5299;InputBytes=4575232;OutputBytes=4096}
@@ -26,7 +26,7 @@ $payloads=[Collections.Generic.List[object]]::new(); $abi=[pscustomobject]@{NewS
 $raw=[IO.File]::ReadAllBytes($Scales); $scale=[double[]]::new(512); [Buffer]::BlockCopy($raw,0,$scale,0,4096)
 $type=[Reflection.Assembly]::LoadFile((Resolve-Path -LiteralPath $Assembly).Path).GetType('KokoroLiveInput',$true)
 $stand=@{Ring=$ring;Type=$type;SpanMs=$SpanMs;Base=[IntPtr]::Zero}
-$live=Open-KokoroLive @{Abi=$abi;Native=[IntPtr]::Zero;Invoke=$stand;Handle=0;Weights=[byte[]]::new(4);Tables=[IO.File]::ReadAllBytes($Tables);Payloads=$payloads;Ring=$ring;InputType=$type;System=$systemScript;Composition='Preferred';Scales=$scale;Workers=$Workers;CallScript=$standIn;IdleMs=400;State=[initialsessionstate]::CreateDefault2()}
+$live=Open-KokoroLive @{Abi=$abi;Native=[IntPtr]::Zero;Invoke=$stand;Handle=0;Weights=[byte[]]::new(4);Tables=[IO.File]::ReadAllBytes($Tables);Payloads=$payloads;Ring=$ring;InputType=$type;System=$systemScript;Composition='Preferred';Scales=$scale;Workers=$Workers;CallScript=$standIn;IdleMs=400;State=$(if($OwnState){[initialsessionstate]::CreateDefault2()})}
 $stand.Base=$live.Base
 $text='The kettle was already warm.','Nobody had touched it since morning, so she stood by the window and tried to remember who else had a key.','Yes.','It took the better part of an hour to find the drawer, and when it opened there was only a folded map, two pencils, and a note that said, "Not here."','Try the shed.'
 $want={param([string[]]$lines) $all=[Collections.Generic.List[int16]]::new(); foreach($l in $lines){ foreach($h in (Invoke-KokorokuStages $live.Kokoroku $l).F0){ $v=[int16](([int][Math]::Round([double]$h*65536) -shr 10) -band 32767); for($i=0;$i -lt 300;$i++){ $all.Add($v) } } }; ,$all.ToArray() }

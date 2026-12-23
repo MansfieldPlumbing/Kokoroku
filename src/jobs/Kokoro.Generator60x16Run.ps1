@@ -3338,6 +3338,29 @@ function New-KokoroGenerator60x16StreamSteps {
     $from=$first.SpanLoop.ClosingFrom; $to=$first.SpanLoop.ClosingTo; $at=$first.InputRing.MailboxAt+136
     $same={param($x,$y) $kx=@($x.Keys | Where-Object { $_ -cnotin 'Name','Label','Ring','i','CallTo' } | Sort-Object); $ky=@($y.Keys | Where-Object { $_ -cnotin 'Name','Label','Ring','i','CallTo' } | Sort-Object)
         if(($kx -join ',') -cne ($ky -join ',')){ return $false }; foreach($k in $kx){ if("$($x[$k])" -cne "$($y[$k])"){ return $false } }; $true }
+    # -VectorPackets spreads some lo/hi pairs over two packets. One that changes with the length is brought together again, alone
+    # and in front of the packet its hi was in; nothing in between or in that packet may name the register. All three builds have
+    # the same packets, so all three get the same move.
+    $names={param($step,[int]$x) foreach($f in 'd','s','t','x','u'){ if($step.ContainsKey($f) -and [long]$step[$f] -eq $x){ return $true } }; $false }
+    $gathered=0
+    for($h=1;$h -lt $A.Count;$h++){
+        if($A[$h].Op -cne 'hi' -or $A[$h].CallPart){ continue }
+        $x=[int]$A[$h].x; $l=$h-1; while($l -gt 0 -and $l -gt $h-12 -and -not ($A[$l].Op -ceq 'lo' -and $A[$l].x -eq $x)){ $l-- }
+        $changes=$A[$h].i -ne $B[$h].i -or $A[$h].i -ne $C[$h].i
+        if($A[$l].Op -cne 'lo' -or $A[$l].x -ne $x){ if($changes){ throw "The hi at step $h has no lo." }; continue }
+        if(-not $changes -and $A[$l].i -eq $B[$l].i -and $A[$l].i -eq $C[$l].i){ continue }
+        if($l -eq $h-1 -and -not $A[$l].Pack -and -not $A[$h].Pack -and -not $A[$l-1].Pack){ continue }
+        $p=$h; while($A[$p-1].Pack){ $p-- }; $e=$h; while($A[$e].Pack){ $e++ }
+        if($p -le $l){ throw "The pair at step $h is in one packet." }
+        for($q=$l;$q -le $e;$q++){ if($A[$q].Op -ceq 'label' -or [int]$A[$q].Pack -eq 2 -or ($q -ne $l -and $q -ne $h -and (& $names $A[$q] $x))){ throw "The pair at step $h cannot be brought together (step $q)." } }
+        foreach($list in $A,$B,$C){
+            $lo=$list[$l].Clone(); $hi=$list[$h].Clone(); $lo.Remove('Pack'); $hi.Remove('Pack')
+            # Where one of the two ended its packet, the step before it does now.
+            foreach($q in $l,$h){ if(-not $list[$q].Pack -and $list[$q-1].Pack){ $list[$q-1]=$list[$q-1].Clone(); $list[$q-1].Pack=0 } }
+            $order=[Collections.Generic.List[object]]::new(); for($q=$l+1;$q -lt $p;$q++){ $order.Add($list[$q]) }; $order.Add($lo); $order.Add($hi); for($q=$p;$q -lt $h;$q++){ $order.Add($list[$q]) }
+            for($q=0;$q -lt $order.Count;$q++){ $list[$l+$q]=$order[$q] } }
+        $gathered++
+    }
     $out=[Collections.Generic.List[hashtable]]::new(); $moved=0; $body=''
     for($i=0;$i -lt $A.Count;$i++){
         $x=$A[$i]
@@ -3392,7 +3415,7 @@ function New-KokoroGenerator60x16StreamSteps {
             $out[$k+1]=@{Op='lo';x=$out[$k+1].x;i=($delta -band 65535)}; $out[$k+2]=@{Op='hi';x=$out[$k+2].x;i=($delta -shr 16)}
             $y=$step.Clone(); $y.Remove('CallTo'); $out[$k]=$y } }
     foreach($step in $out){ if($step.ContainsKey('CallPart')){throw 'A call immediate was left unresolved.'} }
-    $layout=$first; $stream=[pscustomobject]@{SpanFrames=$spanFrames;ClosingSpans=($first.Spans.Count-$u1);MovedImmediates=$moved
+    $layout=$first; $stream=[pscustomobject]@{SpanFrames=$spanFrames;ClosingSpans=($first.Spans.Count-$u1);MovedImmediates=$moved;GatheredPairs=$gathered
         Layouts=@($jobs | ForEach-Object { $_.Layout })}
     if($layout -is [Collections.IDictionary]){ $layout.Stream=$stream } else { $layout | Add-Member -NotePropertyName Stream -NotePropertyValue $stream }
     [pscustomobject]@{Steps=$out.ToArray();Layout=$layout}

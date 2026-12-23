@@ -31,7 +31,7 @@ $built=foreach($p in 0,1,2){
     [pscustomobject]@{Steps=$steps;Layout=(Import-Clixml "$Work/layout$p.xml")} }
 "Read after $([int]$clock.Elapsed.TotalSeconds) s"
 $job=New-KokoroGenerator60x16StreamSteps -Options $options -Built $built
-"Merged after $([int]$clock.Elapsed.TotalSeconds) s, $($job.Layout.Stream.MovedImmediates) immediates made to follow the end."
+"Merged after $([int]$clock.Elapsed.TotalSeconds) s, $($job.Layout.Stream.MovedImmediates) immediates made to follow the end, $($job.Layout.Stream.GatheredPairs) of them brought together first."
 $out=(New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $null=Invoke-HexagonEmission -Kernel Definition -Definition @{Steps=$job.Steps;Symbol='kokoro_generator_tail_skel_handle_invoke';Soname='libkokoro_generator_tail_skel.so'} -OutputDirectory $out
 $stream=$job.Layout.Stream
