@@ -50,13 +50,13 @@
             Steady = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'The same curve without its tick-to-tick jitter. The ear heard no flutter in two blind clips.'
                 Open = '3 to 6 semitones from stock on six sentences' }
-            Learned = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
+            Learned = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
                 About = 'Pitch and energy from the contexts of each word, learned from how the original Heart reads. Needs Pronunciation Objects.'
                 Open = 'Heard and liked with its breaths. Its range is narrower than hers' }
-            Californian = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
+            Californian = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
                 About = 'As Learned, and questions end the way a listener heard as a Californian accent: up early, level, and the last sound held.'
                 Open = 'One listener, two questions. Not checked against speakers from there' }
-            Lively = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'Melody', 'VoiceRules', 'EnergyDips'); Range = 1.3
+            Lively = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips'); Range = 1.3
                 About = 'As Learned, with as wide a range as hers.'
                 Open = 'Sounds the same as Learned to the ear so far' }
             Stock = @{ Status = 'Reference'; Needs = @('StockCheckpoint', 'StockConfig', 'StockList', 'StockKernel')
@@ -188,7 +188,7 @@
         SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '46285A0E412C0BF246D0F2DE45D3E31B0E8981355B296241F4F75BDBBD7E010C'
             Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'small-decoder/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '05C243F7744D08C1A94281DBADDF71F3747CA34BB14CCEDBDEE9509A56BD0740'
+        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '2C042564303E657ADA85231FAA90B24924DDE4D0A4FF05C76156EE9929EF5822'
             Source = 'StudentTextOperation in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         DecoderFidelity = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderFidelity.bin'; Kind = 'Machinery'; SHA256 = '441987B791F00F61B125E7CF81032AE22D96DE8B83DDA02395FF1508039388B3'
@@ -209,6 +209,9 @@
         NameBook = @{ Pack = $true; In = 'Repository'; File = 'student/names.txt'; Kind = 'Relationship'; SHA256 = 'ECA500BBC3828EE2B1A8654B391A7B7EEE7482E5E40FF07625B404FA7173A70A'
             Source = 'Moby word lists, public domain. A star marks a name that is also an ordinary word'
             Producer = 'student/Read-NameBook.ps1' }
+        CurvesKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentCurves.dll'; Kind = 'Realization'; SHA256 = 'FF7C2432C60F92A3243875145CBCB0346641CB8B749F13F168ED78B11B64C1F6'
+            Source = 'StudentCurves in Kokoroku.ps1, compiled by PSC'
+            Producer = 'student/Build-StudentAcousticField.ps1' }
         MelodyKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentMelody.dll'; Kind = 'Realization'; SHA256 = '9B7F609F8FB11F17A829C1E961F444B136F5C2C5BF15AEDEF23F8A6DEE35E24E'
             Source = 'StudentMelody in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
