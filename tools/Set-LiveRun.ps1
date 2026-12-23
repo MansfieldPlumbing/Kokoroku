@@ -1,5 +1,5 @@
 # For a phone run of the live generator on a prepared fixture: writes input-ring.txt and runner-layout.json for $Spans spans
-# beside live-layout.json, and with -Fixture and -PaddedFixture a longer copy of a fixture, silent past its end.
+# beside live-layout.json, live-ring.json for a live session, and with -Fixture and -PaddedFixture a longer copy of a fixture, silent past its end.
 param([Parameter(Mandatory)][string]$Emission,[Parameter(Mandatory)][int]$Spans,[string]$Fixture,[string]$PaddedFixture)
 $ErrorActionPreference='Stop'
 $live=Get-Content -LiteralPath (Join-Path $Emission 'live-layout.json') -Raw | ConvertFrom-Json -AsHashtable
@@ -21,6 +21,9 @@ $levels=$b0.Ring.Levels; $head=[ordered]@{Slots=$b0.Ring.Slots;At=$b0.Ring.At;Ma
 if($levels -and "$($levels.BanksAt)" -cne '128 221312 331904 405632'){ throw 'The level slot has moved.' }
 @(@($head.Keys | ForEach-Object { "$_ $($head[$_])" }) -join ' ') + @($rows) | Set-Content (Join-Path $Emission 'input-ring.txt')
 [pscustomobject]@{PcmOffset=$b0.PcmOffset;Tiles=$b0.Tiles;OutputBytes=$b0.OutputBytes;Samples=5*($frames-1);InputBytes=$b0.InputBytes;Speech='True';Runs=9} | ConvertTo-Json | Set-Content (Join-Path $Emission 'runner-layout.json')
+# What Kokoro.LiveSession.ps1 needs (its Ring), whatever the length.
+if($levels){ [ordered]@{Tiles=$b0.Tiles;InputBytes=$b0.InputBytes;OutputBytes=$b0.OutputBytes;Slots=$b0.Ring.Slots;At=$b0.Ring.At;SlotBytes=$b0.Ring.SlotBytes;XBytes=$b0.Ring.XBytes;SeedsAt=$b0.Ring.SeedsAt
+    PcmAt=$b0.Ring.PcmAt;PcmSlotBytes=$b0.Ring.PcmSlotBytes;LevelsAt=$levels.At;LevelSlotBytes=$levels.SlotBytes;LoopFirst=$u0;Closing=$closing} | ConvertTo-Json | Set-Content (Join-Path $Emission 'live-ring.json') }
 if($Fixture){
     $old=[IO.File]::ReadAllBytes((Join-Path $Fixture 'activations.bin')); if($old.Length -ne $b0.Ring.FieldBytes){ throw 'That fixture is not one of the first build.' }
     $new=[byte[]]::new($field); $blank=[uint16[]]::new($source/2); [Array]::Fill[uint16]($blank,32768); [Buffer]::BlockCopy($blank,0,$new,0,$source)

@@ -60,9 +60,18 @@ param(
     [switch] $PhoneStyle,
     # An emission with -InputRing -InputRingMailbox: the phone fills the input ring span by span while the DSP runs, from
     # the fixture's whole input, as input-ring.txt in the emission directory lays it out.
-    [switch] $RingFeed
+    [switch] $RingFeed,
+    # Text to sound in one generator call from start to stop (src/runspace/Kokoro.LiveSession.ps1): the fixture's heart.txt -Runs
+    # times over, then pauses, interruptions and a stop. The emission is tools/Export-LiveGenerator.ps1's after
+    # tools/Set-LiveRun.ps1; the fixture folder holds heart.txt, scales.bin, the packed Kokoroku.ps1 and Kokoroku.dll,
+    # weights.bin and tables.bin. Always silent. -LiveOrigin starts the noise that many spans into the stream.
+    [switch] $Live,
+    [string] $LiveInputAssembly,
+    [ValidateRange(0, 9000000000000)][long] $LiveOrigin
 )
 $ErrorActionPreference = 'Stop'
+if ($Live -and ($GeneratorAssembly -or $RingFeed -or $Serve -or $Speech -or !$Composition -or !$LiveInputAssembly -or !$Silent)) { throw 'Live needs a composition, the input assembly and Silent, and no other mode.' }
+if ($Live) { $CapturePcm = $true }
 if ($HeartStyle -and !$StudentHeart) { throw 'Heart style requires StudentHeart' }
 if ($StreamDocument -and (!$Document -or !$PhoneStyle -or !$SharedWorkspace -or !$Silent)) { throw 'StreamDocument needs a silent phone-style document with shared workspace.' }
 if ($PhoneStyle -and (!$HeartStyle -or !$Composition)) { throw 'Phone style needs HeartStyle and a composition' }
@@ -140,6 +149,7 @@ if ($CapturePcm) {
 }
 if ($ExpectedPcmSHA256) { [IO.File]::AppendAllText($spec, "ExpectedPcmSHA256=$ExpectedPcmSHA256`n") }
 if ($Silent) { [IO.File]::AppendAllText($spec, "Silent=1`n") }
+if ($Live) { [IO.File]::AppendAllText($spec, "Live=True`nWorkers=$Workers`nComposition=$Composition`nLiveOrigin=$LiveOrigin`n") }
 if ($RingFeed) {
     $ringLines = [IO.File]::ReadAllLines((Join-Path $emission 'input-ring.txt')); $h = $ringLines[0].Split(' ')
     $ring = @{}; for ($i = 0; $i -lt $h.Count; $i += 2) { $ring[$h[$i]] = [long]$h[$i + 1] }
@@ -206,7 +216,12 @@ try {
     } else {
         $files += , @($library, 'files/kokoro/dsp/libkokoro_generator_tail_skel.so')
         . (Join-Path $PSScriptRoot '../src/jobs/Kokoro.FoldedTables.ps1')
-        $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin")
+        if ($Live) {
+            foreach ($n in 'Kokoroku.ps1', 'Kokoroku.dll') { $files += , @((Join-Path $fixture $n), "$target/system/$n") }
+            foreach ($n in 'heart.txt', 'scales.bin') { $files += , @((Join-Path $fixture $n), "$target/$n") }
+            $files += , @((Join-Path $emission 'live-ring.json'), "$target/live-ring.json"); $files += , @($LiveInputAssembly, "$target/KokoroLiveInput.dll")
+            $files += , @("$PSScriptRoot/../src/runspace/Kokoro.LiveSession.ps1", "$target/Kokoro.LiveSession.ps1")
+        } else { $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin") }
         $files += , @((Get-KokoroBuildTables $emission $fixture), "$target/tables.bin")
         if ($null -ne $WeightAssembly) {
             $files += , @($WeightAssembly.AssemblyPath, "$target/Kokoro.Generator.Weights.dll")
