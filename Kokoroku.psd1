@@ -22,7 +22,7 @@
             Readings = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'Retained readings and 237 corrected words over Shipping. Better on every set measured, with named regressions. student/HeartPronunciationCandidate.md'
                 Open = 'Not the default until chosen' }
-            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections', 'WordFrames')
+            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'SpellerKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections', 'WordFrames')
                 About = 'Readings with corrected words, then names, words as objects, words from their parts or by learned rules, and numbers by their role. student/WordParts.md, student/Learning.md'
                 Open = 'The layers were each checked alone, not together on a sealed set. Slower: plain PowerShell' }
         }
@@ -209,6 +209,9 @@
         NameBook = @{ Pack = $true; In = 'Repository'; File = 'student/names.txt'; Kind = 'Relationship'; SHA256 = 'ECA500BBC3828EE2B1A8654B391A7B7EEE7482E5E40FF07625B404FA7173A70A'
             Source = 'Moby word lists, public domain. A star marks a name that is also an ordinary word'
             Producer = 'student/Read-NameBook.ps1' }
+        SpellerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentSpeller.dll'; Kind = 'Realization'; SHA256 = 'E9D8E980BABD73D832C96C08474A7B8F59AF3FED09CFF15C9DD6B34D2AAFE526'
+            Source = 'StudentSpelling and StudentSpeller in Kokoroku.ps1, compiled by PSC'
+            Producer = 'student/Build-StudentAcousticField.ps1' }
         CurvesKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentCurves.dll'; Kind = 'Realization'; SHA256 = 'FF7C2432C60F92A3243875145CBCB0346641CB8B749F13F168ED78B11B64C1F6'
             Source = 'StudentCurves in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }

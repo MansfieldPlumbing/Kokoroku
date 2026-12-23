@@ -2768,7 +2768,7 @@ function Find-StudentFrame($Frames, $Words, [int] $At) {
 # One score for every reading; the log odds are natural. The decision keeps every alternative and its score.
 # The words of the sentence being read, and its tokens by where they start: every layer of the front end asks for both.
 function Get-StudentLine($Line, [string] $Sentence, $Result) {
-    if (![string]::Equals($Line.Text, $Sentence, [StringComparison]::Ordinal)) { $Line.Words = Split-StudentWords $Sentence; $Line.Text = $Sentence }
+    if (![string]::Equals($Line.Text, $Sentence, [StringComparison]::Ordinal)) { $Line.Words = $Line.Speller ? $Line.Speller.Split($Sentence) : (Split-StudentWords $Sentence); $Line.Text = $Sentence }
     if (![object]::ReferenceEquals($Line.Result, $Result)) { $tokens = @{}; foreach ($t in $Result.Tokens) { $tokens[[int]$t.SourceStart] = $t }; $Line.Tokens = $tokens; $Line.Result = $Result }
 }
 function Select-StudentReading($Table, [type] $Lexicon, $Words, [int] $At, [double] $Least = 0.7, [double] $PriorShare = 0.5, [double] $CompanyShare = 0.5, [double] $RoleShare = 2.5, [double] $SenseShare = 1, [double] $MeaningShare = 1) {
@@ -2847,17 +2847,213 @@ function Edit-StudentPhones($Result, $Edits) {
     $Result.KokoroPhones = $phones
 }
 
+class StudentSpelling {
+    [string] $Text
+    [string] $Lower
+    [int] $At
+    [bool] $Mark
+}
+
+# The words of a sentence and the sound laws, compiled. Open-StudentSoundLaws says what each law is for.
+class StudentSpeller {
+    [System.Func[string, int]] $Place
+    [System.Func[int, int]] $Kinds
+    [System.Text.RegularExpressions.Regex[]] $Laws
+
+    StudentSpeller([System.Func[string, int]] $place, [System.Func[int, int]] $kinds) {
+        $this.Place = $place
+        $this.Kinds = $kinds
+        [string[]] $rows = @(
+            '(?<=[ˈ].*[AIOWYaeiouæɑɔəɛɜɪʊʌᵻ].*)ˌɪ(?=ts?$)',
+            'O(ˈ|ˌ)?ɹ',
+            '^([ˈˌ]?)[ʌɜ]ɹ',
+            'ɹə?nt$',
+            'æɹ(?=[AIOWYiəɪᵻɑɔɛu])',
+            '^ɛ(?=[mn][^ˈˌ]*ˈ)',
+            '(?<=ˈ)([IWY])(?=l[zd]?$)',
+            'Oj(?=[^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]|$)',
+            '^(.*ˈ[AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ].*[^ˈˌ])ɑk$',
+            'ˌˈ|ˈˌ',
+            'ʌɹ(?=[^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ]|$)',
+            '^([^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]*)[əu]([^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]+)ˈ[ɪA]([ŋdz])$',
+            '(?<![ˈˌ])ɪ([ɾt])(?=(i(z)?|ɪv(li)?|ə(bəl|bli))$|əbˈɪl)',
+            '(?<![ˈˌ])æ(?=b(əl|li)$)',
+            '(?<=[AIOWYiuæɑɔəɛɜɪʊʌᵻ])t(?=əb(əl|li)$)',
+            '(ˈ[æɛɪɑʌ]θ)(ɹ[ɪəi]n)',
+            'ŋs$',
+            '^[A-Za-z]+$',
+            'ates?$',
+            '^[Aa]ir[a-z]',
+            'r(e)?n.t$',
+            'oc?k$',
+            '^[^aeiouAEIOU]*[uU][^aeiou]+(ing|ed|es)$',
+            'it(y|ies|ive|ively|able|ably|ability|abilities)$',
+            '(ev|vis)itable$',
+            '[a-z]{2}ab(le|ly)$',
+            '^[A-Z].*th[ae]?r',
+            '^un[a-z]{3,}$')
+        $this.Laws = [System.Text.RegularExpressions.Regex[]]::new($rows.Length)
+        for ([int] $i = 0; $i -lt $rows.Length; $i++) { $this.Laws[$i] = [System.Text.RegularExpressions.Regex]::new($rows[$i]) }
+    }
+
+    # A word is letters and digits, with an apostrophe where a letter follows it. Marks together count as one, the first.
+    [StudentSpelling[]] Split([string] $text) {
+        [System.Collections.Generic.List[StudentSpelling]] $words = [System.Collections.Generic.List[StudentSpelling]]::new()
+        [bool] $marked = $false
+        [int] $i = 0
+        while ($i -lt $text.Length) {
+            [char] $c = $text[$i]
+            if ([char]::IsLetterOrDigit($c)) {
+                [int] $j = $i + 1
+                [bool] $on = $true
+                while ($on -and $j -lt $text.Length) {
+                    [char] $d = $text[$j]
+                    if ([char]::IsLetterOrDigit($d)) { $j++ }
+                    elseif (([int]$d -eq 39 -or [int]$d -eq 0x2019) -and $j + 1 -lt $text.Length -and [char]::IsLetter($text[$j + 1])) { $j++ }
+                    else { $on = $false }
+                }
+                [StudentSpelling] $w = [StudentSpelling]::new()
+                $w.Text = $text.Substring($i, $j - $i).Replace([char]0x2019, [char]39)
+                $w.Lower = $w.Text.ToLowerInvariant()
+                $w.At = $i
+                $words.Add($w)
+                $marked = $false
+                $i = $j
+            }
+            else {
+                if ([int]$c -ne 32 -and [int]$c -ne 45 -and !$marked) {
+                    [StudentSpelling] $m = [StudentSpelling]::new()
+                    $m.Text = $text.Substring($i, 1)
+                    $m.Lower = $m.Text
+                    $m.At = $i
+                    $m.Mark = $true
+                    $words.Add($m)
+                    $marked = $true
+                }
+                $i++
+            }
+        }
+        return $words.ToArray()
+    }
+
+    # What the lexicon says each small ordinary word can be. -1 is a mark, or a word that needs a closer look: a capital, or read.
+    [int[]] Look([StudentSpelling[]] $words) {
+        [int[]] $made = [int[]]::new($words.Length)
+        for ([int] $i = 0; $i -lt $words.Length; $i++) {
+            [StudentSpelling] $w = $words[$i]
+            [string] $low = $w.Lower
+            if ($w.Text.EndsWith("'s", [System.StringComparison]::Ordinal)) { $low = $low.Substring(0, $low.Length - 2) }
+            if ($w.Mark -or [char]::IsUpper($w.Text[0]) -or $low -ceq 'read') { $made[$i] = -1 }
+            else {
+                [int] $id = $this.Place.Invoke($low)
+                if ($id -ge 0) { $made[$i] = $this.Kinds.Invoke($id) -band 31 }
+            }
+        }
+        return $made
+    }
+
+    [bool] Fits([int] $law, [string] $s) { return $this.Laws[$law].IsMatch($s) }
+    [string] Swap([int] $law, [string] $s, [string] $by) { return $this.Laws[$law].Replace($s, $by) }
+
+    # The sound of a word after every law, and the names of those that changed it.
+    [string[]] Say([string] $w, [string] $p, [string] $first) {
+        [string] $used = $first
+        [string] $was = $p
+        [bool] $capital = $w.Length -gt 0 -and [int]$w[0] -ge 65 -and [int]$w[0] -le 90
+        [string] $low = $w.ToLowerInvariant()
+        if ($p.IndexOf([char]32) -ge 0 -and $this.Fits(17, $w)) { $p = $p.Replace(' ', '') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'one piece'); $was = $p }
+        if ($low.IndexOf('tsh', [System.StringComparison]::Ordinal) -lt 0 -and $low.IndexOf('dzh', [System.StringComparison]::Ordinal) -lt 0) { $p = $p.Replace('tʃ', 'ʧ').Replace('dʒ', 'ʤ') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'ch and j are one sound each'); $was = $p }
+        $p = $p.Replace('iŋ', 'ɪŋ')
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'no ee before ng'); $was = $p }
+        if ($w.EndsWith('ings', [System.StringComparison]::Ordinal)) { $p = $this.Swap(16, $p, 'ŋz') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, '-ings ends in z'); $was = $p }
+        if ($this.Fits(18, $w)) { $p = $this.Swap(0, $p, 'ə') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, '-ate is weak in a noun or adjective: graduate, separate'); $was = $p }
+        if ($p.IndexOf([char]'O') -ge 0) { $p = $this.Swap(1, $p, 'ɔ$1ɹ') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'no oh before r'); $was = $p }
+        if ($this.Fits(19, $w)) { $p = $this.Swap(2, $p, '$1ɛɹ') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'air is air'); $was = $p }
+        if ($this.Fits(20, $w)) { $p = $this.Swap(3, $p, 'ɹnt') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, "n't after r is no beat of its own: aren't"); $was = $p }
+        if ($p.IndexOf([char]'æ') -ge 0) { $p = $this.Swap(4, $p, 'ɛɹ') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'air before a vowel: Carroll, embarrass'); $was = $p }
+        if (($w.StartsWith('Em', [System.StringComparison]::Ordinal) -or $w.StartsWith('En', [System.StringComparison]::Ordinal) -or $w.StartsWith('em', [System.StringComparison]::Ordinal) -or $w.StartsWith('en', [System.StringComparison]::Ordinal)) -and !$w.EndsWith('ing', [System.StringComparison]::Ordinal)) { $p = $this.Swap(5, $p, 'ɪ') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'em- and en- are weak before the stress: embroidered'); $was = $p }
+        if ($w -cne 'While' -and $w -cne 'while') { $p = $this.Swap(6, $p, '$1ə') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'a glide opens before the last l: my-elz'); $was = $p }
+        if ($p.IndexOf([char]'O') -ge 0) { $p = $this.Swap(7, $p, 'Y') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'oy is one sound'); $was = $p }
+        if ($this.Fits(21, $w)) { $p = $this.Swap(8, $p, '$1ˌɑk') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, '-ock is said in full'); $was = $p }
+        $p = $this.Swap(9, $p, 'ˈ')
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'one mark on a vowel'); $was = $p }
+        if ($p.IndexOf([char]'ʌ') -ge 0) { $p = $this.Swap(10, $p, 'ɜɹ') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'ur before a consonant'); $was = $p }
+        if ($p.IndexOf([char]'ɾ') -ge 0 -and $low.IndexOf([char]'d') -ge 0) { $p = [StudentSpeller]::Flaps($low, $p) }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'a d is not flapped'); $was = $p }
+        if ($this.Fits(22, $w)) { $p = $this.Swap(11, $p, '$1ˈʌ$2ɪ$3') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, '-ing, -ed and -es take no stress'); $was = $p }
+        if ($this.Fits(23, $w) -and !$this.Fits(24, $w)) { $p = $this.Swap(12, $p, 'ə$1') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, '-ity and -itable are said with uh: charity, irritably'); $was = $p }
+        if ($this.Fits(25, $w)) { $p = $this.Swap(14, $this.Swap(13, $p, 'ə'), 'ɾ') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, '-able and -ably have no a in them, and a soft t after a vowel: suitable'); $was = $p }
+        if ($capital -and $this.Fits(26, $w)) { $p = $this.Swap(15, $p, '$1ə$2') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'a name keeps th and r apart: Kath-er-in'); $was = $p }
+        $p = $p.Replace('ll', 'l')
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'no double l'); $was = $p }
+        if ($w.IndexOf('ten', [System.StringComparison]::Ordinal) -ge 0) { $p = $p.Replace('ɾən', 'tən') }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'no flap before -en'); $was = $p }
+        if ($p.StartsWith('ən', [System.StringComparison]::Ordinal) -and $low -cne 'unless' -and $low -cne 'until' -and $this.Fits(27, $low) -and $this.Place.Invoke($low.Substring(2)) -ge 0) { $p = 'ʌ' + $p.Substring(1) }
+        if ($p -cne $was) { $used = [StudentSpeller]::Note($used, 'un- keeps its vowel') }
+        if ($used.Length -gt 0) { $used = 'SoundLaw ' + $used }
+        return @($p, $used)
+    }
+
+    static [string] Note([string] $used, [string] $law) {
+        if ($used.Length -eq 0) { return $law }
+        return $used + ', ' + $law
+    }
+
+    # A soft t stays only where a t was written. Runs of d and t in the spelling are matched with the sounds one for one.
+    static [string] Flaps([string] $low, [string] $p) {
+        [System.Collections.Generic.List[char]] $written = [System.Collections.Generic.List[char]]::new()
+        [char] $last = [char]32
+        for ([int] $i = 0; $i -lt $low.Length; $i++) {
+            [char] $c = $low[$i]
+            if (($c -ceq [char]'d' -or $c -ceq [char]'t') -and $c -cne $last) { $written.Add($c) }
+            $last = $c
+        }
+        [int] $count = 0
+        for ([int] $i = 0; $i -lt $p.Length; $i++) { if ('tdɾ'.IndexOf($p[$i]) -ge 0) { $count++ } }
+        [bool] $none = $low.IndexOf([char]'t') -lt 0
+        [char[]] $chars = $p.ToCharArray()
+        [int] $n = 0
+        for ([int] $i = 0; $i -lt $p.Length; $i++) {
+            if ('tdɾ'.IndexOf($p[$i]) -ge 0) {
+                if ($p[$i] -ceq [char]'ɾ') {
+                    if ($none) { $chars[$i] = [char]'d' }
+                    elseif ($written.Count -eq $count) { if ($written[$n] -ceq [char]'d') { $chars[$i] = [char]'d' } }
+                }
+                $n++
+            }
+        }
+        return [string]::new($chars)
+    }
+}
+
 # The frontend with the candidate's readings, for every operation that takes one. Nothing else in it changes.
 # Decisions names each word with a retained reading, what it was, what it became and why. An undecided word, or one whose
 # reading holds a symbol in Unvoiced, keeps the shipping pronunciation.
-function Open-StudentReadings($Frontend, $Table, [string] $Unvoiced = 'ʒ', [double] $Least = 0.7) {
+function Open-StudentReadings($Frontend, $Table, [string] $Unvoiced = 'ʒ', [double] $Least = 0.7, $Speller = $null) {
     $shipping = $Frontend.Pronounce; $lexicon = $shipping.Method.DeclaringType.Assembly.GetType('Lexicon', $true)
     $weak = $shipping.Method.DeclaringType.Assembly.GetType('CorePolish', $true)::Weak()
     # Words whose readings differ in nothing the table can weigh, as the before a vowel: no sentence decides them, so none is asked.
     $weighed = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal); foreach ($key in $Table.Meaning.Keys) { $null = $weighed.Add($key.Substring(0, $key.IndexOf([char]9))) }
     $idle = [Collections.Generic.HashSet[string]]::new([StringComparer]::Ordinal)
     foreach ($key in $Table.Words.Keys) { $r = $Table.Words[$key]; if ($r.Count -gt 1 -and !$weighed.Contains($key) -and !$Table.Prior.ContainsKey($key) -and !@($r.Where({ "$($_.Roles)" -or $_.Senses -ne $r[0].Senses -or $_.Source.Contains('no such sense') })).Count) { $null = $idle.Add($key) } }
-    $line = @{ Text = $null; Words = $null; Result = $null; Tokens = $null }
+    $line = @{ Text = $null; Words = $null; Result = $null; Tokens = $null; Speller = $Speller }
     $pronounce = {
         param([string] $Sentence)
         $result = $shipping.Invoke($Sentence); $decisions = [Collections.Generic.List[object]]::new()
@@ -3195,14 +3391,14 @@ function Open-StudentOccurrences($Names, [type] $Lexicon, [string[]] $NameBook) 
         Get-StudentLine $line $Sentence $result; $words = $line.Words; $tokens = $line.Tokens; $decided = @{}; foreach ($d in $result.Names) { $decided[[int]$d.At] = $d }
         # In a heading every word has a capital, so there it shows nothing.
         $long = 0; $tall = 0; foreach ($w in $words) { if (!$w.Mark -and $w.Text.Length -gt 3) { $long++; if ([char]::IsUpper($w.Text[0])) { $tall++ } } }; $heading = $long -gt 2 -and $tall -gt 0.7 * $long
-        $by = [StudentOccurrence[]]::new($words.Count); $edits = [Collections.Generic.List[object]]::new()
+        $looks = $line.Speller ? $line.Speller.Look($words) : $null; $by = [StudentOccurrence[]]::new($words.Count); $edits = [Collections.Generic.List[object]]::new()
         for ($i = 0; $i -lt $words.Count; $i++) {
-            $w = $words[$i]; if ($w.Mark) { continue }; $text = $w.Text; $bare = $text.EndsWith("'s", [StringComparison]::Ordinal) ? $text.Substring(0, $text.Length - 2) : $text; $low = $bare.ToLowerInvariant(); $token = $tokens[$w.At]
+            $w = $words[$i]; if ($w.Mark) { continue }; $text = $w.Text; $token = $tokens[$w.At]
             $o = [StudentOccurrence]::new(); $o.Text = $text; $o.At = $w.At; $by[$i] = $o; $all.Add($o)
             if ($token) { $said = [string]$token.Pron; $more = $token.Alternatives; if (!$more -or !$more.Length) { if ($said) { $o.Pronunciations = [string[]]($said) } } else { $o.Pronunciations = [string[]]@(@($said) + @($more) | Where-Object { $_ } | Select-Object -Unique) } }
             # Most words are small and ordinary: no name, and only what the lexicon says they can be.
-            if (![char]::IsUpper($bare[0]) -and $low -cne 'read') { $id = $Lexicon::Find($low); $bits = $id -lt 0 ? 0 : [int]$Lexicon::Capabilities($id) -band 31; $o.Types = $bits ? [string[]]$kindsOf[$bits].Clone() : $none; $o.Evidence = $none; $o.Status = 'Resolved'; continue }
-            $types = [Collections.Generic.List[string]]::new(); $why = [Collections.Generic.List[string]]::new()
+            $bits = $looks ? $looks[$i] : -1; if ($bits -ge 0) { $o.Types = $bits ? [string[]]$kindsOf[$bits].Clone() : $none; $o.Evidence = $none; $o.Status = 'Resolved'; continue }
+            $bare = $text.EndsWith("'s", [StringComparison]::Ordinal) ? $text.Substring(0, $text.Length - 2) : $text; $low = $bare.ToLowerInvariant(); $types = [Collections.Generic.List[string]]::new(); $why = [Collections.Generic.List[string]]::new()
             $before = $i ? $by[$i - 1] : $null; $next = $i + 1 -lt $words.Count -and !$words[$i + 1].Mark ? $words[$i + 1] : $null
             if ($bare -cnotmatch '^\p{Lu}\p{L}*\p{Ll}') { $name = $false; if ([char]::IsUpper($bare[0]) -and $bare -cne 'I') { $name = $null; $why.Add('all capitals') } }
             else {
@@ -3313,35 +3509,7 @@ function ConvertTo-StudentLabelWords([string] $Digits) {
 #   em- and en- before the stress are weak: the list has it so in 59 common words and not in 16, most of them in -ing, which are left.
 #   a glide before a last l opens into a small vowel: miles. The list does not write it. A listener asked for "my-elz".
 #   an accented letter is read as its letter: "Sandríne" was spelled out letter by letter, as if it were initials.
-function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
-    $laws = @(
-        @('one piece', { param($w, $p) ($w -cmatch "^[A-Za-z]+$") ? $p.Replace(' ', '') : $p }),
-        @('ch and j are one sound each', { param($w, $p) ($w -match 'tsh|dzh') ? $p : $p.Replace('tʃ', 'ʧ').Replace('dʒ', 'ʤ') }),
-        @('no ee before ng', { param($w, $p) $p.Replace('iŋ', 'ɪŋ') }),
-        @('-ings ends in z', { param($w, $p) ($w -cmatch 'ings$') ? [regex]::Replace($p, 'ŋs$', 'ŋz') : $p }),
-        @('-ate is weak in a noun or adjective: graduate, separate', { param($w, $p) ($w -cmatch 'ates?$') ? [regex]::Replace($p, '(?<=[ˈ].*[AIOWYaeiouæɑɔəɛɜɪʊʌᵻ].*)ˌɪ(?=ts?$)', 'ə') : $p }),
-        @('no oh before r', { param($w, $p) [regex]::Replace($p, 'O(ˈ|ˌ)?ɹ', { param($m) 'ɔ' + $m.Groups[1].Value + 'ɹ' }) }),
-        @('air is air', { param($w, $p) ($w -cmatch '^[Aa]ir[a-z]') ? [regex]::Replace($p, '^([ˈˌ]?)[ʌɜ]ɹ', '$1ɛɹ') : $p }),
-        @('n''t after r is no beat of its own: aren''t', { param($w, $p) ($w -cmatch "r(e)?n.t$") ? [regex]::Replace($p, 'ɹə?nt$', 'ɹnt') : $p }),
-        @('air before a vowel: Carroll, embarrass', { param($w, $p) [regex]::Replace($p, 'æɹ(?=[AIOWYiəɪᵻɑɔɛu])', 'ɛɹ') }),
-        @('em- and en- are weak before the stress: embroidered', { param($w, $p) ($w -cmatch '^[Ee][mn]' -and $w -cnotmatch 'ing$') ? [regex]::Replace($p, '^ɛ(?=[mn][^ˈˌ]*ˈ)', 'ɪ') : $p }),
-        @('a glide opens before the last l: my-elz', { param($w, $p) ($w -cmatch '^[Ww]hile$') ? $p : [regex]::Replace($p, '(?<=ˈ)([IWY])(?=l[zd]?$)', '$1ə') }),
-        @('oy is one sound', { param($w, $p) [regex]::Replace($p, 'Oj(?=[^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]|$)', 'Y') }),
-        @('-ock is said in full', { param($w, $p) ($w -cmatch 'oc?k$') ? [regex]::Replace($p, '^(.*ˈ[AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ].*[^ˈˌ])ɑk$', '$1ˌɑk') : $p }),
-        @('one mark on a vowel', { param($w, $p) [regex]::Replace($p, 'ˌˈ|ˈˌ', 'ˈ') }),
-        @('ur before a consonant', { param($w, $p) [regex]::Replace($p, 'ʌɹ(?=[^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ]|$)', 'ɜɹ') }),
-        @('a d is not flapped', { param($w, $p)
-            if ($p.IndexOf('ɾ') -lt 0) { return $p }; $low = $w.ToLowerInvariant(); if ($low.IndexOf('d') -lt 0) { return $p }
-            $written = [regex]::Matches($low, 'd+|t+'); $said = [regex]::Matches($p, '[tdɾ]'); $chars = $p.ToCharArray()
-            for ($i = 0; $i -lt $said.Count; $i++) { if ($said[$i].Value -ceq 'ɾ' -and ($low.IndexOf('t') -lt 0 -or ($written.Count -eq $said.Count -and $written[$i].Value[0] -ceq [char]'d'))) { $chars[$said[$i].Index] = 'd' } }
-            [string]::new($chars) }),
-        @('-ing, -ed and -es take no stress', { param($w, $p) ($w -cmatch '^[^aeiouAEIOU]*[uU][^aeiou]+(ing|ed|es)$') ? [regex]::Replace($p, '^([^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]*)[əu]([^AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻˈˌ]+)ˈ[ɪA]([ŋdz])$', '$1ˈʌ$2ɪ$3') : $p }),
-        @('-ity and -itable are said with uh: charity, irritably', { param($w, $p) ($w -cmatch 'it(y|ies|ive|ively|able|ably|ability|abilities)$' -and $w -cnotmatch '(ev|vis)itable$') ? [regex]::Replace($p, '(?<![ˈˌ])ɪ([ɾt])(?=(i(z)?|ɪv(li)?|ə(bəl|bli))$|əbˈɪl)', 'ə$1') : $p }),
-        @('-able and -ably have no a in them, and a soft t after a vowel: suitable', { param($w, $p) ($w -cmatch '[a-z]{2}ab(le|ly)$') ? [regex]::Replace([regex]::Replace($p, '(?<![ˈˌ])æ(?=b(əl|li)$)', 'ə'), '(?<=[AIOWYiuæɑɔəɛɜɪʊʌᵻ])t(?=əb(əl|li)$)', 'ɾ') : $p }),
-        @('a name keeps th and r apart: Kath-er-in', { param($w, $p) ($w -cmatch '^[A-Z].*th[ae]?r') ? [regex]::Replace($p, '(ˈ[æɛɪɑʌ]θ)(ɹ[ɪəi]n)', '$1ə$2') : $p }),
-        @('no double l', { param($w, $p) $p.Replace('ll', 'l') }),
-        @('no flap before -en', { param($w, $p) ($w -cmatch 'ten') ? $p.Replace('ɾən', 'tən') : $p }),
-        @('un- keeps its vowel', { param($w, $p) $low = $w.ToLowerInvariant(); ($low -cmatch '^un[a-z]{3,}$' -and $low -cnotin 'unless', 'until' -and $p.StartsWith('ən') -and $Lexicon::Find($low.Substring(2)) -ge 0) ? 'ʌ' + $p.Substring(1) : $p }.GetNewClosure()))
+function Open-StudentSoundLaws($Frontend, $Speller) {
     $seen = [Collections.Generic.Dictionary[string, object[]]]::new([StringComparer]::Ordinal)
     $pronounce = {
         param([string] $Sentence)
@@ -3354,13 +3522,12 @@ function Open-StudentSoundLaws($Frontend, [type] $Lexicon) {
             # The laws look only at the word and its sound, so a pair seen before keeps its answer.
             $pair = "$word`t$was"; $kept = [object[]]$null
             if (!$seen.TryGetValue($pair, [ref]$kept)) {
-            $now = $was; $used = [Collections.Generic.List[string]]::new()
+            $now = $was; $first = ''
             if ($word -cmatch '[^\x00-\x7F]') {
                 $plain = [regex]::Replace($word.Normalize([Text.NormalizationForm]::FormD), '\p{Mn}', '')
-                if ($plain -cne $word -and $plain -cmatch '^[A-Za-z]+$') { $said = [string]$Frontend.Pronounce.Invoke($plain).KokoroPhones; if ($said) { $said = $said.Trim(); if ($said -cmatch '^[^ ]+$' -and $said -cne $now) { $now = $said; $used.Add('accents read as their letters') } } }
+                if ($plain -cne $word -and $plain -cmatch '^[A-Za-z]+$') { $said = [string]$Frontend.Pronounce.Invoke($plain).KokoroPhones; if ($said) { $said = $said.Trim(); if ($said -cmatch '^[^ ]+$' -and $said -cne $now) { $now = $said; $first = 'accents read as their letters' } } }
             }
-            foreach ($law in $laws) { $next = [string](& $law[1] $word $now); if ($next -cne $now) { $used.Add($law[0]); $now = $next } }
-            if ($seen.Count -ge 20000) { $seen.Clear() }; $kept = [object[]]@($now, ($used.Count ? "SoundLaw $($used -join ', ')" : '')); $seen[$pair] = $kept
+            if ($seen.Count -ge 20000) { $seen.Clear() }; $kept = $Speller.Say($word, $now, $first); $seen[$pair] = $kept
             }
             $now = [string]$kept[0]
             if ($kept[1] -and ([string]$result.KokoroPhones).Substring($t.EmissionStart, $was.Length) -ceq $was) {
@@ -7066,11 +7233,12 @@ function Open-KokorokuPronunciation($System, [string] $Name) {
     Use-KokorokuPart $System "Pronunciation:$Name" {
         $package = Open-KokorokuPackage $System; $front = Open-StudentPronunciation $package; if ($Name -ceq 'Shipping') { return $front }
         $lexicon = $front.Pronounce.Method.DeclaringType.Assembly.GetType('Lexicon', $true); $lines = { param($r) , [Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System $r)).TrimStart([char]0xFEFF).Split("`n").ForEach({ $_.TrimEnd("`r") }) }
-        $table = Read-StudentReadings ([Text.Encoding]::UTF8.GetString((Read-HeartResource $package 'HeartReadings.tsv'))); if ($Name -cne 'Readings') { foreach ($l in (& $lines 'WordCorrections')) { if ($l -and $l[0] -cne '#') { $c = $l.Split(','); $table.Corrections[$c[0]] = [string[]]($c[1], $c[2]) } }; $table | Add-Member -NotePropertyName Frames -NotePropertyValue (Read-StudentFrames (& $lines 'WordFrames')) }; $front = Open-StudentReadings $front $table ($Name -ceq 'Readings' ? 'ʒ' : ''); if ($Name -ceq 'Readings') { return $front }
+        $table = Read-StudentReadings ([Text.Encoding]::UTF8.GetString((Read-HeartResource $package 'HeartReadings.tsv'))); if ($Name -cne 'Readings') { foreach ($l in (& $lines 'WordCorrections')) { if ($l -and $l[0] -cne '#') { $c = $l.Split(','); $table.Corrections[$c[0]] = [string[]]($c[1], $c[2]) } }; $table | Add-Member -NotePropertyName Frames -NotePropertyValue (Read-StudentFrames (& $lines 'WordFrames')) }; if ($Name -ceq 'Readings') { return Open-StudentReadings $front $table 'ʒ' }
+        $speller = (Open-KokorokuKernel $System 'SpellerKernel' 'StudentSpeller')::new($lexicon.GetMethod('Find').CreateDelegate([Func[string, int]]), $lexicon.GetMethod('Capabilities').CreateDelegate([Func[int, int]])); $front = Open-StudentReadings $front $table '' 0.7 $speller
         $front = Open-StudentOccurrences (Open-StudentNames $front) $lexicon (& $lines 'NameBook')
         $front = Open-StudentWordParts $front $lexicon (Open-KokorokuKernel $System 'WordPartsKernel' 'StudentWordParts') (& $lines 'WordPieces') (& $lines 'ShortForms') (& $lines 'WordStress') (Use-KokorokuPart $System 'Learned' { $l = (Open-KokorokuKernel $System 'LearnerKernel' 'StudentLearner')::new(); $null = $l.Load([string[]](& $lines 'ReadingRules')); $l })
         $front = Open-StudentNumbers $front
-        $front = Open-StudentMarks (Open-StudentPhrases (Open-StudentSoundLaws $front $lexicon) $lexicon) $lexicon
+        $front = Open-StudentMarks (Open-StudentPhrases (Open-StudentSoundLaws $front $speller) $lexicon) $lexicon
         $front | Add-Member -NotePropertyName Passage -NotePropertyValue (Open-StudentPassage $front $table ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'PassageClues')))); $front
     }
 }
