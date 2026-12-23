@@ -28,13 +28,14 @@ $package = 'dev.mansfieldplumbing.kokoro'
 & $say 'Checking the files.'
 $null = & "$PSScriptRoot/Restore-KokorokuAssets.ps1"
 $assets = $env:KOKOROKU_ASSETS ? $env:KOKOROKU_ASSETS : "$PSScriptRoot/../Kokoroku-Heart-release-assets"
+$resources = (Import-PowerShellDataFile "$PSScriptRoot/Kokoroku.psd1").Resources; $file = { param([string] $Name) "$assets/$($resources[$Name].File)" }
 # The pair is kept while the checkout is as it was when the pair was built.
 $pair = "$PSScriptRoot/build/Kokoroku-pair"; $stamp = "$pair/built-from.txt"
 $from = (Get-FileHash -LiteralPath "$PSScriptRoot/Kokoroku.ps1", "$PSScriptRoot/Kokoroku.psd1", "$PSScriptRoot/Build-Kokoroku.ps1").Hash -join "`n"
 if (![IO.File]::Exists($stamp) -or [IO.File]::ReadAllText($stamp) -cne $from) { $null = & "$PSScriptRoot/Build-Kokoroku.ps1" -OutputDirectory $pair; [IO.File]::WriteAllText($stamp, $from) }
 
 & $say 'Looking for the phone.'
-$adb = "$assets/android-reference/adb.ps1"
+$adb = & $file 'Adb'
 $phones = @(& $adb devices -Api)
 if (!$phones.Count) { throw 'No phone found. Plug it in, unlock it, and turn on USB debugging: Settings, About phone, tap Build number seven times, then Developer options, USB debugging.' }
 $ready = @($phones | Where-Object { $_.IsAccessible -or $_.Connected })
@@ -56,7 +57,7 @@ if (([string](& $ask $phone "pm path $package").Stdout).Trim()) {
 
 $run = @{
     HeartDirectory = $pair; CpuPackage = "$pair/Kokoroku.dll"; Composition = 'Preferred'; Adb = $adb; OutputDirectory = $OutputDirectory
-    ScalesPath = "$assets/android-reference/vector/scales.bin"; PackingPath = "$assets/android-reference/packing.json"; GeneratorAssembly = "$assets/hexagon-sound/Generator-default.dll"
+    ScalesPath = & $file 'AndroidScales'; PackingPath = & $file 'AndroidPacking'; GeneratorAssembly = & $file 'AndroidGenerator'
 }
 if ($Benchmark) {
     $run += @{ Text = [string[]]@([IO.File]::ReadAllLines((Resolve-Path -LiteralPath $TextFile).Path).Where({ $_.Trim() })); Document = 5; StreamDocument = $true; Workers = 3; Silent = $true; TimeoutSeconds = 420 }
