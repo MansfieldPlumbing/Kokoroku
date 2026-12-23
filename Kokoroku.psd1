@@ -268,8 +268,8 @@
         GeneratorSites = @{ Pack = $true; In = 'Repository'; File = 'student/heart-generator-sites.txt'; Kind = 'Machinery'; SHA256 = '9688933136E02045518DA24562AF8BE3A28CF0ED4301CB939D1DB43DD94BEC82'
             Source = 'The Hexagon generator''s 48 AdaIN sites in coefficient order, from android-reference/packing.json'
             Producer = 'Written once from the generator layout; the phone makes each passage''s coefficients from it' }
-        AndroidGenerator = @{ In = 'Assets'; File = 'hexagon-sound/Generator-default.dll'; Kind = 'Realization'; SHA256 = '32ED81707A2EDE2D58972691C16CAED3CCCDDE380FDF9D874FFE06AD031B6FB6'
-            Source = 'The default generator for SM8550: rounded, with every speedup and the document stream (program 0D35F74F), with its weights and folded tables. Chosen by ear beside full precision, 2026-12-22'
+        AndroidGenerator = @{ In = 'Assets'; File = 'hexagon-sound/Generator-default.dll'; Kind = 'Realization'; SHA256 = 'A4E37D7B815BDD63FD765549336BBE6BA390804E15491334E5AC53CBE69D2428'
+            Source = 'The default generator for SM8550: rounded, with every speedup and the document stream (program 29E08729), with its weights and folded tables. Chosen by ear beside full precision, 2026-12-22'
             Producer = 'Export-ExperimentGenerator.ps1 -ResidentPayloads -ValidPcmSpans -DocumentStream, then New-ManagedGeneratorAssembly.ps1, both in tools/experiments/generator-throughput-20261119' }
         AndroidGeneratorFull = @{ In = 'Assets'; File = 'Android-Resident-Generator.dll'; Kind = 'Realization'; SHA256 = '2BA5870F58C2171ABBD84E74754A6AF52617AD62B1AB7EBB8383020762B9585C'
             Source = 'The full-precision reference: the resident depth-first generator for SM8550, variant section-hmx-group-loop, with its weights and tables'
