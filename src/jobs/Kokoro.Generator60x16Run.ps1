@@ -1390,14 +1390,15 @@ function New-KokoroGenerator60x16RunSteps {
         if($null -ne $block){ & $imm $r (($batch*[long]$block+$within) -band 0xffffffffL); return }
         $s.Add(@{Op='asl-i';d=$r;s=17;i=$batchShift}); $s.Add(@{Op='addi';d=$r;s=$r;i=$within}) }
     # Span k's banks and table of part q (0, 1 the 256 and 128 sections, 2, 3 their noise_res), after its state is back in VTCM.
-    $levelLoad={param([int]$q,[int]$k)
+    # $origin: the step the run's own tile numbers count from.
+    $levelLoad={param([int]$q,[int]$k,[int]$origin=0)
         if(-not $LevelBanks){ return }
         foreach($part in @(@($tileRegions.Kms,$levelBanksAt[$q],(4*$levelBankBytes[$q])),@($tileRegions.LevelTable,(32L*($q % 2)),32L))){
             $from=$s.Count; & $dma 18 $part[0] 20 ($levelRingAt+($k % $InputRing)*$levelSlotBytes+$part[1]) $part[2]
             if($s[$from].Op -cne 'lo'){ throw 'A level slot address is not an immediate.' }
             $s[$from].Ring=@{Base=($levelRingAt+$part[1]);SlotBytes=$levelSlotBytes;Slots=$InputRing}
         }
-        & $sync; & $ptr 2 18 ($tileRegions.LevelTable+32); & $imm 1 ([long]$SpanTiles*$(if($q % 2){6}else{1})*$k); $s.Add(@{Op='store';s=2;t=1;Offset=0}) }
+        & $sync; & $ptr 2 18 ($tileRegions.LevelTable+32); & $imm 1 ([long]$SpanTiles*$(if($q % 2){6}else{1})*$k-[long]$batch*$origin); $s.Add(@{Op='store';s=2;t=1;Offset=0}) }
     # Backward schedule. Register r <- tile (BatchTiles block + delta) of a ring of ringTiles tiles (a power of two) at
     # base: a constant block, or at run time the step in r17. Tiles are virtual; the mask is the wrap.
     $tileAt={param([int]$r,[long]$base,[int]$ringTiles,$block,[int]$delta)
@@ -1911,15 +1912,21 @@ function New-KokoroGenerator60x16RunSteps {
     # records), then one dispatch. The progress words start at zero with the first step and carry across runs.
     # Runtime (a uniform span run in the span loop): the first step goes to the threads in r19 (an immediate the span loop
     # makes span-relative) and the step count as the segment count.
+    # With windowed tensors, which the steps address from the run's end, the steps count from the run's first even step
+    # instead, so no tile number, progress word or state word grows with the stream. $runOrigin is that step (else 0).
+    $runOrigin={param([int]$j0) $in=$workspace["$wsRole.Input"]; $final=$workspace["$wsRole.Final"]
+        if($MatrixThread -and $in -and $final -and $in.Windowed -and $final.Windowed){ $j0-($j0 % 2) } else { 0 } }
+    $progressSet={param([long]$v) & $ptr 2 18 $tileRegions.Progress; & $imm 1 $v; for($k=0;$k -lt $batch;$k++){ $s.Add(@{Op='store';s=2;t=1;Offset=(4*$k)}) } }
     $backwardRun={param([int]$j0,[int]$j1,[string]$runName,[switch]$Runtime)
         $runSteps=$s; $marksOff=$true
         for($thread=0;$thread -lt $batch;$thread++){ $s=[Collections.Generic.List[hashtable]]::new(); & $lockstepProgram $thread $j0 $j1 -Runtime:$Runtime; $lockstepBodies.Add(@("body_lockstep_t$thread$sfx$runName",$s.ToArray())) }
         $s=$runSteps; $marksOff=$false
         if($j0 -eq 0){ & $ptr 2 18 $tileRegions.Progress; $s.Add(@{Op='imm';d=1;i=0}); for($k=0;$k -lt $batch;$k++){ $s.Add(@{Op='store';s=2;t=1;Offset=(4*$k)}) } }
+        $origin=if($Runtime){& $runOrigin $j0}else{0}; if($origin){ & $progressSet (6L*($j0-$origin)) }
         $s.Add(@{Op='syncht'}); if($MatrixThread){ & $tickStart 5 }; & $matrixUnlock
         if($Runtime){
             if(($j1-$j0) % 2 -or ($j1-$j0) -lt 2){throw 'A runtime lockstep run is an even number of steps.'}
-            & $imm 19 $j0
+            & $imm 19 ($j0-$origin)
             & $dispatch "body_lockstep_t0$sfx$runName" @(for($thread=0;$thread -lt $batch;$thread++){ @{Count=($j1-$j0);Body="body_lockstep_t$thread$sfx$runName";Arguments=@(@{Register=18},@{Register=25},@{Register=20},@{Register=19})} })
         }
         else { & $dispatch "body_lockstep_t0$sfx$runName" @(for($thread=0;$thread -lt $batch;$thread++){ @{Count=1;Body="body_lockstep_t$thread$sfx$runName";Arguments=@(@{Register=18},@{Register=25},@{Register=20})} }) }
@@ -1929,6 +1936,7 @@ function New-KokoroGenerator60x16RunSteps {
             $s.Add(@{Op='eq';d=0;s=9;t=7}); $s.Add(@{Op='jump-p';u=0;Label=$ok}); & $spinLeave
             $s.Add(@{Op='label';Name=$ok})
         }
+        if($origin){ & $progressSet (6L*$j1) }   # the last spans' steps count from the stream's start
         & $matrixLock; if($MatrixThread){ & $tickAdd 5 0 }; & $mark 'Lockstep'
     }
     # Chunked schedule. VTCM bytes srcOff -> destOff on the main thread, 1 KiB at a time.
@@ -2521,7 +2529,7 @@ function New-KokoroGenerator60x16RunSteps {
         if($c1 -gt $c0){ & $spanNoise $c0 $c1 }
         if($j1 -gt $j0){
             if($j0 -eq 0){ . $sectionInit } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes; & $sync }
-            & $levelLoad $(if($Channels -eq 256){2}else{3}) $span.Index
+            & $levelLoad $(if($Channels -eq 256){2}else{3}) $span.Index $(if($Generic -and $sectionSchedule -eq 'Backward'){& $runOrigin $j0}else{0})
             # In the span loop a resident source's lockstep run takes its first step at run time, as the 128-channel run does.
             if($Generic -and $sectionSchedule -eq 'Backward'){ . $backwardRun $j0 $j1 $runName -Runtime } else { . $sectionRun $j0 $j1 $runName }
             if($j1 -lt $stepCount){ & $sync; & $dma 25 $stateSlot 18 $stateFrom $stateBytes }
@@ -2650,7 +2658,7 @@ function New-KokoroGenerator60x16RunSteps {
         if($span.S1 -gt $span.S0){ & $spanFront1 $span.S0 $span.S1; if($StopAfterSpanStage -eq 'Front128'){ $spanStopped=$true; return } }
         if($span.K1 -gt $span.K0){
             if($span.K0 -eq 0){ . $sectionInit } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes; & $sync }
-            & $levelLoad 1 $span.Index
+            & $levelLoad 1 $span.Index $(if($Generic -and $sectionSchedule -eq 'Backward'){& $runOrigin $span.K0}else{0})
             if($Generic -and $sectionSchedule -eq 'Backward'){ . $backwardRun $span.K0 $span.K1 $runName -Runtime } else { . $sectionRun $span.K0 $span.K1 $runName }
             if($span.K1 -lt $fastSteps){ & $sync; & $dma 25 $stateSlot 18 $stateFrom $stateBytes }
             if($StopAfterSpanStage -eq 'Section128'){ $spanStopped=$true; return }
