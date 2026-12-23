@@ -39,10 +39,6 @@
         @{ File = 'Invoke-HeartDecoderReduction.ps1'; Names = 'Field field' }
         @{ File = 'Invoke-HeartDecoderReduction.ps1'; Names = 'Probe probe' }
         @{ File = 'Invoke-HeartDecoderReduction.ps1'; Names = 'Reference reference' }
-        @{ File = 'Invoke-HeartFieldInvestigation.ps1'; Names = 'A a' }
-        @{ File = 'Invoke-HeartFieldInvestigation.ps1'; Names = 'Context context' }
-        @{ File = 'Invoke-HeartFieldInvestigation.ps1'; Names = 'Ids ids' }
-        @{ File = 'Invoke-HeartFieldInvestigation.ps1'; Names = 'Path path' }
         @{ File = 'Invoke-HeartUtterance.ps1'; Names = 'name Name' }
         @{ File = 'Invoke-KokoroPrecomputedDecoder.ps1'; Names = 'key Key' }
         @{ File = 'Invoke-KokoroPrecomputedDecoder.ps1'; Names = 'output Output' }
