@@ -1,19 +1,19 @@
 # The live generator's input. The front end hands over finished ticks (80 a second) in pieces of any size, and this cuts them
 # into the generator's 4.8 s spans: the field with its overlap, the pitch, the noise seeds and which voice levels go where.
-# Where the pieces were cut leaves no trace. There is no length limit: every position is 64-bit.
+# When the pieces come leaves no trace in the sound. There is no length limit: every position is 64-bit.
 #
 # Start, Add as speech comes, Flush when nothing more is at hand (what was said comes out whole and nothing is reset),
 # Add again after any wait, Drop when interrupted, End to stop. Plain bookkeeping: no pointers, no waiting, no threads.
 #
-# Levels follow the speech, not the passages: one set for every 1.6 s (step j is centred on tick 128 j), from the pitch of
-# the 6.75 s of speech around it. A span uses steps 3k to 3k + 3, in banks j mod 4, with switches 20, 60 and 100 tiles in.
+# A piece is speech whose field was made together, and voice levels belong to it: the level model was fitted on whole pieces,
+# and a short one leveled by its neighbours came out 14 dB too quiet. A piece of up to 540 ticks (6.75 s) has one level set, from
+# its own pitch. A longer one is followed along: a set about every 1.6 s, from the 540 ticks around it. A span takes up to four.
 class KokoroLiveInput {
     [long] $Ticks                       # ticks laid down, silent filling included
     [long] $Spoken                      # ticks of speech among them
     [long] $Next                        # the next span to hand over
     [long] $Spans                       # the end mark once the run ends, else 0
     [long] $Origin                      # spans this run is taken to have had before its first: only for testing long runs
-    [long] $Turn                        # counts the flushes: levels are worked out anew after one
     [bool] $Flushed                     # everything laid down can go
     [int] $LoopFirst                    # the first span of the generator's loop
     [int] $Closing                      # spans it runs after the loop
@@ -22,7 +22,7 @@ class KokoroLiveInput {
     [int] $SlotBytes
     [int] $Seed
     [int] $NoiseScale
-    [byte[]] $Tiles                     # 64 field tiles, 25.6 s
+    [uint16[]] $Tiles                    # 64 field tiles, 25.6 s
     [long] $Touched                     # tiles made neutral so far
     [int[]] $Pitch                      # by tick, 4,096 of them
     [long[]] $SpokenAt                  # speech ticks before each tick
@@ -30,20 +30,26 @@ class KokoroLiveInput {
     [long[]] $RunFrom                   # the last 64 stretches of speech, in ticks
     [long[]] $RunTo
     [long] $Runs
+    [long] $Sets                        # level sets so far; the last 256: first tick, pitch from which speech tick, how many
+    [long[]] $SetFrom
+    [long[]] $SetPitch
+    [int[]] $SetTicks
+    [bool[]] $SetInside                 # not the first of its piece
 
     KokoroLiveInput([int] $loopFirst, [int] $closing, [int] $fieldBytes, [int] $seedsAt, [int] $slotBytes, [int] $seed, [int] $noiseScale) {
         if ($loopFirst -lt 0 -or $closing -lt 1 -or $fieldBytes -ne 14 * 32768 -or $seedsAt -lt $fieldBytes + 1616 -or $slotBytes -lt $seedsAt + 8) { throw [ArgumentException]::new('Unexpected generator layout.') }
         $this.LoopFirst = $loopFirst; $this.Closing = $closing; $this.FieldBytes = $fieldBytes; $this.SeedsAt = $seedsAt; $this.SlotBytes = $slotBytes
         $this.Seed = $seed; $this.NoiseScale = $noiseScale; $this.Flushed = $true
-        $this.Tiles = [byte[]]::new(64 * 32768)
+        $this.Tiles = [uint16[]]::new(64 * 16384)
         $this.Pitch = [int[]]::new(4096); $this.SpokenAt = [long[]]::new(4096); $this.Hertz = [float[]]::new(4096)
         $this.RunFrom = [long[]]::new(64); $this.RunTo = [long[]]::new(64)
+        $this.SetFrom = [long[]]::new(256); $this.SetPitch = [long[]]::new(256); $this.SetTicks = [int[]]::new(256); $this.SetInside = [bool[]]::new(256)
     }
 
     hidden [void] Blank([long] $end) {
         while ($this.Touched -lt $end) {
-            [int] $at = [int]($this.Touched % 64) * 32768
-            for ([int] $i = 0; $i -lt 32768; $i += 2) { $this.Tiles[$at + $i] = [byte]0; $this.Tiles[$at + $i + 1] = [byte]128 }
+            [uint16[]] $target = $this.Tiles; [int] $at = [int]($this.Touched % 64) * 16384
+            for ([int] $i = 0; $i -lt 16384; $i++) { $target[$at + $i] = [uint16]32768 }
             $this.Touched++
         }
     }
@@ -62,32 +68,71 @@ class KokoroLiveInput {
         return $this.Ticks + $n - [Math]::Max([long]0, 12 * $this.Next - 1) * 32 -le 2048
     }
 
-    # The next speech: field of 512 channels by n ticks, pitch in Hz. Same rounding as PackHeart.
-    [void] Add([float[]] $field, [float[]] $speech, [double[]] $scales) {
+    # A field of 512 channels by n ticks in the generator's numbers, with the same rounding as PackHeart: for each 32 channels,
+    # for each tick, those channels side by side. The front end workers do this part.
+    static [uint16[]] Round([float[]] $field, [double[]] $scales) {
+        [int] $n = $field.Length -shr 9
+        if ($n -lt 1 -or $field.Length -ne 512 * $n -or $scales.Length -ne 512) { throw [ArgumentException]::new('Invalid piece of field.') }
+        [uint16[]] $cells = [uint16[]]::new($field.Length); [int[]] $four = [int[]]::new(4)
+        [System.Runtime.Intrinsics.Vector128[double]] $top = [System.Runtime.Intrinsics.Vector128]::Create([double]32767)
+        [System.Runtime.Intrinsics.Vector128[double]] $bottom = [System.Runtime.Intrinsics.Vector128]::Create([double]-32767)
+        for ([int] $c = 0; $c -lt 512; $c++) {
+            [double] $scale = $scales[$c]
+            if ($scale -le 0.0) { throw [ArgumentException]::new('Invalid channel scale.') }
+            [int] $from = $c * $n; [int] $to = ($c -shr 5) * 32 * $n + ($c -band 31); [int] $i = 0
+            [System.Runtime.Intrinsics.Vector128[double]] $unit = [System.Runtime.Intrinsics.Vector128]::Create($scale)
+            for (; $i + 4 -le $n; $i += 4) {
+                [System.Runtime.Intrinsics.Vector128[float]] $x = [System.Runtime.Intrinsics.Vector128]::Create($field, $from + $i)
+                [System.Runtime.Intrinsics.Vector128[double]] $low = [System.Runtime.Intrinsics.Vector128]::Divide([System.Runtime.Intrinsics.Vector128]::WidenLower($x), $unit)
+                [System.Runtime.Intrinsics.Vector128[double]] $high = [System.Runtime.Intrinsics.Vector128]::Divide([System.Runtime.Intrinsics.Vector128]::WidenUpper($x), $unit)
+                $low = [System.Runtime.Intrinsics.Vector128]::Max($bottom, [System.Runtime.Intrinsics.Vector128]::Min($top, [System.Runtime.Intrinsics.Vector128]::Round($low)))
+                $high = [System.Runtime.Intrinsics.Vector128]::Max($bottom, [System.Runtime.Intrinsics.Vector128]::Min($top, [System.Runtime.Intrinsics.Vector128]::Round($high)))
+                [System.Runtime.Intrinsics.Vector128]::CopyTo([System.Runtime.Intrinsics.Vector128]::ConvertToInt32([System.Runtime.Intrinsics.Vector128]::Narrow($low, $high)), $four, 0)
+                $cells[$to] = [uint16](32768 + $four[0]); $cells[$to + 32] = [uint16](32768 + $four[1]); $cells[$to + 64] = [uint16](32768 + $four[2]); $cells[$to + 96] = [uint16](32768 + $four[3]); $to += 128
+            }
+            for (; $i -lt $n; $i++) {
+                [double] $q = [Math]::Max([double]-32767, [Math]::Min([double]32767, [Math]::Round([double]$field[$from + $i] / $scale)))
+                $cells[$to] = [uint16](32768 + [int]$q); $to += 32
+            }
+        }
+        return $cells
+    }
+
+    [void] Add([float[]] $field, [float[]] $speech, [double[]] $scales) { $this.Lay([KokoroLiveInput]::Round($field, $scales), $speech) }
+
+    # The next speech: a field as Round leaves it, and its pitch in Hz.
+    [void] Lay([uint16[]] $cells, [float[]] $speech) {
         [int] $n = $speech.Length
         if ($this.Spans -ne 0) { throw [InvalidOperationException]::new('The run has ended.') }
-        if ($n -lt 1 -or $field.Length -ne 512 * $n -or $scales.Length -ne 512) { throw [ArgumentException]::new('Invalid piece of field.') }
+        if ($n -lt 1 -or $cells.Length -ne 512 * $n) { throw [ArgumentException]::new('Invalid piece of field.') }
         if (-not $this.Fits($n)) { throw [InvalidOperationException]::new('No room: hand over a span first.') }
         [long] $from = $this.Ticks
         $this.Blank(($from + $n + 31) -shr 5)
         [int] $start = [int]($from % 2048)
-        [byte[]] $target = $this.Tiles
-        for ([int] $c = 0; $c -lt 512; $c++) {
-            [double] $scale = $scales[$c]
-            if ($scale -le 0.0) { throw [ArgumentException]::new('Invalid channel scale.') }
-            [int] $column = ($c -shr 5) * 2048 + 4 * ($c -band 31)
+        [uint16[]] $target = $this.Tiles; [int] $cell = 0
+        for ([int] $block = 0; $block -lt 16; $block++) {
             for ([int] $i = 0; $i -lt $n; $i++) {
                 [int] $t = ($start + $i) -band 2047
-                [int] $at = ($t -shr 5) * 32768 + $column + 64 * ($t -band 30) + 2 * ($t -band 1)
-                [int] $q = 32768 + [Math]::Clamp([int][Math]::Round([double]$field[$c * $n + $i] / $scale), -32767, 32767)
-                $target[$at] = [byte]($q -band 255)
-                $target[$at + 1] = [byte]($q -shr 8)
+                [int] $at = ($t -shr 5) * 16384 + $block * 1024 + 32 * ($t -band 30) + ($t -band 1)
+                [int] $stop = $cell + 32
+                while ($cell -lt $stop) { $target[$at] = $cells[$cell]; $at += 2; $cell++ }
             }
         }
         for ([int] $i = 0; $i -lt $n; $i++) {
             [int] $p = [int](($from + $i) % 4096)
             $this.Pitch[$p] = [int][Math]::Round([double]$speech[$i] * 65536.0); $this.SpokenAt[$p] = $this.Spoken + $i
             $this.Hertz[[int](($this.Spoken + $i) % 4096)] = $speech[$i]
+        }
+        # Its level sets. Steps whose window is the same share one.
+        [int] $steps = 1; [long] $window = -1
+        if ($n -gt 540) { $steps = $n -shr 7 }
+        for ([int] $e = 0; $e -lt $steps; $e++) {
+            [long] $a = [Math]::DivRem([long]$n * (2 * $e + 1), [long](2 * $steps)).Item1 - 270
+            $a = [Math]::Max([long]0, [Math]::Min([long]($n - 540), $a))
+            if ($a -eq $window) { continue }
+            [int] $s = [int]($this.Sets % 256); $window = $a
+            $this.SetFrom[$s] = $from + [Math]::DivRem([long]$n * $e, [long]$steps).Item1; $this.SetPitch[$s] = $this.Spoken + $a
+            $this.SetTicks[$s] = [Math]::Min($n, 540); $this.SetInside[$s] = $e -gt 0; $this.Sets++
         }
         $this.Ticks = $from + $n; $this.Spoken += $n
         if ($this.Flushed) { $this.RunFrom[[int]($this.Runs % 64)] = $from; $this.Runs++; $this.Flushed = $false }
@@ -102,7 +147,7 @@ class KokoroLiveInput {
         [long] $last = ($this.Ticks + 15) -shr 7
         $last = [Math]::DivRem($last, [long]3).Item1
         $this.Silence(384 * $last + 416)
-        $this.Flushed = $true; $this.Turn++
+        $this.Flushed = $true
     }
 
     # One silent span, for a generator that has waited long: its wait limit then starts again.
@@ -119,6 +164,7 @@ class KokoroLiveInput {
         if ($this.Ticks -gt $keep) {
             $this.Spoken = $this.SpokenAt[[int]($keep % 4096)]
             $this.Ticks = $keep; $this.Touched = $keep -shr 5
+            while ($this.Sets -gt 0 -and $this.SetFrom[[int](($this.Sets - 1) % 256)] -ge $keep) { $this.Sets-- }
         }
         # The coming spans' sound starts 15.5 ticks before their first tick: none of the old speech is in it.
         [long] $heard = [Math]::Max([long]0, 384 * $this.Next - 16)
@@ -127,7 +173,7 @@ class KokoroLiveInput {
             $this.RunTo[$i] = [Math]::Min($this.RunTo[$i], $heard); $this.RunFrom[$i] = [Math]::Min($this.RunFrom[$i], $heard)
         }
         if ($this.Next -gt 0) { $this.Silence($keep + 32) }
-        $this.Flushed = $true; $this.Turn++
+        $this.Flushed = $true
     }
 
     # The end: all speech comes out, then one silent span in the loop and the closing ones. Hand over what Ready() still has
@@ -138,23 +184,50 @@ class KokoroLiveInput {
         $this.Spans = [Math]::Max($this.Next, [long]$this.LoopFirst) + 1 + $this.Closing
     }
 
-    # Whether the next span can go: its field is there and its levels are settled.
+    # Whether the next span can go: its field is there, and with it its levels.
     [bool] Ready() {
         if ($this.Spans -ne 0) { return $this.Next -lt $this.Spans }
-        if ($this.Ticks -lt 384 * $this.Next + 416) { return $false }
-        if ($this.Flushed) { return $true }
-        return $this.SpokenAt[[int]((384 * $this.Next + 384) % 4096)] + 270 -le $this.Spoken
+        return $this.Ticks -ge 384 * $this.Next + 416
     }
 
-    # The pitch that sets the next span's level step e, 0 to 3. Empty before any speech.
-    [float[]] LevelPitch([int] $e) {
-        [long] $centre = 384 * $this.Next + 128 * $e
-        [long] $at = $this.Spoken
-        if ($centre -lt $this.Ticks) { $at = $this.SpokenAt[[int]($centre % 4096)] }
-        [long] $a = [Math]::Max([long]0, $at - 270); [long] $b = [Math]::Min($this.Spoken, $a + 540); $a = [Math]::Max([long]0, $b - 540)
-        [int] $n = [int]($b - $a)
+    # The pitch that makes level set s.
+    [float[]] LevelPitch([long] $s) {
+        [int] $i = [int]($s % 256); [long] $a = $this.SetPitch[$i]; [int] $n = $this.SetTicks[$i]
         [float[]] $out = [float[]]::new($n)
-        for ([int] $i = 0; $i -lt $n; $i++) { $out[$i] = $this.Hertz[[int](($a + $i) % 4096)] }
+        for ([int] $j = 0; $j -lt $n; $j++) { $out[$j] = $this.Hertz[[int](($a + $j) % 4096)] }
+        return $out
+    }
+
+    # The next span's level sets, up to four pairs: the set, and its first tile (3.2 ticks) counted from the span's first. The
+    # first pair is in force from before the span. A stage of the generator lags by up to 8 tiles, so sets that end there count.
+    # Empty before any speech.
+    [long[]] Levels() {
+        [long] $first = 384 * $this.Next; [long[]] $which = [long[]]::new(256); [long[]] $tile = [long[]]::new(256); [int] $count = 0
+        for ([long] $s = [Math]::Max([long]0, $this.Sets - 256); $s -lt $this.Sets; $s++) {
+            [long] $from = $this.SetFrom[[int]($s % 256)] - $first
+            if ($from -ge 384) { break }
+            [long] $at = -8
+            if ($from -gt -25) { $at = [Math]::DivRem(5 * ($from + 32), [long]16).Item1 - 10 }
+            # The one in force at the start, or two within a tile: the later one.
+            if ($count -gt 0 -and $tile[$count - 1] -eq $at) { $count-- }
+            $which[$count] = $s; $tile[$count] = $at; $count++
+        }
+        while ($count -gt 4) {
+            # Too many. Out goes one that ends before the span, else a change inside a piece, else the shortest; the one before it goes on.
+            [int] $gone = 0; [long] $short = 1000
+            if ($tile[1] -gt 0) {
+                for ([int] $e = 1; $e -lt $count; $e++) {
+                    [long] $size = 120 - $tile[$e]
+                    if ($e + 1 -lt $count) { $size = $tile[$e + 1] - $tile[$e] }
+                    if ($this.SetInside[[int]($which[$e] % 256)]) { $size -= 500 }
+                    if ($size -lt $short) { $short = $size; $gone = $e }
+                }
+            }
+            for ([int] $e = $gone; $e + 1 -lt $count; $e++) { $which[$e] = $which[$e + 1]; $tile[$e] = $tile[$e + 1] }
+            $count--
+        }
+        [long[]] $out = [long[]]::new(2 * $count)
+        for ([int] $e = 0; $e -lt $count; $e++) { $out[2 * $e] = $which[$e]; $out[2 * $e + 1] = $tile[$e] }
         return $out
     }
 
@@ -196,14 +269,14 @@ class KokoroLiveInput {
         $this.Next = $k + 1
     }
 
-    # A span's two switch tables: the 256 channels' (tiles of 3.2 ticks), then the 128 channels' (six times finer).
-    static [int[]] Switches([long] $span) {
+    # A span's two switch tables from its Levels(), pair e in bank e: the 256 channels', then the 128 channels' (six times finer).
+    static [int[]] Switches([long[]] $levels) {
         [int[]] $out = [int[]]::new(16)
         for ([int] $e = 0; $e -lt 4; $e++) {
-            [int] $bank = [int]((3 * $span + $e) % 4)
-            [int] $first = 0
-            if ($e -gt 0) { $first = 40 * $e - 20 }
-            $out[2 * $e] = $first; $out[2 * $e + 1] = $bank; $out[2 * $e + 8] = 6 * $first; $out[2 * $e + 9] = $bank
+            [int] $first = 2147483647; [int] $fine = 2147483647
+            if ($e -eq 0) { $first = 0; $fine = 0 } elseif (2 * $e -lt $levels.Length) { $first = [int]$levels[2 * $e + 1]; $fine = 6 * $first }
+            $out[2 * $e] = $first; $out[2 * $e + 8] = $fine
+            if (2 * $e -lt $levels.Length) { $out[2 * $e + 1] = $e; $out[2 * $e + 9] = $e }
         }
         return $out
     }
