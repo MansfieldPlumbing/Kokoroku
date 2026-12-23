@@ -3470,7 +3470,7 @@ class StudentStatement {
 # person, so a title or first name picks between two people who share a spelling, and where nothing does the name keeps its
 # usual reading as InsufficientEvidence. People holds what was established; Forget ends the passage.
 function Open-StudentNames($Frontend) {
-    $people = [Collections.Generic.List[StudentPerson]]::new(); $state = @{ Sentence = -1; Last = $null; Named = @(); Told = $false }; $line = $Frontend.PSObject.Properties['Line'] ? $Frontend.Line : @{ Text = $null; Words = $null; Result = $null; Tokens = $null }
+    $people = [Collections.Generic.List[StudentPerson]]::new(); $state = @{ Sentence = -1; Last = $null; Named = @() }; $line = $Frontend.PSObject.Properties['Line'] ? $Frontend.Line : @{ Text = $null; Words = $null; Result = $null; Tokens = $null }
     $like = [regex]"(?:(?<!\p{L})(?!(?:It|This|That|He|She|They|Which|In|Actually|No)\b)(?<name>\p{Lu}\p{Ll}+)[^.;!?\p{Lu}]{0,30}?)?\b(?:pronounced|spoken|said)\s+(?:(?:exactly|just)\s+)?(?:like|as|the same as|to sound like)\s+(?:the\s+|a\s+|an\s+)?(?:(?:colou?r|word|name|plant|metal)\s+)?[""'\u201C\u2018]?(?<like>\p{L}+)"
     $called = [regex]'\b(?:call(?:ed|s)?|named?|nicknamed)\s+(?:him|her|them)\s+(?<name>\p{Lu}\p{Ll}+)'
     $surname = [regex]'\b(?:[Hh]is|[Hh]er|[Tt]heir|whose)\s+(?:sur|last |family )name\s+(?:was|is)\s+(?<name>\p{Lu}\p{Ll}+)'
@@ -3496,13 +3496,14 @@ function Open-StudentNames($Frontend) {
                 if (!$person) { $person = [StudentPerson]@{ Names = $names; Surname = $name }; $people.Add($person) }
             } else { $person = $state.Last }      # "It was pronounced like reed": the person being spoken of
             if ($person -and $person.Surname -and ($phones = & $sound $m.Groups['like'].Value)) {
-                foreach ($old in $person.Statements) { $old.Replaced = $true }; $state.Last = $person; $state.Told = $true
+                foreach ($old in $person.Statements) { $old.Replaced = $true }; $state.Last = $person
                 $person.Statements += [StudentStatement]@{ Spelling = $person.Surname; Sound = $phones; Like = $m.Groups['like'].Value; Text = $Sentence; Sentence = $state.Sentence; Person = $person }
             }
         }
         $decisions = [Collections.Generic.List[object]]::new(); $result.PSObject.Properties.Add([psnoteproperty]::new('Names', $decisions))
         # Nobody's name has been explained yet, so there is nothing to look a name up in.
-        if (!$state.Told) { return $result }
+        # It is asked of the people themselves, as a story opened from a file brings its own.
+        $told = $false; foreach ($p in $people) { if ($p.Statements.Count) { $told = $true; break } }; if (!$told) { return $result }
         $edits = [Collections.Generic.List[object]]::new(); $phones = [string]$result.KokoroPhones
         for ($i = 0; $i -lt $words.Count; $i++) {
             $text = $words[$i].Text; $bare = $text -creplace "'s$", ''; if ($words[$i].Mark -or ![char]::IsUpper($text[0])) { continue }
@@ -3522,7 +3523,7 @@ function Open-StudentNames($Frontend) {
         }
         if ($edits.Count) { Edit-StudentPhones $result $edits }; $result
     }.GetNewClosure()
-    $forget = { $people.Clear(); $state.Told = $false; $state.Sentence = -1; $state.Last = $null; $state.Near = -2 }.GetNewClosure(); & $forget
+    $forget = { $people.Clear(); $state.Sentence = -1; $state.Last = $null; $state.Near = -2 }.GetNewClosure(); & $forget
     [pscustomobject]@{ Pronounce = [Func[string, object]]$pronounce; People = $people; Forget = $forget; Vocab = $Frontend.Vocab; Styles = $Frontend.Styles; Line = $line }
 }
 
@@ -5460,6 +5461,9 @@ class StudentBreaths {
     # Distinctions StudentDiscovery found by itself, each as it wrote it: facts and what they have to be. They add points as the others do.
     [string[]] $Found = @()
     [double[]] $Adds = @()
+    [int[][]] $Asks = @()     # each of Found read once: which fact, by its place in Facts, ...
+    [string[][]] $Wants = @() # ... and what it has to be
+    static [string[]] $Facts = @('the next word', 'the word two before', 'the ending of the word before', 'the mark after the run', 'words since the same next word')
     [string] $Mark            # what is written after the run being asked about
     [double] $Least           # odds a place needs, unless the run is Long words or more
     [int] $Long = 99
@@ -5483,7 +5487,15 @@ class StudentBreaths {
                 'least' { $this.Least = $numbers[0]; $this.Long = [int]$numbers[1] }
                 'pair' { $this.Pair = $numbers[0] }
                 'bound' { $this.Bound = $numbers[0] }
-                'found' { $this.Found += $part[2]; $this.Adds += $numbers[0] }
+                'found' {
+                    $this.Found += $part[2]; $this.Adds += $numbers[0]
+                    $tests = $part[2].Split('; '); $whichOnes = [int[]]::new($tests.Length); $values = [string[]]::new($tests.Length)
+                    for ($t = 0; $t -lt $tests.Length; $t++) {
+                        $test = $tests[$t]; $cut = $test.IndexOf(' at most '); $most = $cut -ge 0; if (!$most) { $cut = $test.LastIndexOf(' is ') }; $name = $test.Substring(0, $cut); $values[$t] = $test.Substring($cut + ($most ? 9 : 4))
+                        $whichOnes[$t] = [Array]::IndexOf([StudentBreaths]::Facts, $name); if ($whichOnes[$t] -lt 0) { throw "FAIL_BREATH_FACT $name" }
+                    }
+                    $this.Asks += , $whichOnes; $this.Wants += , $values
+                }
                 default { throw "FAIL_BREATH_RULE $line" }
             }
         }
@@ -5503,17 +5515,15 @@ class StudentBreaths {
         return !($j + 1 -lt $to -and ($this.Does($plain[$j + 1]) -or (($this.Can($plain[$j + 1]) -band 2) -and !$this.Words.Small.Contains($plain[$j + 1]))))
     }
     # Whether a distinction it found holds before word i of a run.
-    [bool] Holds([string] $found, [string[]] $plain, [int] $from, [int] $i) {
-        foreach ($test in $found.Split('; ')) {
-            $cut = $test.IndexOf(' at most '); $most = $cut -ge 0; if (!$most) { $cut = $test.LastIndexOf(' is ') }; $name = $test.Substring(0, $cut); $value = $test.Substring($cut + ($most ? 9 : 4))
-            $ok = switch -CaseSensitive ($name) {
-                'the next word' { $plain[$i] -ceq $value }
-                'the word two before' { $i - 2 -ge $from -and $plain[$i - 2] -ceq $value }
-                'the ending of the word before' { $plain[$i - 1].Length -gt $value.Length + 1 -and $plain[$i - 1].EndsWith($value, [StringComparison]::Ordinal) }
-                'the mark after the run' { $this.Mark -ceq $value }
-                'words since the same next word' { $near = $false; for ($k = 1; $k -le [int]$value -and $k -le $i; $k++) { if ($plain[$i - $k] -ceq $plain[$i]) { $near = $true } }; $near }
-                default { throw "FAIL_BREATH_FACT $name" }
-            }
+    [bool] Holds([int] $found, [string[]] $plain, [int] $from, [int] $i) {
+        $tried = $this.Asks[$found]; $want = $this.Wants[$found]
+        for ($t = 0; $t -lt $tried.Length; $t++) {
+            $value = $want[$t]; $fact = $tried[$t]; $ok = $false
+            if ($fact -eq 0) { $ok = $plain[$i] -ceq $value }
+            elseif ($fact -eq 1) { $ok = $i - 2 -ge $from -and $plain[$i - 2] -ceq $value }
+            elseif ($fact -eq 2) { $ok = $plain[$i - 1].Length -gt $value.Length + 1 -and $plain[$i - 1].EndsWith($value, [StringComparison]::Ordinal) }
+            elseif ($fact -eq 3) { $ok = $this.Mark -ceq $value }
+            else { for ($k = 1; $k -le [int]$value -and $k -le $i; $k++) { if ($plain[$i - $k] -ceq $plain[$i]) { $ok = $true; break } } }
             if (!$ok) { return $false }
         }
         return $true
@@ -5522,7 +5532,7 @@ class StudentBreaths {
     [double] Odds([string[]] $plain, [int] $from, [int] $i, [int] $to) {
         $points = $this.Start + $this.Before[[Math]::Min($i - $from, $this.Before.Length) - 1] + $this.After[[Math]::Min($to - $i, $this.After.Length) - 1]; $more = 0.0
         if ($this.Next.TryGetValue($plain[$i], [ref]$more)) { $points += $more }; if ($this.Words.Small.Contains($plain[$i - 1])) { $points += $this.Little }; if ($this.Last.TryGetValue($plain[$i - 1], [ref]$more)) { $points += $more }
-        for ($d = 0; $d -lt $this.Found.Length; $d++) { if ($this.Holds($this.Found[$d], $plain, $from, $i)) { $points += $this.Adds[$d] } }
+        for ($d = 0; $d -lt $this.Found.Length; $d++) { if ($this.Holds($d, $plain, $from, $i)) { $points += $this.Adds[$d] } }
         if ($plain[$i] -ceq 'or' -and $i + 2 -eq $to -and $plain[$i + 1] -cin 'something', 'anything', 'whatever', 'so') { $points -= 3 }
         if ($this.Pair -and $this.Pairs($plain, $from, $i, $to)) { $points += $this.Pair }
         if ($this.Bound -and $this.Kind -and $plain[$i] -ceq 'that' -and $i + 1 -lt $to -and $this.IsThing($plain[$i - 1]) -and $this.Does($plain[$i + 1])) { $points += $this.Bound }
@@ -5530,14 +5540,15 @@ class StudentBreaths {
     }
     [void] Run([string[]] $plain, [int] $from, [int] $to, [System.Collections.Generic.List[StudentCommaChoice]] $made, [StudentReading] $reading, [int] $since) {
         if ($to - $from -lt 4) { return }; $sum = 0.0; $best = -1.0; $place = 0
-        for ($i = $from + 1; $i -lt $to; $i++) { $odds = $this.Odds($plain, $from, $i, $to); if ($reading) { $odds *= [StudentReading]::Air($since + $i - $from) }; $sum += $odds; if ($odds -gt $best) { $best = $odds; $place = $i } }
+        $each = [double[]]::new($to - $from)    # the odds at each place, asked once
+        for ($i = $from + 1; $i -lt $to; $i++) { $odds = $this.Odds($plain, $from, $i, $to); if ($reading) { $odds *= [StudentReading]::Air($since + $i - $from) }; $each[$i - $from] = $odds; $sum += $odds; if ($odds -gt $best) { $best = $odds; $place = $i } }
         $need = $this.Enough
         # A reader does not always breathe at the same length, nor at the best of two good places. Only places nearly as good are drawn from.
         if ($reading) {
             $need *= $reading.Between(0.75, 1.3, $from, 6, 'breath needs'); $good = [System.Collections.Generic.List[int]]::new(); $all = 0.0
-            for ($i = $from + 1; $i -lt $to; $i++) { $odds = $this.Odds($plain, $from, $i, $to) * [StudentReading]::Air($since + $i - $from); if ($odds -ge 0.7 * $best) { $good.Add($i); $all += $odds } }
+            for ($i = $from + 1; $i -lt $to; $i++) { $odds = $each[$i - $from]; if ($odds -ge 0.7 * $best) { $good.Add($i); $all += $odds } }
             if ($sum -ge $need -and $good.Count -gt 1) {
-                $left = $all * $reading.Draw($from, 7); foreach ($i in $good) { $place = $i; $best = $this.Odds($plain, $from, $i, $to) * [StudentReading]::Air($since + $i - $from); $left -= $best; if ($left -lt 0) { break } }
+                $left = $all * $reading.Draw($from, 7); foreach ($i in $good) { $place = $i; $best = $each[$i - $from]; $left -= $best; if ($left -lt 0) { break } }
                 $reading.Notes.Add("$($reading.Sentence).$from breath at $place of $($good -join ' ')")
             }
         }
@@ -5545,7 +5556,7 @@ class StudentBreaths {
         $this.Run($plain, $from, $place, $made, $reading, $since)
         $c = [StudentCommaChoice]::new(); $c.Word = $place - 1; $c.Choice = 'Breathe'; $c.Second = 'Run on'; $c.Margin = [int][Math]::Round(200 * $best - 100); $c.Rules = $this.Digest
         $c.Rest = $this.Rests[[Math]::Min([Math]::Min($place - $from, $to - $place), $this.Rests.Length) - 1]; $c.Hold = $this.Hold; $c.Rule = $this.Next.ContainsKey($plain[$place]) ? "before $($plain[$place])" : 'length'
-        for ($d = 0; $d -lt $this.Found.Length; $d++) { if ($this.Adds[$d] -gt 0 -and $this.Holds($this.Found[$d], $plain, $from, $place)) { $c.Rule += ", $($this.Found[$d])" } }; $made.Add($c)
+        for ($d = 0; $d -lt $this.Found.Length; $d++) { if ($this.Adds[$d] -gt 0 -and $this.Holds($d, $plain, $from, $place)) { $c.Rule += ", $($this.Found[$d])" } }; $made.Add($c)
         $this.Run($plain, $place, $to, $made, $reading, 0)
     }
     [StudentCommaChoice[]] Decide([string[]] $words, [string[]] $gaps) { return $this.Decide($words, $gaps, $null, @()) }
@@ -7546,7 +7557,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
 
     $read = $front.Pronounce.Invoke($Text)
     $lists = $choose.Pronunciation -ceq 'Objects' ? (Use-KokorokuPart $System 'Contexts' { Open-StudentContexts ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'ContextTypes'))) }) : $null
-    $kinds = if ($lists) { Use-KokorokuPart $System 'Kinds' { $lexicon = (Open-StudentPronunciation $package).Pronounce.Method.DeclaringType.Assembly.GetType('Lexicon', $true); [Func[string, int]]{ param($w) if ($w.EndsWith("'s")) { $w = $w.Substring(0, $w.Length - 2) }; $id = $lexicon::Find($w); $id -lt 0 ? 0 : $lexicon::Capabilities($id) -band 7 }.GetNewClosure() } }
+    $kinds = if ($lists) { Use-KokorokuPart $System 'Kinds' { $lexicon = (Open-StudentPronunciation $package).Pronounce.Method.DeclaringType.Assembly.GetType('Lexicon', $true); $known = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal); [Func[string, int]]{ param($w) $can = 0; if ($known.TryGetValue($w, [ref]$can)) { return $can }; $asked = $w; if ($w.EndsWith("'s")) { $w = $w.Substring(0, $w.Length - 2) }; $id = $lexicon::Find($w); $can = $id -lt 0 ? 0 : $lexicon::Capabilities($id) -band 7; if ($known.Count -ge 4096) { $known.Clear() }; $known[$asked] = $can; $can }.GetNewClosure() } }
     $turned = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { $turns = $Reading ? $Reading.Turns : $null; if (!$turns) { $turns = [StudentTurns]::new($lists); $turns.Kind = $kinds; $turns.Reading = $Reading; if ($Reading) { $Reading.Turns = $turns } }; Read-StudentTurns $turns $read })
     $commas = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { Read-StudentCommas (Use-KokorokuPart $System 'Commas' { [StudentCommas]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'CommaRules')), $System.Manifest.Resources.CommaRules.SHA256.Substring(0, 12), $lists) }) $read })
     if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) {
