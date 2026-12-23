@@ -217,6 +217,8 @@ function New-KokoroGenerator60x16RunSteps {
         # The combines of the sections with folded groups as one pipeline over a tile (Kokoro.PlaneCombineContinuous.ps1): the
         # same bytes in about half the packets. Joins whichever rounded build it is named with; off by default.
         [switch]$ContinuousCombine,
+        # The fill's constants are set once per job, by its first branch, in packets. Needs -ContinuousFill; off by default.
+        [switch]$FillSetupOnce,
         # The 128-channel lockstep sections run their matrix work on a thread of its own, with six tiles on the go.
         [switch]$MatrixThread,
         # Backward schedule: the controller contact. Each fill reads the controller value v of its tile's position (one
@@ -292,6 +294,7 @@ function New-KokoroGenerator60x16RunSteps {
         if(-not $PSBoundParameters.ContainsKey('SpinLimitMs')){ $SpinLimitMs=1000 }
     }
     if(($OnePass -or $FoldGroups -or $TallBlocks -or $ContinuousFill -or $MatrixThread -or $Brigade) -and -not $RoundedKernels){ throw 'These options build on -RoundedKernels.' }
+    if($FillSetupOnce -and -not $ContinuousFill){ throw 'Setting the fill up once needs the continuous fill.' }
     if($ContinuousCombine -and -not $FoldGroups){ throw 'The continuous combine needs folded groups.' }
     if($TallBlocks -and (-not $OnePass -or -not $AsyncWeights -or $BatchTiles -ne $HvxThreads -or ($SpanTiles % (2*$BatchTiles)))){ throw 'Tall blocks need one pass, queued weights, a tile per thread elsewhere and spans of whole blocks.' }
     $slowBatch=if($TallBlocks){2*$BatchTiles}else{$BatchTiles}
@@ -3058,7 +3061,7 @@ function New-KokoroGenerator60x16RunSteps {
     $foldHere=$FoldGroups -and $WeightPlanes -eq 1 -and $sectionSchedule -eq 'Backward' -and $sfx -cnotlike '*_c256'
     if($foldHere){ foreach($g in $tileStages){ $foldedTables.Add([pscustomobject]@{Offset=[long]$g.RecordOffset+$tablesAt;Rest=[long]$g.RecordOffset+$ratiosAt+1024;Channels=$Channels}) } }
     $onePassHere=$OnePass -and $WeightPlanes -eq 1 -and $sfx -clike '*_c256'
-    if($ContinuousFill){ if($ControllerContact){ throw 'The continuous fill has no controller input.' }; $bodies.Add(@("body_turns$sfx",@(New-KokoroAdaInSnakeContinuousSteps -OnePass:$onePassHere -Channels $Channels -LabelPrefix "adainsnaketurns$sfx"))) }
+    if($ContinuousFill){ if($ControllerContact){ throw 'The continuous fill has no controller input.' }; $bodies.Add(@("body_turns$sfx",@(New-KokoroAdaInSnakeContinuousSteps -NextLabel $(if($FillSetupOnce){"body_turns${sfx}_next"}) -OnePass:$onePassHere -Channels $Channels -LabelPrefix "adainsnaketurns$sfx"))) }
     else { $bodies.Add(@("body_turns$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -OnePass:$onePassHere -HighPlaneOnly:($RoundedKernels -and $WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurns$sfx" -ControllerContact:$ControllerContact -Pipelined:$RoundedKernels)))) }
     if($AdaInMode -eq 'Constants'){
         $bodies.Add(@("body_constant$sfx",@(New-KokoroAdaInConstantCoefficientsLoopSteps -Channels $Channels -Turns -LabelPrefix "turnsconstant$sfx")))
@@ -3102,7 +3105,7 @@ function New-KokoroGenerator60x16RunSteps {
                     }
                 }
                 $pc=@{Op='add-pc';d=14;i=0}; $lo=@{Op='lo';x=15;i=0}; $hi=@{Op='hi';x=15;i=0}
-                $w.Add($pc); $w.Add($lo); $w.Add($hi); $w.Add(@{Op='add';d=14;s=14;t=15}); $w.Add(@{Op='callr';s=14}); $calls.Add(@{pc=$pc;low=$lo;high=$hi;label=$inner})
+                $w.Add($pc); $w.Add($lo); $w.Add($hi); $w.Add(@{Op='add';d=14;s=14;t=15}); $w.Add(@{Op='callr';s=14}); $calls.Add(@{pc=$pc;low=$lo;high=$hi;label=$(if($b -and $FillSetupOnce -and $inner -clike 'body_turns*'){"${inner}_next"}else{$inner})})
             }
             $w.Add(@{Op='dealloc-return'})
             , @($name,$w.ToArray())
@@ -3130,7 +3133,7 @@ function New-KokoroGenerator60x16RunSteps {
                 , @($name,$w.ToArray()) }
             $bodies.Add((& $leveledFill "body_turns$sfx"))
         }
-        if($sectionSchedule -eq 'Backward'){ if($ContinuousFill){ $bodies.Add(@("body_turns_mirror$sfx",@(New-KokoroAdaInSnakeContinuousSteps -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -MirrorDelta (-$ringBytes)))) } else { $bodies.Add(@("body_turns_mirror$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($RoundedKernels -and $WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -ControllerContact:$ControllerContact -Pipelined:$RoundedKernels -MirrorDelta (-$ringBytes))))) } }
+        if($sectionSchedule -eq 'Backward'){ if($ContinuousFill){ $bodies.Add(@("body_turns_mirror$sfx",@(New-KokoroAdaInSnakeContinuousSteps -NextLabel $(if($FillSetupOnce){"body_turns_mirror${sfx}_next"}) -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -MirrorDelta (-$ringBytes)))) } else { $bodies.Add(@("body_turns_mirror$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -HighPlaneOnly:($RoundedKernels -and $WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurnsmirror$sfx" -ControllerContact:$ControllerContact -Pipelined:$RoundedKernels -MirrorDelta (-$ringBytes))))) } }
         if($ContinuousCombine -and $foldHere){ $bodies.Add(@("body_combine_residual_separate$sfx",@(New-KokoroPlaneCombineContinuousSteps -Mode Residual -Channels $Channels -PlaneStride $planeStride -LabelPrefix "combineresidualseparate$sfx"))) }
         else { $bodies.Add(@("body_combine_residual_separate$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidualseparate$sfx" -SeparateResidual)))) }
         foreach($sharing in @(@('shared',0L),@('branch',$ringBytes))){

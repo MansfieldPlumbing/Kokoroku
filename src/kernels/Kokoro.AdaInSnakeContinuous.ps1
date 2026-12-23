@@ -61,16 +61,20 @@ function Get-KokoroContinuousFillProgram {
     $script:ContinuousFillPrograms[$key]=$result; $result
 }
 function New-KokoroAdaInSnakeContinuousSteps {
-    param([ValidateSet(128,256)][int]$Channels=128,[string]$LabelPrefix='adainsnakecontinuous',[long]$MirrorDelta=0,[switch]$OnePass)
+    param([ValidateSet(128,256)][int]$Channels=128,[string]$LabelPrefix='adainsnakecontinuous',[long]$MirrorDelta=0,[switch]$OnePass,
+        # Pack the constants' setup, and put this label behind it: a call there finds them as the call before left them
+        # (v0 up to the last constant, r7 and r9), so only the first branch of a job sets them.
+        [string]$NextLabel='')
     $program=Get-KokoroContinuousFillProgram -OnePass:$OnePass -Mirror:($MirrorDelta -ne 0)
     $s=[Collections.Generic.List[hashtable]]::new()
     $imm={ param([int]$r,[long]$v) $u=[long]([uint32]($v -band 0xffffffffL)); $s.Add(@{Op='lo';x=$r;i=($u -band 65535)}); $s.Add(@{Op='hi';x=$r;i=($u -shr 16)}) }
     $half={ param([int]$h) [long](($h -band 0xffff) -bor (($h -band 0xffff) -shl 16)) }
     $q14=foreach($k in 1..5){ $f=1.0; for($i=1;$i -le 2*$k-1;$i++){ $f*=$i }; [int][math]::Round([math]::Pow(-1,$k-1)*[math]::Pow([math]::PI/2,2*$k-1)/$f*16384) }
     $value=@{bias=0x80008000L;mask=0xFF00FF00L;one=(& $half 16384);turn=(& $half 10430);round=(& $half 128)}; for($k=0;$k -lt 5;$k++){ $value["h$k"]=& $half $q14[$k] }
-    for($n=0;$n -lt $program.Constants.Count;$n++){ & $imm 13 $value[$program.Constants[$n]]; $s.Add(@{Op='vsplat';d=$n;s=13}) }
+    for($n=0;$n -lt $program.Constants.Count;$n++){ $r=if($NextLabel){@(13,6,14,15)[$n%4]}else{13}; & $imm $r $value[$program.Constants[$n]]; $s.Add(@{Op='vsplat';d=$n;s=$r}) }
     # 22-bit turns: r7 the phase shift, r9 the cosine shift. r8, r10, r11 the block's K, M, S; r12 blocks of 64 left.
     $s.Add(@{Op='imm';d=7;i=6}); $s.Add(@{Op='imm';d=9;i=8})
+    if($NextLabel){ $setup=Group-HexagonPackets $s.ToArray(); $s=[Collections.Generic.List[hashtable]]::new(); foreach($step in $setup){ $s.Add($step) }; $s.Add(@{Op='label';Name=$NextLabel}) }
     if($MirrorDelta){ & $imm 2 $MirrorDelta; $s.Add(@{Op='add';d=2;s=2;t=1}) }
     $s.Add(@{Op='label';Name="${LabelPrefix}_tile"})
     $s.Add(@{Op='addi';d=8;s=3;i=0}); $s.Add(@{Op='addi';d=10;s=3;i=(4*$Channels)}); $s.Add(@{Op='addi';d=11;s=3;i=(8*$Channels)})
