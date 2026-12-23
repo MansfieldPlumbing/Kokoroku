@@ -26,7 +26,7 @@ $payloads=[Collections.Generic.List[object]]::new(); $abi=[pscustomobject]@{NewS
 $raw=[IO.File]::ReadAllBytes($Scales); $scale=[double[]]::new(512); [Buffer]::BlockCopy($raw,0,$scale,0,4096)
 $type=[Reflection.Assembly]::LoadFile((Resolve-Path -LiteralPath $Assembly).Path).GetType('KokoroLiveInput',$true)
 $stand=@{Ring=$ring;Type=$type;SpanMs=$SpanMs;Base=[IntPtr]::Zero}
-$live=Open-KokoroLive @{Abi=$abi;Native=[IntPtr]::Zero;Invoke=$stand;Handle=0;Weights=[byte[]]::new(4);Tables=[IO.File]::ReadAllBytes($Tables);Payloads=$payloads;Ring=$ring;InputType=$type;System=$systemScript;Composition='Preferred';Scales=$scale;Workers=$Workers;CallScript=$standIn;State=[initialsessionstate]::CreateDefault2()}
+$live=Open-KokoroLive @{Abi=$abi;Native=[IntPtr]::Zero;Invoke=$stand;Handle=0;Weights=[byte[]]::new(4);Tables=[IO.File]::ReadAllBytes($Tables);Payloads=$payloads;Ring=$ring;InputType=$type;System=$systemScript;Composition='Preferred';Scales=$scale;Workers=$Workers;CallScript=$standIn;IdleMs=400;State=[initialsessionstate]::CreateDefault2()}
 $stand.Base=$live.Base
 $text='The kettle was already warm.','Nobody had touched it since morning, so she stood by the window and tried to remember who else had a key.','Yes.','It took the better part of an hour to find the drawer, and when it opened there was only a folded map, two pencils, and a note that said, "Not here."','Try the shed.'
 $want={param([string[]]$lines) $all=[Collections.Generic.List[int16]]::new(); foreach($l in $lines){ foreach($h in (Invoke-KokorokuStages $live.Kokoroku $l).F0){ $v=[int16](([int][Math]::Round([double]$h*65536) -shr 10) -band 32767); for($i=0;$i -lt 300;$i++){ $all.Add($v) } } }; ,$all.ToArray() }
@@ -40,7 +40,8 @@ try{
     if($Part -ceq 'Talk'){
         # A line, a pause, a line; then a line interrupted while it is being said, and the answer to it; then the stop.
         $a=& $want $text[0]; $b=& $want $text[2]; $c=& $want $text[4]; Start-KokoroLive $live; Add-KokoroLiveText $live $text[0]; Wait-KokoroLive $live; "First sound after $([int]$live.FirstAt) ms"; & $same (& $got) $a 'First line'
-        [Threading.Thread]::Sleep(700); Add-KokoroLiveText $live $text[2]; Wait-KokoroLive $live; & $same (& $got) ([int16[]]($a+$b)) 'After a pause'
+        # The app's loop goes on through the pause; the stand-in asks for a sign of life every 400 ms here.
+        $w=[Diagnostics.Stopwatch]::StartNew(); while($w.ElapsedMilliseconds -lt 1500){ $null=Step-KokoroLive $live; [Threading.Thread]::Sleep(1) }; if($live.IdleSpans -lt 2){ throw 'No silent spans in the pause.' }; & $same (& $got) $a 'Silence during the pause'; Add-KokoroLiveText $live $text[2]; Wait-KokoroLive $live; & $same (& $got) ([int16[]]($a+$b)) 'After a pause'
         Add-KokoroLiveText $live $text[3]; while($live.Samples -le $a.Length+$b.Length){ if(-not (Step-KokoroLive $live)){ [Threading.Thread]::Sleep(0) } }; $said=$live.Samples; $prefix=[int16[]](& $got)
         $w=[Diagnostics.Stopwatch]::StartNew(); Clear-KokoroLive $live; Add-KokoroLiveText $live $text[4]; Wait-KokoroLive $live; "Answer after an interruption in $([int]$w.Elapsed.TotalMilliseconds) ms"; & $same (& $got) ([int16[]]($prefix+$c)) 'After an interruption'
         $w.Restart(); Wait-KokoroLive $live -Stop; "Stopped in $([int]$w.Elapsed.TotalMilliseconds) ms, $($live.Feed.Spans) spans" }
