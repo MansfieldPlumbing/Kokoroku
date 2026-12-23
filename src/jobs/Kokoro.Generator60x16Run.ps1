@@ -268,6 +268,9 @@ function New-KokoroGenerator60x16RunSteps {
         [switch]$LevelBanks,
         # In looped spans the tail joins the 128-channel section's free-running region: two more stages per tile, in VTCM.
         [switch]$JoinedTail,
+        # The matrix lock changes hands through compute_resource_hmx_lock and _unlock with the wrapper's context, not raw QuRT
+        # traps, which are checked only on V73 and V75. The context is at byte 60 of the pool's words 512 to 575.
+        [switch]$MatrixLockApi,
         # The PCM goes out through the ring too: span k's tail writes its PCM to PCM slot k mod InputRing (in the input
         # buffer, after the input slots) instead of the output, and waits before span k until the consumer has taken
         # span k - InputRing (mailbox byte 4, the host's line: consumed span count).
@@ -1039,6 +1042,7 @@ function New-KokoroGenerator60x16RunSteps {
     $poolStart={
         if($HvxThreads -eq 1){return}
         & $ptr 4 25 $poolOffset; $s.Add(@{Op='vxor';d=0;s=0;t=0}); for($k=0;$k -lt 8;$k++){$s.Add(@{Op='vstore';s=4;t=0;Offset=(128*$k)})}
+        if($MatrixLockApi){ & $ptr 6 25 ($poolOffset+512); $s.Add(@{Op='store';s=6;t=17;Offset=60}) }  # r17 is still the wrapper's
         & $ptr 6 25 $poolOffset; & $imm 0 0x4C4F4F50L; $s.Add(@{Op='store';s=6;t=0;Offset=8}); & $imm 0 $HvxThreads; $s.Add(@{Op='store';s=6;t=0;Offset=12})
         for($k=1;$k -lt $HvxThreads;$k++){
             & $ptr 6 25 ($poolOffset+64*$k); & $ptr 0 25 $poolOffset; $s.Add(@{Op='store';s=6;t=0;Offset=32})
@@ -1542,8 +1546,12 @@ function New-KokoroGenerator60x16RunSteps {
         & $imm 9 (19200L*$SpinLimitMs); $s.Add(@{Op='gtu';d=0;s=9;t=6}); $s.Add(@{Op='jump-p';u=0;Label=$time})
         & $imm 9 ($kind+16*$k+$(if($spinExit){256*$st}else{0})); $s.Add(@{Op='store';s=8;t=9;Offset=0}); & $spinLeave
         $s.Add(@{Op='label';Name=$time}) } }
+    # Every site has a frame and keeps nothing in caller-saved registers over the lock, so a call may take the trap's place.
+    # compute_resource_hmx_lock may wait inside: the holder never waits for anything, so that ends. 0 in r0 is held.
+    $matrixCall={param([string]$import) & $ptr 14 25 ($poolOffset+512); $s.Add(@{Op='load';d=0;s=14;Offset=60}); $s.Add(@{Op='got-call';Import=$import;d=14})}
+    $matrixTry={ if($MatrixLockApi){ & $matrixCall 'compute_resource_hmx_lock' } else { $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x1d}) } }
     $matrixLock={ $again=& $label; $held=& $label
-        $tryLock={ $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x1d})
+        $tryLock={ & $matrixTry
             $s.Add(@{Op='imm';d=1;i=0}); $s.Add(@{Op='eq';d=0;s=0;t=1}); $s.Add(@{Op='jump-p';u=0;Label=$held}) }
         if($SpinLimitMs){ & $tryLock; & $spinStart }
         $s.Add(@{Op='label';Name=$again})
@@ -1551,7 +1559,7 @@ function New-KokoroGenerator60x16RunSteps {
         else { & $tryLock; $s.Add(@{Op='pause';i=$poolPause}) }
         & $jump $again
         $s.Add(@{Op='label';Name=$held}) }
-    $matrixUnlock={ $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=5;i=1}); $s.Add(@{Op='trap0';i=0x1d}) }
+    $matrixUnlock={ if($MatrixLockApi){ & $matrixCall 'compute_resource_hmx_unlock'; return }; $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=5;i=1}); $s.Add(@{Op='trap0';i=0x1d}) }
     # Register r <- 6 block + add: a thread's progress count after a stage (block constant, or r17 at run time).
     $progressValue={param([int]$r,$block,[int]$add)
         if($null -ne $block){ & $imm $r (6L*$block+$add); return }
@@ -3041,7 +3049,7 @@ function New-KokoroGenerator60x16RunSteps {
         $s.Add(@{Op='label';Name='spin_failed'}); $s.Add(@{Op='dmwait';d=0})
         if($DocumentStream){$s.Add(@{Op='load';d=23;s=29;Offset=60})}
         & $poolStop
-        $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x1d})
+        & $matrixTry
         $s.Add(@{Op='hwticks';d=0}); $s.Add(@{Op='store-d';s=23;t=26;Offset=0}); $s.Add(@{Op='store-d';s=23;t=0;Offset=8})
         & $ptr 8 25 ($poolOffset+512); $s.Add(@{Op='load';d=9;s=8;Offset=0}); & $imm 0 0x53500000L; $s.Add(@{Op='add';d=0;s=0;t=9})
         $s.Add(@{Op='store';s=23;t=0;Offset=44})

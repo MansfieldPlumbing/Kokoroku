@@ -4,7 +4,7 @@
 # Writes the library, folded-tables.json and live-layout.json, which has what the producer needs.
 param([Parameter(Mandatory)][string]$OutputDirectory,[Parameter(Mandatory)][string]$Work,[ValidateSet(2,4,8,16)][int]$Slots=4,[ValidateRange(-1,2)][int]$Part=-1,[switch]$MergeOnly,
     # Generator options that the sound does not change with, not yet in the default build.
-    [switch]$ContinuousCombine,[switch]$FillSetupOnce,[switch]$JoinedTail)
+    [switch]$ContinuousCombine,[switch]$FillSetupOnce,[switch]$JoinedTail,[switch]$MatrixLockApi)
 $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnostics.Stopwatch]::StartNew()
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'
 . (Join-Path $root 'Invoke-HexagonDevelopment.ps1')
@@ -12,7 +12,7 @@ $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnosti
 $options=@{Frames=169561;BatchTiles=4;HvxThreads=4;AdaInMode='Constants';Tail=$true;Front=$true;Whole=$true;Source=$true;Schedule='Backward';SpanTiles=120
     SeededNoise=$true;WeightPlanes=1;ResidentSourceChannels=@(128,256);AsyncWeights=$true;HostCoefficients=$true;VectorPackets=$true;PowerVotes=@('HvxPower','CoreMax','HmxPower')
     SpanSource=$true;WorkspaceWindows=$true;SpinLimitMs=1000;InputRing=$Slots;InputRingMailbox=$true;PcmRing=$true;InputRingOnly=$true;LevelBanks=$true;StreamSeeds=$true;InputRingWaitMs=60000;SpanClock=$true}
-$extra=@('ContinuousCombine','FillSetupOnce','JoinedTail' | Where-Object { $PSBoundParameters[$_] }); foreach($name in $extra){ $options[$name]=$true }
+$extra=@('ContinuousCombine','FillSetupOnce','JoinedTail','MatrixLockApi' | Where-Object { $PSBoundParameters[$_] }); foreach($name in $extra){ $options[$name]=$true }
 $plain=[Text.Json.JsonSerializerOptions]::new()
 if($Part -ge 0){
     $o=$options.Clone(); $o.Frames+=23040*$Part; $o.SpanEndFromProducer=$true; $o.KeepRingTags=$true
