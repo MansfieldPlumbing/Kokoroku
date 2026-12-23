@@ -6,6 +6,8 @@
 
 **208× real time for the generator alone** (December 22, commit `a0b2c27`): 35.325 seconds of speech (847,800 samples) in one DSP call in 169.4 ms, and one window (11.775 s) in 58.9 ms, with the PCM unchanged. The builds before it took 180.2 ms (196×, `798a484`) and 198.5 and 199.3 ms (178×, median of 5 runs each, `AA80928E…`). Without the thread plan that build takes 211.9 and 212.3 ms (167×, `420869B6…`), and at full precision 339.3 ms (104×, `F13B0C72…`). These figures leave out the front end and the restarts between passages, which is why end to end is lower.
 
+The ready-made generator in `assets/` is this generator, built with the document stream.
+
 **124.15× peak, 122.82× sustained on Alice** (December 21): the experimental document stream rendered the 64-passage first chapter of *Alice's Adventures in Wonderland* (661.600 seconds of speech) in 5.329 and 5.444 seconds across two warm runs with `-Workers 5`, using one DSP invocation per run. All three passes, including the cold pass, produced identical PCM SHA-256 hashes. The earlier 571.425-second fixture reached 118.2× peak. [Generator study](docs/results/generator-150x-study-sm8550-20261221.md).
 
 ## Build it and hear it
@@ -91,7 +93,7 @@ The next research objective is independent procedural acoustic generation withou
 A study toward a faster generator, with the shipping generator unchanged. Every candidate is an isolated patch under
 `tools/experiments/generator-throughput-20261119/` and must give the approved PCM byte for byte. On SM8550 the
 generator region went from about 91 ms to **86.5–87.8 ms** for 11.775 s of speech, **134–136x real time**
-(against 107x for the November 19 candidate and 128x for today's generator), across three emitter changes that stack.
+(against 107x for the November 19 candidate and 128x for the default generator of that date), across three emitter changes that stack.
 Before document streaming, on a whole 571 s chapter, end to end from text, that is 74.1x against 70.3x with identical PCM:
 
 | Change | What it does |
