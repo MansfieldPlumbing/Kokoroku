@@ -1676,7 +1676,10 @@ function New-KokoroGenerator60x16RunSteps {
             $end=$j; while($end -lt $j1 -and -not (& $edgeStep $end)){ $end++ }
             $loopEnd=$j+$period*[int][math]::Floor(($end-$j)/$period)
             if($pull -and $pullThread -ge 0 -and $end-$j -ge 2){
-                & $imm 17 $j; & $imm 16 $end; $outerRepeat=$dmaRepeat; $dmaRepeat=$outerRepeat*[long]($end-$j)
+                # With the ring mailbox the end follows from the first step: r17 then holds the only word here that depends on
+                # the length, a plain immediate pair the stream's end can rewrite per span.
+                & $imm 17 $j; if($InputRingMailbox){ $s.Add(@{Op='addi';d=16;s=17;i=($end-$j)}) } else { & $imm 16 $end }
+                $outerRepeat=$dmaRepeat; $dmaRepeat=$outerRepeat*[long]($end-$j)
                 & $pullRegion $pullThread $(if($ValidPcmSpans){$halo}else{-1}); $dmaRepeat=$outerRepeat
                 # A region cut short by the valid PCM ends where the loop below would have left: every hand takes this exit.
                 if($ValidPcmSpans){ & $checkExtent $rangeDone (-$halo*$samplesPerTile) ($batch*$samplesPerTile) }
