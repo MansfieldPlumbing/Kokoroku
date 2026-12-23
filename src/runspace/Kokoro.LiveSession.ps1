@@ -17,14 +17,14 @@ function Open-KokoroLive($Session) {
     $live.State = $state; $ready = [Threading.CountdownEvent]::new($Session.Workers)
     $live.Crew = @(for ($i = 0; $i -lt $Session.Workers; $i++) {
         $shell = [powershell]::Create(); $space = [runspacefactory]::CreateRunspace($state); $space.Open(); $shell.Runspace = $space
-        $null = $shell.AddScript({ param($Script, $Composition, $Jobs, $Ready)
+        $null = $shell.AddScript({ param($Script, $Composition, $Jobs, $Ready, $Heights)
             $ErrorActionPreference = 'Stop'
-            try { . $Script; $system = Open-Kokoroku $Script '' $Composition; $null = Invoke-KokorokuStages $system 'Yes.' } finally { $null = $Ready.Signal() }
+            try { . $Script; $system = Open-Kokoroku $Script '' $Composition; $voices = @{}; if ($Heights) { foreach ($name in $Heights.Keys) { $system.Manifest.VoicePacks.Height[$name] = [double]$Heights[$name] } }; $null = Invoke-KokorokuStages $system 'Yes.' } finally { $null = $Ready.Signal() }
             foreach ($job in $Jobs.GetConsumingEnumerable()) {
                 $watch = [Diagnostics.Stopwatch]::StartNew()
-                try { $made = Invoke-KokorokuStages $system $job.Text; $job.Field = $made.Field; $job.F0 = $made.F0; $job.Style = $made.Style } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" }
+                try { $one = $system; if ($job.Voice) { if (!$voices.ContainsKey($job.Voice)) { $voices[$job.Voice] = Select-Kokoroku $system @{ Voice = $job.Voice } }; $one = $voices[$job.Voice] }; $made = Invoke-KokorokuStages $one $job.Text; $job.Field = $made.Field; $job.F0 = $made.F0; $job.Style = $made.Style } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" }
                 $job.Ms = $watch.Elapsed.TotalMilliseconds; $job.Done = $true
-            } }).AddArgument($Session.System).AddArgument($Session.Composition).AddArgument($live.Jobs).AddArgument($ready)
+            } }).AddArgument($Session.System).AddArgument($Session.Composition).AddArgument($live.Jobs).AddArgument($ready).AddArgument($Session.Heights)
         [pscustomobject]@{ Shell = $shell; Space = $space; Working = $shell.BeginInvoke() } })
     $live.Kokoroku = Open-Kokoroku $Session.System '' $Session.Composition
     $live.Style = Open-KokorokuGeneratorStyle $live.Kokoroku $Session.Tables
@@ -51,8 +51,9 @@ function Start-KokoroLive($Live, [long] $Origin = 0) {
     $Live.Calling = $Live.Call.BeginInvoke()
 }
 
-# Text to say next, a passage at a time. Returns at once.
-function Add-KokoroLiveText($Live, [string[]] $Text) { foreach ($one in $Text) { $job = [hashtable]::Synchronized(@{ Text = $one; Done = $false; Error = $null }); $Live.Waiting.Enqueue($job); $Live.Jobs.Add($job) } }
+# Text to say next, a passage at a time. Returns at once. -Voice: a name from the manifest's Voices (its pack beside the
+# system); without it, the composition's own. The voice can change from one passage to the next; the levels follow.
+function Add-KokoroLiveText($Live, [string[]] $Text, [string] $Voice) { foreach ($one in $Text) { $job = [hashtable]::Synchronized(@{ Text = $one; Voice = $Voice; Done = $false; Error = $null }); $Live.Waiting.Enqueue($job); $Live.Jobs.Add($job) } }
 
 # The next span into its slot, with the four level sets it may use.
 function Send-KokoroLiveSpan($Live) {
