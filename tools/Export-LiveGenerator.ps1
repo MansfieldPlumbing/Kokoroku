@@ -9,7 +9,7 @@ $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnosti
 . (Join-Path $root 'src/jobs/Kokoro.Generator60x16Run.ps1')
 $options=@{Frames=169561;BatchTiles=4;HvxThreads=4;AdaInMode='Constants';Tail=$true;Front=$true;Whole=$true;Source=$true;Schedule='Backward';SpanTiles=120
     SeededNoise=$true;WeightPlanes=1;ResidentSourceChannels=@(128,256);AsyncWeights=$true;HostCoefficients=$true;VectorPackets=$true;PowerVotes=@('HvxPower','CoreMax','HmxPower')
-    SpanSource=$true;WorkspaceWindows=$true;SpinLimitMs=1000;InputRing=$Slots;InputRingMailbox=$true;PcmRing=$true;InputRingOnly=$true;LevelBanks=$true;StreamSeeds=$true;InputRingWaitMs=60000}
+    SpanSource=$true;WorkspaceWindows=$true;SpinLimitMs=1000;InputRing=$Slots;InputRingMailbox=$true;PcmRing=$true;InputRingOnly=$true;LevelBanks=$true;StreamSeeds=$true;InputRingWaitMs=60000;SpanClock=$true}
 $plain=[Text.Json.JsonSerializerOptions]::new()
 if($Part -ge 0){
     $o=$options.Clone(); $o.Frames+=23040*$Part; $o.SpanEndFromProducer=$true; $o.KeepRingTags=$true

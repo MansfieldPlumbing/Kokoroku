@@ -1,7 +1,7 @@
 # The live generator's input on this PC, with random speech-like ticks and no phone or model. The same speech cut in many ways
 # has to give the same slots and speech samples to the last byte, equal to ones worked out plainly, and each piece its own levels.
 # Also: gaps, interruptions, ending, and positions past 32 bits. Pass -Assembly (the class compiled by PSC); one -Part per process.
-param([Parameter(Mandatory)][string]$Assembly,[ValidateSet('Cuts','Gaps','Far')][string[]]$Part=@('Cuts','Gaps','Far'))
+param([Parameter(Mandatory)][string]$Assembly,[ValidateSet('Cuts','Parts','Gaps','Far')][string[]]$Part=@('Cuts','Parts','Gaps','Far'))
 $ErrorActionPreference='Stop'
 $type=[Reflection.Assembly]::LoadFile((Resolve-Path -LiteralPath $Assembly).Path).GetType('KokoroLiveInput',$true)
 $random=[Random]::new(20261223); $scales=[double[]]::new(512); for($c=0;$c -lt 512;$c++){ $scales[$c]=0.0001+$random.NextDouble()/8000 }
@@ -29,7 +29,7 @@ if('Cuts' -in $Part){ foreach($total in 1,53,369,370,541,1700,2943){
     for($cut=0;$cut -lt 3;$cut++){
         $feed=& $new; $log=[Collections.Generic.List[string]]::new(); $box=@{Samples=0L;Pieces=[Collections.Generic.List[object]]::new();Tight=$cut -eq 1}; $at=0
         if(-not $cut){ $box.Check={param($k) $tile=[Math]::Max(0,12*$k-1); $frame=$k ? 384*$k+16 : 0
-            foreach($c in $live){ for($t=32*$tile;$t -lt 32*($tile+14);$t+=3){ $o=$t-32*$tile; $o=($o -shr 5)*32768+($c -shr 5)*2048+4*($c%32)+64*(($t%32) -band 30)+2*($t%2)
+            foreach($c in $live){ for($t=32*$tile;$t -lt 32*($tile+($k ? 14 : 13));$t+=3){ $o=$t-32*$tile; $o=($o -shr 5)*32768+($c -shr 5)*2048+4*($c%32)+64*(($t%32) -band 30)+2*($t%2)
                 $want=$t -lt $total ? 32768+[Math]::Clamp([int][Math]::Round([double]$one.Field[$c][$t]/$scales[$c]),-32767,32767) : 32768; if([BitConverter]::ToUInt16($slot,$o) -ne $want){ throw "Field at tick $t channel $c of $total." } } }
             for($i=0;$i -lt 416;$i++){ $want=$i -lt ($k ? 388 : 404) -and $frame+$i -lt $total ? [int][Math]::Round([double]$one.Hertz[$frame+$i]*65536) : 0; if([BitConverter]::ToInt32($slot,458752+4*$i) -ne $want){ throw "Pitch at $($frame+$i) of $total." } } } }
         while($at -lt $total){ $n=[Math]::Min($total-$at,$(switch($cut){0{942}1{$random.Next(1,90)}2{$random.Next(1,943)}})); $box.Pieces.Add([pscustomobject]@{From=$feed.Ticks;Ticks=$n;Hertz=[float[]]$one.Hertz[$at..($at+$n-1)]}); & $say $feed $one $at $n; $at+=$n; & $take $feed $log $box }
@@ -38,6 +38,23 @@ if('Cuts' -in $Part){ foreach($total in 1,53,369,370,541,1700,2943){
         $feed.End(); if($feed.Spans -ne [Math]::Max($sound,2)+3){ throw "End mark $($feed.Spans) after $sound spans." }; & $take $feed $log $box; if($log.Count -ne $feed.Spans){ throw 'The end was not reached.' }
         $digest=$log -join ' '; $first ??= $digest; if($digest -cne $first){ throw "Cut $cut of $total ticks changed the generator's input." } }
     "Ticks=$total Spans=$sound+$($log.Count-$sound) the same for 3 cuts, and right" } }
+if('Parts' -in $Part){
+    $drain={param($feed,$log) while($feed.Ready()){ $levels=[long[]]$feed.Levels(); $log.Add([string]::Join(',',$levels)); for($e=0;$e -lt $levels.Length;$e+=2){ $log.Add([string]::Join(',',[float[]]$feed.LevelPitch($levels[$e]))) }; $feed.Take($slot); $log.Add([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($slot))) } }
+    # A piece laid down in parts, its first span handed over before the rest is there, is the same as the piece whole.
+    foreach($n in 385,420,541,942){ foreach($before in 0,37,300){ $lead=& $speech ([Math]::Max(1,$before)); $one=& $speech $n; $digest=@(); $early=0
+        foreach($split in 0,1,2){ $feed=& $new; $log=[Collections.Generic.List[string]]::new(); $box=@{Samples=0L}
+            if($before){ & $say $feed $lead 0 $before; if($before -eq 300){ $feed.Flush(); & $take $feed $log $box } }
+            $flat=[float[]]::new(512*$n); foreach($c in $live){ [Array]::Copy([float[]]$one.Field[$c],0,$flat,$c*$n,$n) }; $cells=$type::Round($flat,$scales); $sets=$feed.Sets
+            $feed.Plan($one.Hertz); $all=$feed.Sets-$sets; $cutAt=@{0=@();1=@($feed.Lead());2=@(100,250,$feed.Lead())}[$split]; $from=0
+            foreach($to in @($cutAt)+$n){ if($to -le $from -or $to -gt $n){ continue }; $m=$to-$from; $some=[uint16[]]::new(512*$m); for($b=0;$b -lt 16;$b++){ [Array]::Copy($cells,32*($b*$n+$from),$some,32*$b*$m,32*$m) }
+                $feed.LayPart($some,$one.Hertz,$from); if($feed.Sets-$sets -ne $all){ throw 'A part made levels.' }; $from=$to
+                if($split -eq 1 -and $to -lt $n){ if(-not $feed.Ready()){ throw 'The lead is too short.' }; $early++; $denied=$false; try{ $feed.Flush() }catch{ $denied=$true }; if(-not $denied){ throw 'Flushed inside a piece.' } }
+                & $drain $feed $log }
+            $feed.Flush(); & $drain $feed $log; $digest+=$log -join ' ' }
+        if($digest[1] -cne $digest[0] -or $digest[2] -cne $digest[0]){ throw "$n ticks after $before sound different in parts." }
+        # Interrupted between two parts: the rest is forgotten, its levels too.
+        $feed=& $new; $long=$one.Hertz.Length -gt 416 ? $one.Hertz : [float[]]::new(500); $feed.Plan($long); $feed.LayPart([uint16[]]::new(512*416),$long,0); $feed.Take($slot); $feed.Drop(); if($feed.Rest -or $feed.Ready() -or $feed.Sets -gt 1 -and $feed.SetFrom[$feed.Sets-1] -ge $feed.Ticks){ throw 'Something of a dropped piece stayed.' }; & $say $feed $one 0 $n; $feed.Flush() } }
+    'In parts and whole: the same slots and levels, and nothing left of a dropped rest' }
 if('Gaps' -in $Part){
     $feed=& $new; $log=[Collections.Generic.List[string]]::new(); $box=@{Samples=0L}; $sum=0
     foreach($n in 40,400,942,7,370){ $one=& $speech $n; & $say $feed $one 0 $n; & $take $feed $log $box; $feed.Flush(); & $take $feed $log $box; $sum+=$n

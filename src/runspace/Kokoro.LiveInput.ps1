@@ -14,6 +14,7 @@ class KokoroLiveInput {
     [long] $Next                        # the next span to hand over
     [long] $Spans                       # the end mark once the run ends, else 0
     [long] $Origin                      # spans this run is taken to have had before its first: only for testing long runs
+    [int] $Rest                         # ticks still to come of a piece laid down in parts
     [bool] $Flushed                     # everything laid down can go
     [int] $LoopFirst                    # the first span of the generator's loop
     [int] $Closing                      # spans it runs after the loop
@@ -102,9 +103,28 @@ class KokoroLiveInput {
 
     # The next speech: a field as Round leaves it, and its pitch in Hz.
     [void] Lay([uint16[]] $cells, [float[]] $speech) {
-        [int] $n = $speech.Length
+        if ($cells.Length -ne 512 * $speech.Length) { throw [ArgumentException]::new('Invalid piece of field.') }
+        $this.Plan($speech)
+        $this.LayPart($cells, $speech, 0)
+    }
+
+    # How many ticks of a new piece make the next span ready, for a front end that can finish its beginning first.
+    [int] Lead() { return [int][Math]::Max([long]0, 384 * $this.Next + 416 - $this.Ticks) }
+
+    # The next speech in parts. Plan first, with the pitch of the whole piece: its level sets are there from then on, before any of
+    # its field. Then the field from tick $offset on, part after part, always with that pitch. It sounds as the piece does whole.
+    [void] Plan([float[]] $speech) {
         if ($this.Spans -ne 0) { throw [InvalidOperationException]::new('The run has ended.') }
-        if ($n -lt 1 -or $cells.Length -ne 512 * $n) { throw [ArgumentException]::new('Invalid piece of field.') }
+        if ($speech.Length -lt 1) { throw [ArgumentException]::new('A piece without speech.') }
+        if ($this.Rest -ne 0) { throw [InvalidOperationException]::new('The rest of a piece is still to come.') }
+        $this.Rest = $speech.Length
+        $this.Level($this.Ticks, $speech)
+    }
+    [void] LayPart([uint16[]] $cells, [float[]] $speech, [int] $offset) {
+        [int] $n = $cells.Length -shr 9; [int] $length = $speech.Length
+        if ($this.Spans -ne 0) { throw [InvalidOperationException]::new('The run has ended.') }
+        if ($n -lt 1 -or $cells.Length -ne 512 * $n -or $offset -lt 0 -or $offset + $n -gt $length) { throw [ArgumentException]::new('Invalid piece of field.') }
+        if ($this.Rest -ne $length - $offset) { throw [InvalidOperationException]::new('The parts of a piece follow each other.') }
         if (-not $this.Fits($n)) { throw [InvalidOperationException]::new('No room: hand over a span first.') }
         [long] $from = $this.Ticks
         $this.Blank(($from + $n + 31) -shr 5)
@@ -120,10 +140,18 @@ class KokoroLiveInput {
         }
         for ([int] $i = 0; $i -lt $n; $i++) {
             [int] $p = [int](($from + $i) % 4096)
-            $this.Pitch[$p] = [int][Math]::Round([double]$speech[$i] * 65536.0); $this.SpokenAt[$p] = $this.Spoken + $i
-            $this.Hertz[[int](($this.Spoken + $i) % 4096)] = $speech[$i]
+            $this.Pitch[$p] = [int][Math]::Round([double]$speech[$offset + $i] * 65536.0); $this.SpokenAt[$p] = $this.Spoken + $i
         }
-        # Its level sets. Steps whose window is the same share one.
+        $this.Rest = $length - $offset - $n
+        $this.Ticks = $from + $n; $this.Spoken += $n
+        if ($this.Flushed) { $this.RunFrom[[int]($this.Runs % 64)] = $from; $this.Runs++; $this.Flushed = $false }
+        $this.RunTo[[int](($this.Runs - 1) % 64)] = $this.Ticks
+    }
+
+    # A new piece's level sets, from its whole pitch. Steps whose window is the same share one.
+    hidden [void] Level([long] $from, [float[]] $speech) {
+        [int] $n = $speech.Length
+        for ([int] $i = 0; $i -lt $n; $i++) { $this.Hertz[[int](($this.Spoken + $i) % 4096)] = $speech[$i] }
         [int] $steps = 1; [long] $window = -1
         if ($n -gt 540) { $steps = $n -shr 7 }
         for ([int] $e = 0; $e -lt $steps; $e++) {
@@ -134,15 +162,13 @@ class KokoroLiveInput {
             $this.SetFrom[$s] = $from + [Math]::DivRem([long]$n * $e, [long]$steps).Item1; $this.SetPitch[$s] = $this.Spoken + $a
             $this.SetTicks[$s] = [Math]::Min($n, 540); $this.SetInside[$s] = $e -gt 0; $this.Sets++
         }
-        $this.Ticks = $from + $n; $this.Spoken += $n
-        if ($this.Flushed) { $this.RunFrom[[int]($this.Runs % 64)] = $from; $this.Runs++; $this.Flushed = $false }
-        $this.RunTo[[int](($this.Runs - 1) % 64)] = $this.Ticks
     }
 
     # Nothing more is at hand: fills up with silence, so that all speech so far comes out. The speech to come starts in the
     # next span, after at least 31 silent ticks, and the player leaves the filling out.
     [void] Flush() {
         if ($this.Flushed) { return }
+        if ($this.Rest -ne 0) { throw [InvalidOperationException]::new('The rest of a piece is still to come.') }
         # The last span with speech in it: its samples end 29 PCM tiles, 15.5 ticks, before the next span's first tick.
         [long] $last = ($this.Ticks + 15) -shr 7
         $last = [Math]::DivRem($last, [long]3).Item1
@@ -164,8 +190,10 @@ class KokoroLiveInput {
         if ($this.Ticks -gt $keep) {
             $this.Spoken = $this.SpokenAt[[int]($keep % 4096)]
             $this.Ticks = $keep; $this.Touched = $keep -shr 5
-            while ($this.Sets -gt 0 -and $this.SetFrom[[int](($this.Sets - 1) % 256)] -ge $keep) { $this.Sets-- }
         }
+        # With it the levels of speech that will not come.
+        while ($this.Sets -gt 0 -and $this.SetFrom[[int](($this.Sets - 1) % 256)] -ge $this.Ticks) { $this.Sets-- }
+        $this.Rest = 0
         # The coming spans' sound starts 15.5 ticks before their first tick: none of the old speech is in it.
         [long] $heard = [Math]::Max([long]0, 384 * $this.Next - 16)
         for ([long] $r = [Math]::Max([long]0, $this.Runs - 64); $r -lt $this.Runs; $r++) {
@@ -257,6 +285,8 @@ class KokoroLiveInput {
         [long] $tile = [Math]::Max([long]0, 12 * $k - 1)
         $this.Blank($tile + 14)
         for ([int] $i = 0; $i -lt 14; $i++) { [Buffer]::BlockCopy($this.Tiles, [int](($tile + $i) % 64) * 32768, $slot, $i * 32768, 32768) }
+        # The first span reads 13 tiles. What the 14th held depended on how much had been laid down by then.
+        if ($k -eq 0) { for ([int] $i = 13 * 32768; $i -lt 14 * 32768; $i += 2) { $slot[$i] = 0; $slot[$i + 1] = 128 } }
         [int[]] $words = [int[]]::new(404)
         # The pitch frames the generator reads: to 404 past the span's first tick.
         [long] $frame = 0; [int] $frames = 404

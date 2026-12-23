@@ -18,7 +18,7 @@ for($k=0;;$k++){
     for($s=0;$s -lt $n;){ $t=[Math]::Floor(($first+$s)/300); $e=[Math]::Min($n,300*($t+1)-$first); $v=[int16](($pitch[[int]$t] -shr 10) -band 32767); [Array]::Fill($pcm,$v,$s,$e-$s); $s=$e }
     $M::Copy($pcm,0,[IntPtr]::Add($base,[int]($r.PcmAt+($k%$r.Slots)*$r.PcmSlotBytes)),$n)
     foreach($t in @($pitch.Keys)){ if($t -lt 384*$k-64){ $pitch.Remove($t) } }
-    while($w.ElapsedMilliseconds -lt $Invoke.SpanMs){ [Threading.Thread]::Sleep(1) }; [Threading.Thread]::MemoryBarrier(); $M::WriteInt32($base,128,$k+1)
+    while($w.ElapsedMilliseconds -lt $Invoke.SpanMs){ [Threading.Thread]::Sleep(1) }; $M::Copy([long[]]@($k,0,($k*2+38400),(1400000+$k)),0,[IntPtr]::Add($base,160),4); [Threading.Thread]::MemoryBarrier(); $M::WriteInt32($base,128,$k+1)
     # The loop's end mark, read after each span from 2 on; then the two closing spans.
     if($null -eq $last -and $k -ge 2){ $mark=$M::ReadInt32($base,8); if($k+1 -eq $mark-2){ $last=$mark-1 } }; if($null -ne $last -and $k -eq $last){ return 0 } }
 '@
@@ -41,7 +41,8 @@ $mark={ param($x) [Console]::Error.WriteLine("$([DateTime]::Now.ToString('HH:mm:
 try{ try{
     if($Part -ceq 'Document'){
         $expected=& $want $text; foreach($pass in 1,2){ Start-KokoroLive $live; Add-KokoroLiveText $live $text; Wait-KokoroLive $live -Stop; & $same (& $got) $expected "Document pass $pass"; & $own $text; $stand.Levels.Clear()
-            "Document pass=$pass Seconds=$($live.Samples/24000) Ms=$([int]$live.Clock.Elapsed.TotalMilliseconds) FirstMs=$([int]$live.FirstAt) Spans=$($live.Feed.Spans) LevelSets=$($live.LevelSets) LevelMs=$([int]$live.LevelMs) PackMs=$([int]$live.PackMs) CopyMs=$([int]$live.CopyMs) $(Get-KokoroLivePace $live)" } }
+            "Document pass=$pass Seconds=$($live.Samples/24000) Ms=$([int]$live.Clock.Elapsed.TotalMilliseconds) FirstMs=$([int]$live.FirstAt) Spans=$($live.Feed.Spans) LevelSets=$($live.LevelSets) LevelMs=$([int]$live.LevelMs) PackMs=$([int]$live.PackMs) CopyMs=$([int]$live.CopyMs) $(Get-KokoroLivePace $live) Clock=$(Get-KokoroLiveSpanClock $live)"
+        if(@($live.Spans).Where({ $_.Cycles -ne 1400000+$_.Span }).Count -or $live.Spans.Count -lt $live.Feed.Next-2){ throw 'A span has another''s times.' } } }
     if($Part -ceq 'Talk'){
         # A line, a pause, a line; then a line interrupted while it is being said, and the answer to it; then the stop.
         $a=& $want $text[0]; $b=& $want $text[2]; $c=& $want $text[4]; Start-KokoroLive $live; Add-KokoroLiveText $live $text[0]; Wait-KokoroLive $live; "First sound after $([int]$live.FirstAt) ms"; & $same (& $got) $a 'First line'

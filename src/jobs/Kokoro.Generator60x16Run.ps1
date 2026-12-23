@@ -254,6 +254,9 @@ function New-KokoroGenerator60x16RunSteps {
         # the spans that gave up waiting). Before span k the
         # DSP waits, for at most InputRingWaitMs, until produced > k; after span k it publishes done = k + 1. The host
         # refills slot k mod InputRing once done >= k - InputRing + 1 (Layout.InputRing has each span's ranges).
+        # -SpanClock: each span leaves its own times on the mailbox's DSP line, before its done count: 19.2 MHz ticks and core cycles
+        # when its input was there (bytes 160 and 168) and when it was finished (176 and 184), so that waiting is told from work.
+        [switch]$SpanClock,
         [switch]$InputRingMailbox,[ValidateRange(1,60000)][int]$InputRingWaitMs=2000,
         # Voice levels that change inside a stream: per span four banks of K/M/S for all 48 sites and, per channel count, a table of
         # four (first tile, bank), signed tiles from the span's first (SpanTiles k, or 6 SpanTiles k), unused ones 0x7FFFFFFF, in a ring of level slots after the input and PCM slots (InputRingLayout.Levels).
@@ -383,6 +386,7 @@ function New-KokoroGenerator60x16RunSteps {
     if($PcmRing -and (-not $InputRingMailbox -or $ValidPcmSpans -or $DocumentStream)){ throw 'The PCM ring needs -InputRingMailbox, without -ValidPcmSpans or -DocumentStream.' }
     if($LevelBanks -and -not ($InputRingMailbox -and $RoundedKernels -and $OnePass -and $TallBlocks -and $MatrixThread -and $Brigade -and $HostCoefficients) -or ($LevelBanks -and $ControllerContact)){ throw 'Level banks need -InputRingMailbox and the rounded generator with all its options.' }
     if($JoinedTail -and -not ($Tail -and $WorkspaceWindows -and $RoundedKernels -and $MatrixThread -and $Brigade) -or ($JoinedTail -and ($ValidPcmSpans -or $DocumentStream))){ throw 'The joined tail needs -Tail -WorkspaceWindows and the rounded generator with all its options, without -ValidPcmSpans or -DocumentStream.' }
+    if($SpanClock -and -not $InputRingMailbox){ throw 'The span clock needs -InputRingMailbox.' }
     if($InputRingMailbox -and (-not $InputRing -or $InputRingSelfFeed)){ throw 'The ring mailbox needs -InputRing without -InputRingSelfFeed.' }
     if($StreamSeeds -and -not $InputRingOnly){ throw '-StreamSeeds needs -InputRingOnly.' }
     if($InputRing -and -not ($SpanSource -and $WorkspaceWindows -and $SeededNoise)){ throw 'The input ring needs -SpanSource -WorkspaceWindows -SeededNoise.' }
@@ -2705,6 +2709,7 @@ function New-KokoroGenerator60x16RunSteps {
             # A span that gave up waiting counts itself in mailbox byte 132, on the DSP's line.
             $s.Add(@{Op='label';Name=$ringLate}); & $ptr 4 20 ($ringMailboxAt+128); $s.Add(@{Op='load';d=8;s=4;Offset=4}); $s.Add(@{Op='addi';d=8;s=8;i=1}); $s.Add(@{Op='store';s=4;t=8;Offset=4})
             $s.Add(@{Op='label';Name=$ringReady})
+            if($SpanClock){ & $ptr 4 20 ($ringMailboxAt+128); $s.Add(@{Op='hwticks';d=6}); $s.Add(@{Op='store-d';s=4;t=6;Offset=16}); $s.Add(@{Op='upcycle';d=6}); $s.Add(@{Op='store-d';s=4;t=6;Offset=24}) }
         }
         if($InputRing -and $InputRingSelfFeed){
             # The test's producer: span k's field tiles and pitch frames into its slot, through VTCM at 0 in pieces no larger
@@ -2753,7 +2758,10 @@ function New-KokoroGenerator60x16RunSteps {
         if($span.T1 -gt $span.T0 -and -not $joined){ & $tailRange $span.T0 $span.T1 }
         if($InputRingMailbox){
             # Done = k + 1 on the DSP's own line of the mailbox, cleaned so the producer sees it.
-            & $sync; & $ptr 4 20 ($ringMailboxAt+128); & $imm 5 ($span.Index+1); $s.Add(@{Op='store';s=4;t=5;Offset=0}); $s.Add(@{Op='dccleana';s=4}); $s.Add(@{Op='syncht'})
+            & $sync; & $ptr 4 20 ($ringMailboxAt+128)
+            if($SpanClock){ foreach($at in 16,24){ $s.Add(@{Op='load-d';d=6;s=4;Offset=$at}); $s.Add(@{Op='store-d';s=4;t=6;Offset=($at+16)}) }
+                $s.Add(@{Op='hwticks';d=6}); $s.Add(@{Op='store-d';s=4;t=6;Offset=48}); $s.Add(@{Op='upcycle';d=6}); $s.Add(@{Op='store-d';s=4;t=6;Offset=56}) }
+            & $imm 5 ($span.Index+1); $s.Add(@{Op='store';s=4;t=5;Offset=0}); $s.Add(@{Op='dccleana';s=4}); $s.Add(@{Op='syncht'})
         }
         if($InputRing -and $InputRingSelfFeed -and -not $global:RingNoJunk){
             # Junk over the slot once its span is done.

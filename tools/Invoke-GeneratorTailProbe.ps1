@@ -67,7 +67,9 @@ param(
     # weights.bin and tables.bin. Always silent. -LiveOrigin starts the noise that many spans into the stream.
     [switch] $Live,
     [string] $LiveInputAssembly,
-    [ValidateRange(0, 9000000000000)][long] $LiveOrigin
+    [ValidateRange(0, 9000000000000)][long] $LiveOrigin,
+    # The passes one by one: N as usual, P prepared, S prepared and as short as the generator's speed test, R ten seconds' rest.
+    [ValidatePattern('^[NPSR]+$')][string] $LivePlan
 )
 $ErrorActionPreference = 'Stop'
 if ($Live -and ($GeneratorAssembly -or $RingFeed -or $Serve -or $Speech -or !$Composition -or !$LiveInputAssembly -or !$Silent)) { throw 'Live needs a composition, the input assembly and Silent, and no other mode.' }
@@ -149,7 +151,7 @@ if ($CapturePcm) {
 }
 if ($ExpectedPcmSHA256) { [IO.File]::AppendAllText($spec, "ExpectedPcmSHA256=$ExpectedPcmSHA256`n") }
 if ($Silent) { [IO.File]::AppendAllText($spec, "Silent=1`n") }
-if ($Live) { [IO.File]::AppendAllText($spec, "Live=True`nWorkers=$Workers`nComposition=$Composition`nLiveOrigin=$LiveOrigin`n") }
+if ($Live) { [IO.File]::AppendAllText($spec, "Live=True`nWorkers=$Workers`nComposition=$Composition`nLiveOrigin=$LiveOrigin`n$(if ($LivePlan) { "LivePlan=$LivePlan`n" })") }
 if ($RingFeed) {
     $ringLines = [IO.File]::ReadAllLines((Join-Path $emission 'input-ring.txt')); $h = $ringLines[0].Split(' ')
     $ring = @{}; for ($i = 0; $i -lt $h.Count; $i += 2) { $ring[$h[$i]] = [long]$h[$i + 1] }
