@@ -252,8 +252,8 @@ function New-KokoroGenerator60x16RunSteps {
         # DSP waits, for at most InputRingWaitMs, until produced > k; after span k it publishes done = k + 1. The host
         # refills slot k mod InputRing once done >= k - InputRing + 1 (Layout.InputRing has each span's ranges).
         [switch]$InputRingMailbox,[ValidateRange(1,60000)][int]$InputRingWaitMs=2000,
-        # Voice levels that change inside a stream: per span and residual section four banks of K/M/S and a table of up to
-        # four (first tile, bank), in a ring of level slots after the input and PCM slots (InputRingLayout.Levels).
+        # Voice levels that change inside a stream: per span four banks of K/M/S for all 48 sites and, per channel count, a table of
+        # four (first tile, bank), signed tiles from the span's first (SpanTiles k, or 6 SpanTiles k), unused ones 0x7FFFFFFF, in a ring of level slots after the input and PCM slots (InputRingLayout.Levels).
         [switch]$LevelBanks,
         # The PCM goes out through the ring too: span k's tail writes its PCM to PCM slot k mod InputRing (in the input
         # buffer, after the input slots) instead of the output, and waits before span k until the consumer has taken
@@ -524,9 +524,9 @@ function New-KokoroGenerator60x16RunSteps {
         # Its address stays valid for the shared bodies' unused argument.
         if($noLowRings){ for($st=0;$st -lt 6;$st++){ $fillAt["Low.$st"]=$fillAt["High.$st"] } }
         $at=& $al $at
-        foreach($r in @(@('Input',$ringBytes),@('Levels',(3L*$branches*$ringBytes)),@('Stage',(3L*$branches*$ringBytes)),@('Mean',([long]$batch*$tileBytes)),@('Moments',(16L*$Channels)),@('Kms',$(if($LevelBanks -and $branches -eq 3){0L}else{6L*$branches*$kmsBytes})),@('Records',(6L*$branches*$recordBytes)),@('Controller',$(if($ControllerContact){$controllerBytes}else{0L})),@('Progress',128L))){ $tileRegions[$r[0]]=$at; $at+=& $al $r[1] }
+        foreach($r in @(@('Input',$ringBytes),@('Levels',(3L*$branches*$ringBytes)),@('Stage',(3L*$branches*$ringBytes)),@('Mean',([long]$batch*$tileBytes)),@('Moments',(16L*$Channels)),@('Kms',$(if($LevelBanks){0L}else{6L*$branches*$kmsBytes})),@('Records',(6L*$branches*$recordBytes)),@('Controller',$(if($ControllerContact){$controllerBytes}else{0L})),@('Progress',128L))){ $tileRegions[$r[0]]=$at; $at+=& $al $r[1] }
         $tileWeightAt=[long[]]::new(6*$branches); foreach($g in $tileStages){ $tileWeightAt[6*$g.Branch+$g.Stage]=$at; $at+=$g.WeightBytes }
-        if($LevelBanks -and $branches -eq 3){ $at=& $al $at; $tileRegions.Kms=$at; $at+=& $al (4L*18*$kmsBytes); $tileRegions.LevelTable=$at; $at+=128L }
+        if($LevelBanks){ $at=& $al $at; $tileRegions.Kms=$at; $at+=& $al (4L*6*$branches*$kmsBytes); $tileRegions.LevelTable=$at; $at+=128L }
         $vtcmBytes=[math]::Max($vtcmBytes,(& $al $at))
         if($vtcmBytes -gt 8388608){throw 'The backward schedule does not fit VTCM.'}
     }
@@ -551,8 +551,8 @@ function New-KokoroGenerator60x16RunSteps {
         # One stage's branches of weight planes, branch b at streamAt[b].
         $streamAt=[long[]]::new($branches); $streamBytes=0L
         for($bb=0;$bb -lt $branches;$bb++){ $streamAt[$bb]=$streamBytes; $streamBytes+=$tileStages[6*$bb].WeightBytes }
-        foreach($r in @(@('History',($(if($tall){6L}else{12L})*$historyBytes)),@('Input',$ringBytes),@('Levels',(3L*$branches*$ringBytes)),@('Stage',($(if($tall){1L}else{3L})*$branches*$ringBytes)),@('Mean',([long]$batch*$tileBytes)),@('Moments',(16L*$Channels)),@('Kms',$(if($LevelBanks -and $branches -eq 3){0L}else{6L*$branches*$kmsBytes})),@('Records',(6L*$branches*$recordBytes)),@('Controller',$(if($ControllerContact){$controllerBytes}else{0L})),@('Weights',$streamBytes))){ $tileRegions[$r[0]]=$at; $at+=& $al $r[1] }
-        if($LevelBanks -and $branches -eq 3){ $at=& $al $at; $tileRegions.Kms=$at; $at+=& $al (4L*18*$kmsBytes); $tileRegions.LevelTable=$at; $at+=128L }
+        foreach($r in @(@('History',($(if($tall){6L}else{12L})*$historyBytes)),@('Input',$ringBytes),@('Levels',(3L*$branches*$ringBytes)),@('Stage',($(if($tall){1L}else{3L})*$branches*$ringBytes)),@('Mean',([long]$batch*$tileBytes)),@('Moments',(16L*$Channels)),@('Kms',$(if($LevelBanks){0L}else{6L*$branches*$kmsBytes})),@('Records',(6L*$branches*$recordBytes)),@('Controller',$(if($ControllerContact){$controllerBytes}else{0L})),@('Weights',$streamBytes))){ $tileRegions[$r[0]]=$at; $at+=& $al $r[1] }
+        if($LevelBanks){ $at=& $al $at; $tileRegions.Kms=$at; $at+=& $al (4L*6*$branches*$kmsBytes); $tileRegions.LevelTable=$at; $at+=128L }
         $vtcmBytes=[math]::Max($vtcmBytes,(& $al $at))
         if($vtcmBytes -gt 8388608){throw "The chunked schedule needs $vtcmBytes bytes of VTCM."}
     }
@@ -606,7 +606,7 @@ function New-KokoroGenerator60x16RunSteps {
     if(-not $withMean -and $Tail){throw '-Tail follows the three-block stage'}
     # Tiles per block of this section, and per thread in a block.
     $tall=$TallBlocks -and $Channels -eq 256 -and -not $sec.Source; $batch=if($tall){$slowBatch}else{$BatchTiles}; $share=if($tall){2}else{1}
-    $leveled=if($LevelBanks -and $branches -eq 3){'_lv'}else{''}
+    $leveled=if($LevelBanks){'_lv'}else{''}
     $layout=Get-KokoroGenerator60x16Layout -Frames $Frames -BatchTiles $batch -Channels $Channels
     $harFromInput=-not $sec.ContainsKey('HarReg')
     $tileBytes=$layout.TileBytes; $recordBytes=$layout.RecordBytes; $blocksPerTile=$Channels/32; $kmsBytes=$(if($ControllerContact){20}else{12})*$Channels; $momentVectors=$Channels/8
@@ -790,10 +790,11 @@ function New-KokoroGenerator60x16RunSteps {
             $pcmSlotBytes=[long]([math]::Ceiling((320L*(($spans | ForEach-Object { $_.T1-$_.T0 } | Measure-Object -Maximum).Maximum))/4096)*4096)
             $pcmRingAt=$totalInput; $totalInput+=$InputRing*$pcmSlotBytes
         }
-        # A level slot: the 256 section's table (32 bytes), the 128 section's, then from 128 four banks of each.
-        $levelRingAt=-1L; $levelSlotBytes=0L; $levelBankBytes=@((18L*12*256),(18L*12*128)); $levelBanksAt=@(128L,(128L+4*$levelBankBytes[0]))
-        if($LevelBanks){ $levelSlotBytes=[long]([math]::Ceiling(($levelBanksAt[1]+4*$levelBankBytes[1])/4096)*4096); $levelRingAt=$totalInput; $totalInput+=$InputRing*$levelSlotBytes }
-        $inputRingLayout=[pscustomobject]@{Levels=$(if($LevelBanks){[pscustomobject]@{At=$levelRingAt;SlotBytes=$levelSlotBytes;TableAt=@(0L,32L);BanksAt=$levelBanksAt;BankBytes=$levelBankBytes;Banks=4}}else{$null});Slots=$InputRing;At=$ringAt;SlotBytes=$ringSlotBytes;XBytes=$ringXBytes;F0Bytes=$ringF0Bytes;SourceInputOffset=$fieldSourceIn;MailboxAt=$ringMailboxAt;PcmAt=$pcmRingAt;PcmSlotBytes=$pcmSlotBytes
+        # A level slot: the 256 channels' table (32 bytes), the 128 channels', then from 128 four banks of each part: the 256 and
+        # the 128 section's 18 sites, noise_res.0's and noise_res.1's 6. A part uses the table of its channels.
+        $levelRingAt=-1L; $levelSlotBytes=0L; $levelBankBytes=@((18L*12*256),(18L*12*128),(6L*12*256),(6L*12*128)); $levelBanksAt=[long[]]@(128,0,0,0); foreach($q in 1,2,3){ $levelBanksAt[$q]=$levelBanksAt[$q-1]+4*$levelBankBytes[$q-1] }
+        if($LevelBanks){ $levelSlotBytes=[long]([math]::Ceiling(($levelBanksAt[3]+4*$levelBankBytes[3])/4096)*4096); $levelRingAt=$totalInput; $totalInput+=$InputRing*$levelSlotBytes }
+        $inputRingLayout=[pscustomobject]@{Levels=$(if($LevelBanks){[pscustomobject]@{At=$levelRingAt;SlotBytes=$levelSlotBytes;TableAt=@(0L,32L,0L,32L);BanksAt=$levelBanksAt;BankBytes=$levelBankBytes;Banks=4}}else{$null});Slots=$InputRing;At=$ringAt;SlotBytes=$ringSlotBytes;XBytes=$ringXBytes;F0Bytes=$ringF0Bytes;SourceInputOffset=$fieldSourceIn;MailboxAt=$ringMailboxAt;PcmAt=$pcmRingAt;PcmSlotBytes=$pcmSlotBytes
             FieldBytes=$(if($InputRingOnly){$fieldBytes}else{0L});FieldSeeds=$(if($InputRingOnly){$fieldSourceIn+$sourceLayout.F0Bytes}else{-1L})
             PcmSpans=@($(if($PcmRing){ foreach($one in $spans){ [pscustomobject]@{T0=$one.T0;T1=$one.T1} } }));Spans=@($ringReads)}
     }
@@ -1386,17 +1387,17 @@ function New-KokoroGenerator60x16RunSteps {
     # Level banks. A leveled fill takes the switch table in r2 (the fills read no low window) and in r5 the position tile
     # its first tile holds; body_levels moves r3 from bank 0 to that tile's bank.
     $levelTile={param([int]$r,$block,[int]$within)
-        if($null -ne $block){ & $imm $r ([math]::Max(0,$batch*$block+$within)); return }
+        if($null -ne $block){ & $imm $r (($batch*[long]$block+$within) -band 0xffffffffL); return }
         $s.Add(@{Op='asl-i';d=$r;s=17;i=$batchShift}); $s.Add(@{Op='addi';d=$r;s=$r;i=$within}) }
-    # Span k's banks and table of residual section q, after its state is back in VTCM.
+    # Span k's banks and table of part q (0, 1 the 256 and 128 sections, 2, 3 their noise_res), after its state is back in VTCM.
     $levelLoad={param([int]$q,[int]$k)
         if(-not $LevelBanks){ return }
-        foreach($part in @(@($tileRegions.Kms,$levelBanksAt[$q],(4*$levelBankBytes[$q])),@($tileRegions.LevelTable,(32L*$q),32L))){
+        foreach($part in @(@($tileRegions.Kms,$levelBanksAt[$q],(4*$levelBankBytes[$q])),@($tileRegions.LevelTable,(32L*($q % 2)),32L))){
             $from=$s.Count; & $dma 18 $part[0] 20 ($levelRingAt+($k % $InputRing)*$levelSlotBytes+$part[1]) $part[2]
             if($s[$from].Op -cne 'lo'){ throw 'A level slot address is not an immediate.' }
             $s[$from].Ring=@{Base=($levelRingAt+$part[1]);SlotBytes=$levelSlotBytes;Slots=$InputRing}
         }
-        & $sync }
+        & $sync; & $ptr 2 18 ($tileRegions.LevelTable+32); & $imm 1 ([long]$SpanTiles*$(if($q % 2){6}else{1})*$k); $s.Add(@{Op='store';s=2;t=1;Offset=0}) }
     # Backward schedule. Register r <- tile (BatchTiles block + delta) of a ring of ringTiles tiles (a power of two) at
     # base: a constant block, or at run time the step in r17. Tiles are virtual; the mask is the wrap.
     $tileAt={param([int]$r,[long]$base,[int]$ringTiles,$block,[int]$delta)
@@ -1446,7 +1447,7 @@ function New-KokoroGenerator60x16RunSteps {
             & $dma 18 $rAt 22 $g.RecordOffset $recordBytes
             if($sectionSchedule -eq 'Backward'){ & $dma 18 $tileWeightAt[$index] 21 $g.WeightOffset $g.WeightBytes }
             $site=$siteByRecord[[long]$g.RecordOffset]
-            if($LevelBanks -and $branches -eq 3){}
+            if($LevelBanks){}
             elseif($HostCoefficients){ & $dma 18 ($tileRegions.Kms+$index*$kmsBytes) 22 ($hostCoefficientsOffset+$site.KmOffset) $site.KmBytes; & $mark 'Coefficients' }
             else {
                 & $dma 18 $tileRegions.Moments 22 ($constantsTableOffset+$site.Offset) $site.Bytes
@@ -2520,6 +2521,7 @@ function New-KokoroGenerator60x16RunSteps {
         if($c1 -gt $c0){ & $spanNoise $c0 $c1 }
         if($j1 -gt $j0){
             if($j0 -eq 0){ . $sectionInit } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes; & $sync }
+            & $levelLoad $(if($Channels -eq 256){2}else{3}) $span.Index
             # In the span loop a resident source's lockstep run takes its first step at run time, as the 128-channel run does.
             if($Generic -and $sectionSchedule -eq 'Backward'){ . $backwardRun $j0 $j1 $runName -Runtime } else { . $sectionRun $j0 $j1 $runName }
             if($j1 -lt $stepCount){ & $sync; & $dma 25 $stateSlot 18 $stateFrom $stateBytes }
@@ -2992,10 +2994,11 @@ function New-KokoroGenerator60x16RunSteps {
         # Fill: source ring tile, conv-input tiles (high, low), K/M/S, count, mirror delta; the input ring is shared by the
         # branches (stride 0). Combines: planes, target ring tile, record, count, residual source.
         if($leveled){
-            # r2 table of four (first tile, bank), r5 tile, r3 the stage's K/M/S in bank 0: the last entry at or below the tile.
-            $w=[Collections.Generic.List[hashtable]]::new(); $w.Add(@{Op='imm';d=8;i=0}); $w.Add(@{Op='max';d=8;s=8;t=5}); $w.Add(@{Op='load';d=9;s=2;Offset=4})
-            for($e=1;$e -lt 4;$e++){ $w.Add(@{Op='load';d=7;s=2;Offset=(8*$e)}); $w.Add(@{Op='gtu';d=0;s=7;t=8}); $w.Add(@{Op='jump-p';u=0;Label="body_levels${sfx}_found"}); $w.Add(@{Op='load';d=9;s=2;Offset=(8*$e+4)}) }
-            $w.Add(@{Op='label';Name="body_levels${sfx}_found"}); $u=18L*$kmsBytes; $w.Add(@{Op='lo';x=7;i=($u -band 65535)}); $w.Add(@{Op='hi';x=7;i=($u -shr 16)})
+            # r2 table of four (first tile from the span's, bank), then the span's first tile; r5 tile, r3 the stage's K/M/S in
+            # bank 0: the last entry at or below the tile, by signed 32-bit differences, so the count may wrap.
+            $w=[Collections.Generic.List[hashtable]]::new(); $w.Add(@{Op='load';d=8;s=2;Offset=32}); $w.Add(@{Op='load';d=9;s=2;Offset=4}); $w.Add(@{Op='sub';d=8;s=5;t=8})
+            for($e=1;$e -lt 4;$e++){ $w.Add(@{Op='load';d=7;s=2;Offset=(8*$e)}); $w.Add(@{Op='gt';d=0;s=7;t=8}); $w.Add(@{Op='jump-p';u=0;Label="body_levels${sfx}_found"}); $w.Add(@{Op='load';d=9;s=2;Offset=(8*$e+4)}) }
+            $w.Add(@{Op='label';Name="body_levels${sfx}_found"}); $u=6L*$branches*$kmsBytes; $w.Add(@{Op='lo';x=7;i=($u -band 65535)}); $w.Add(@{Op='hi';x=7;i=($u -shr 16)})
             $w.Add(@{Op='mpyi';d=9;s=9;t=7}); $w.Add(@{Op='add';d=3;s=3;t=9}); $w.Add(@{Op='return'}); $bodies.Add(@("body_levels$sfx",$w.ToArray()))
             # The fill one tile at a time, so that a switch may fall between two tiles of one call.
             $leveledFill={param([string]$inner)
