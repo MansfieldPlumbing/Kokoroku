@@ -8,10 +8,11 @@
 
     # One choice for every stage.
     Compositions = @{
-        Shipping = @{ Pronunciation = 'Shipping'; Timing = 'Shipping'; Pitch = 'Shipping'; Field = 'Shipping'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
-        Baseline = @{ Pronunciation = 'Readings'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Split'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
-        Stock = @{ Pronunciation = 'Shipping'; Timing = 'Stock'; Pitch = 'Stock'; Field = 'Stock'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
-        Preferred = @{ Pronunciation = 'Objects'; Timing = 'Context'; Pitch = 'Learned'; Field = 'Streaming'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
+        Shipping = @{ Pronunciation = 'Shipping'; Relations = 'None'; Timing = 'Shipping'; Pitch = 'Shipping'; Field = 'Shipping'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
+        Baseline = @{ Pronunciation = 'Readings'; Relations = 'None'; Timing = 'Context'; Pitch = 'Steady'; Field = 'Split'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
+        Stock = @{ Pronunciation = 'Shipping'; Relations = 'None'; Timing = 'Stock'; Pitch = 'Stock'; Field = 'Stock'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'None' }
+        Preferred = @{ Pronunciation = 'Objects'; Relations = 'None'; Timing = 'Context'; Pitch = 'Learned'; Field = 'Streaming'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
+        Related = @{ Pronunciation = 'Objects'; Relations = 'Sentence'; Timing = 'Context'; Pitch = 'Learned'; Field = 'Streaming'; Voice = 'Heart'; Generator = 'Cpu'; Gestures = 'Laughs' }
     }
 
     Stages = @{
@@ -25,6 +26,14 @@
             Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'SpellerKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections', 'WordFrames')
                 About = 'Readings with corrected words, then names, words as objects, words from their parts or by learned rules, and numbers by their role. student/WordParts.md, student/Learning.md'
                 Open = 'The layers were each checked alone, not together on a sealed set. Slower: plain PowerShell' }
+        }
+        Relations = @{
+            None = @{ Status = 'Production'; Needs = @()
+                About = 'Each word is said from its place and from who was named before.'
+                Open = '' }
+            Sentence = @{ Status = 'Candidate'; Needs = @('Package')
+                About = 'What a word does among the others: an answer, a contrast, an aside, something announced, something taken up again. A line where the text settles nothing is said as with None. Needs Pronunciation Objects and Timing Context.'
+                Open = 'Three clips of an earlier version were picked out by one listener. This version is not heard yet' }
         }
         Timing = @{
             Shipping = @{ Status = 'Production'; Needs = @('Package')
