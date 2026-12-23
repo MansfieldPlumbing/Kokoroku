@@ -2,7 +2,9 @@
 # levels per 4.8 s span, a minute's wait for input. Nothing in it grows with length. It is merged from three builds a span apart,
 # made side by side (about 1 GB each) and kept in -Work, so that a failed merge can be tried again without them.
 # Writes the library, folded-tables.json and live-layout.json, which has what the producer needs.
-param([Parameter(Mandatory)][string]$OutputDirectory,[Parameter(Mandatory)][string]$Work,[ValidateSet(2,4,8,16)][int]$Slots=4,[ValidateRange(-1,2)][int]$Part=-1,[switch]$MergeOnly)
+param([Parameter(Mandatory)][string]$OutputDirectory,[Parameter(Mandatory)][string]$Work,[ValidateSet(2,4,8,16)][int]$Slots=4,[ValidateRange(-1,2)][int]$Part=-1,[switch]$MergeOnly,
+    # Generator options that the sound does not change with, not yet in the default build.
+    [switch]$ContinuousCombine,[switch]$FillSetupOnce,[switch]$JoinedTail)
 $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnostics.Stopwatch]::StartNew()
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'
 . (Join-Path $root 'Invoke-HexagonDevelopment.ps1')
@@ -10,6 +12,7 @@ $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnosti
 $options=@{Frames=169561;BatchTiles=4;HvxThreads=4;AdaInMode='Constants';Tail=$true;Front=$true;Whole=$true;Source=$true;Schedule='Backward';SpanTiles=120
     SeededNoise=$true;WeightPlanes=1;ResidentSourceChannels=@(128,256);AsyncWeights=$true;HostCoefficients=$true;VectorPackets=$true;PowerVotes=@('HvxPower','CoreMax','HmxPower')
     SpanSource=$true;WorkspaceWindows=$true;SpinLimitMs=1000;InputRing=$Slots;InputRingMailbox=$true;PcmRing=$true;InputRingOnly=$true;LevelBanks=$true;StreamSeeds=$true;InputRingWaitMs=60000;SpanClock=$true}
+$extra=@('ContinuousCombine','FillSetupOnce','JoinedTail' | Where-Object { $PSBoundParameters[$_] }); foreach($name in $extra){ $options[$name]=$true }
 $plain=[Text.Json.JsonSerializerOptions]::new()
 if($Part -ge 0){
     $o=$options.Clone(); $o.Frames+=23040*$Part; $o.SpanEndFromProducer=$true; $o.KeepRingTags=$true
@@ -20,7 +23,7 @@ if($Part -ge 0){
 }
 if(-not $MergeOnly){
     if(Test-Path -LiteralPath $Work){ throw 'Choose a new work directory, or -MergeOnly.' }; $null=New-Item -ItemType Directory -Path $Work
-    $made=@(foreach($p in 0,1,2){ Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoProfile','-File',"`"$PSCommandPath`"",'-OutputDirectory',"`"$OutputDirectory`"",'-Work',"`"$Work`"",'-Slots',$Slots,'-Part',$p) -PassThru -NoNewWindow -RedirectStandardOutput "$Work/part$p.log" -RedirectStandardError "$Work/part$p.err" })
+    $made=@(foreach($p in 0,1,2){ Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList (@('-NoProfile','-File',"`"$PSCommandPath`"",'-OutputDirectory',"`"$OutputDirectory`"",'-Work',"`"$Work`"",'-Slots',$Slots,'-Part',$p)+@($extra | ForEach-Object { "-$_" })) -PassThru -NoNewWindow -RedirectStandardOutput "$Work/part$p.log" -RedirectStandardError "$Work/part$p.err" })
     foreach($one in $made){ $null=$one.Handle; $one.WaitForExit() }; if(@($made | Where-Object ExitCode).Count){ throw "A build failed: $((Get-Content "$Work/part*.err" | Select-Object -Last 6) -join ' ')" }
     "Three builds after $([int]$clock.Elapsed.TotalSeconds) s" }
 if(Test-Path -LiteralPath $OutputDirectory){ throw 'Choose a new output directory.' }
