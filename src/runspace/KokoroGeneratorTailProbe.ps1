@@ -898,6 +898,7 @@ try {
             $arrive = { $arrived.Add($documentClock.Elapsed.TotalMilliseconds); $held = [GC]::GetTotalPauseDuration().TotalMilliseconds; $pauses.Most = [Math]::Max($pauses.Most, $held - $pauses.Before); $pauses.Before = $held }
             $rendered = [Collections.Generic.List[double]]::new(); $ahead = [Collections.Generic.Queue[object]]::new(); $asked = 0; $deep = $overlap ? $workers : 0
             if ($null -ne $ready) { $null = $ready.Wait(); $lines.Add("WorkersReadyMs=$($readyClock.Elapsed.TotalMilliseconds.ToString('F1',$inv)) Workers=$workers"); $ready = $null }
+            $gcPause0 = $pauses.Before = [GC]::GetTotalPauseDuration().TotalMilliseconds; $gc0 = @(0..2 | ForEach-Object { [GC]::CollectionCount($_) })    # not what opening the workers cost
             $documentClock = [Diagnostics.Stopwatch]::StartNew()
             if ($streamDocument) {
                 foreach ($slot in $slots) { $Marshal::WriteInt32($slot.State, 0) }
