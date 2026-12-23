@@ -12,7 +12,9 @@ $sample = [string[]]@('chemist', 'neelix', 'tricorder', 'blorptastic', 'glimmera
 Assert-Case 'a rule can say why' ($one.Why('chemist').Count -eq 7)
 Assert-Case 'a rule that is not understood changes nothing' ($one.Propose('x | origin=Greek => z').StartsWith('NotUnderstood') -and ($one.Write() -join "`n") -ceq ($two.Write() -join "`n"))
 . "$PSScriptRoot/../Kokoroku.ps1"
-$system = Open-Kokoroku "$PSScriptRoot/../Kokoroku.ps1" (Resolve-Path "$(Split-Path $Package)/../..").Path 'Preferred'; $front = Open-KokorokuPronunciation $system 'Objects'
+# A packed pair is opened as it is. Otherwise the package lies in the assets folder that the checkout uses.
+$beside = "$(Split-Path (Resolve-Path -LiteralPath $Package).Path)/Kokoroku.ps1"
+$system = [IO.File]::Exists($beside) ? (Open-Kokoroku $beside '' 'Preferred') : (Open-Kokoroku "$PSScriptRoot/../Kokoroku.ps1" (Resolve-Path "$(Split-Path $Package)/../..").Path 'Preferred'); $front = Open-KokorokuPronunciation $system 'Objects'
 $rows = @(
     , @('nested quotation', "He said $([char]0x201C)it is $([char]0x2018)fine$([char]0x2019) now.$([char]0x201D)", 'Quote')
     , @('letters left out', "$([char]0x2019)Tis the voice.", 'Elision')

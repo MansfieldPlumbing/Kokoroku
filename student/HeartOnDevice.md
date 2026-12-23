@@ -39,6 +39,8 @@ All three live sessions matched the pinned or archived hashes on every call. Bot
 
 ## Speak on the phone from a fresh clone
 
+`./Speak-OnPhone.ps1` does all of this, and builds and installs the app when it is missing. The steps by hand:
+
 Everything this needs is in the repository. You need PowerShell 7.7 and the phone with the debug build of the `dev.mansfieldplumbing.kokoro` app installed, attached over USB and unlocked. Building that app is described in the sections below. The big files are kept under `assets/` in parts under 45 MiB, and joining them gives the same bytes, checked against `Kokoroku.psd1`.
 
 ```powershell

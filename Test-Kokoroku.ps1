@@ -56,10 +56,12 @@ $s = $System.With('Preferred').Voices['Heart'].Analyze('Major Read read the repo
 
 if (!$Quick) {
     # The older checks take files, so a packed system lends its assembly and the repository lends the rest.
-    $repository = $System.Packed ? (& "$PSScriptRoot/Kokoroku.ps1" -Mode Api) : $System
+    # Only its paths: opening the checkout beside the package would define every class twice in one session.
+    $lent = $env:KOKOROKU_ASSETS ? $env:KOKOROKU_ASSETS : [IO.Path]::Combine($PSScriptRoot, '..', $manifest.Assets)
+    $repositoryPath = { param($name) $a = $manifest.Resources[$name]; $System.Packed ? [IO.Path]::GetFullPath([IO.Path]::Combine($a.In -ceq 'Repository' ? $PSScriptRoot : $lent, $a.File)) : $System.Where($name) }
     foreach ($check in $manifest.Checks) {
         $needs = @(foreach ($a in $check.Arguments.Values) { if ($manifest.Resources.ContainsKey($a) -and !$manifest.Resources[$a].Pack -and $System.Check($a) -ceq 'Missing') { $a } }); if ($needs.Count) { Skip-Case "$($check.Name) ($($check.Covers))" "not here: $($needs -join ', ')"; continue }
-        $more = @(foreach ($a in $check.Arguments.Keys) { "-$a"; ($check.Arguments[$a] -ceq 'Package' ? $System : $repository).Where($check.Arguments[$a]) })
+        $more = @(foreach ($a in $check.Arguments.Keys) { "-$a"; ($check.Arguments[$a] -ceq 'Package' ? $System.Where('Package') : (& $repositoryPath $check.Arguments[$a])) })
         $out = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot $check.File) @more 2>&1); Assert-Case "$($check.Name) ($($check.Covers))" ($LASTEXITCODE -eq 0) "$($out[-1])"
     }
     foreach ($name in @('Shipping', 'Baseline', 'Preferred') + @($here.Where({ $_.Stage -ceq 'Timing' -and $_.Name -ceq 'Stock' }).Name)) {

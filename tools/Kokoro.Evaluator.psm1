@@ -46,7 +46,12 @@ function Get-KokoroPwshSource {
             $archiveBytes = $client.GetByteArrayAsync("https://codeload.github.com/MansfieldPlumbing/Pwsh/zip/$($source.commit)").GetAwaiter().GetResult()
             [IO.File]::WriteAllBytes($archivePath, $archiveBytes)
         } finally { $client.Dispose() }
-        Expand-Archive -LiteralPath $archivePath -DestinationPath (Split-Path $sourceRoot)
+        # GitHub names the folder in the archive after the repository's present name, which changes when it is renamed.
+        $unpacked = "$sourceRoot.new"; if (Test-Path -LiteralPath $unpacked) { Remove-Item -LiteralPath $unpacked -Recurse -Force }
+        Expand-Archive -LiteralPath $archivePath -DestinationPath $unpacked
+        $folder = @(Get-ChildItem -LiteralPath $unpacked -Directory)
+        if ($folder.Count -ne 1) { throw "The $Pin archive should hold one folder and holds $($folder.Count)." }
+        [IO.Directory]::Move($folder[0].FullName, $sourceRoot); Remove-Item -LiteralPath $unpacked
     }
     foreach ($sourcePin in $source.files) {
         $sourcePath = Join-Path $sourceRoot $sourcePin.path
