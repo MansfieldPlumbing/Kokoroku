@@ -122,6 +122,18 @@
             af_alloy = @{ Label = 'Alloy'; Height = 0.717; GainDb = -1.7; File = 'student/voices/af_alloy.f32'; SHA256 = 'CB15B83E9AEBAD30AA95EBEF91AE5EF6A8484AB686BF1CE960D974F6EA7B0BEB'
                 Heard = 'Scott, 2026-12-23: chapter 14, paragraph 3, on SM8550, against the original'
                 Open = 'Heart''s timing and melody at Alloy''s height. Heard on one passage; the gain was matched on that passage' }
+            # Measured 2026-12-23 and not heard yet, so not offered. GainDb 0.0 is a place holder until a clip from the phone gives it.
+            af_aoede = @{ Label = 'Aoede'; Height = 0.896; GainDb = 0.0; File = 'student/voices/af_aoede.f32'; SHA256 = '4E639C8EA07D9E0C4D37414DEF988B3FFCEB037EBA8CB0F85896A241A69C2B24'; Open = 'Not heard' }
+            af_bella = @{ Label = 'Bella'; Height = 1.031; GainDb = 0.0; File = 'student/voices/af_bella.f32'; SHA256 = '152E5665351AA84AC89AE1CAC35D623E2D303AD1248C8A11693529F1D006288C'; Open = 'Not heard' }
+            af_nicole = @{ Label = 'Nicole'; Height = 0.779; GainDb = 0.0; File = 'student/voices/af_nicole.f32'; SHA256 = 'FB5B150374562E6DCB29A8CE709CBDDED86F4DF566E398F5530F46D16A13483A'; Open = 'Not heard' }
+            af_nova = @{ Label = 'Nova'; Height = 0.78; GainDb = 0.0; File = 'student/voices/af_nova.f32'; SHA256 = '097C54600C8A269BC78DBAFFD030B69A6F28D83A5ED71D221507FCB26DB520F0'; Open = 'Not heard' }
+            af_sky = @{ Label = 'Sky'; Height = 0.783; GainDb = 0.0; File = 'student/voices/af_sky.f32'; SHA256 = '30863E7BEFA969A80C3A2194D9552E78D3851F09A6D56AEFBF2F958BA86AC87B'; Open = 'Not heard' }
+            am_puck = @{ Label = 'Puck'; Height = 0.548; GainDb = 0.0; File = 'student/voices/am_puck.f32'; SHA256 = 'C5CB855451200256445077698E586D16FA22435B2CEAC28CEC47C0E7C4949F12'; Open = 'Not heard' }
+            bf_emma = @{ Label = 'Emma'; Height = 0.939; GainDb = 0.0; File = 'student/voices/bf_emma.f32'; SHA256 = '8184D62C2D3CD3B3514158E21D7545A918B5314E77EC69720CAA869CA93F6790'; Open = 'Not heard' }
+            bm_lewis = @{ Label = 'Lewis'; Height = 0.517; GainDb = 0.0; File = 'student/voices/bm_lewis.f32'; SHA256 = '0C42DB078E7D5A1EAF195A7893D469BFA0AE48BB4EC1E851217C1B40CBF508BA'; Open = 'Not heard' }
+            hf_alpha = @{ Label = 'Alpha'; Height = 1.023; GainDb = 0.0; File = 'student/voices/hf_alpha.f32'; SHA256 = '154156EDDF9F215E3BBDC73CC5F1907558AFE4BAC8C9340C773552C75DD746E2'; Open = 'Not heard' }
+            zf_xiaoxiao = @{ Label = 'Xiaoxiao'; Height = 1.167; GainDb = 0.0; File = 'student/voices/zf_xiaoxiao.f32'; SHA256 = '0C7C1895B7065EB0280F89B84EA71C5D35FB65A172D0BCCD399B04C44A444EEA'; Open = 'Not heard' }
+            zm_yunxi = @{ Label = 'Yunxi'; Height = 0.761; GainDb = 0.0; File = 'student/voices/zm_yunxi.f32'; SHA256 = 'DB099E83DD1918061FF25623F60E7D0D5FAACC07C9B2178903F6B0F8D025B7FD'; Open = 'Not heard' }
         }
         SHA256 = @{
             af_alloy = '6D877149DD8B348FBAD12E5845B7E43D975390E9F3B68A811D1D86168BEF5AA3'
