@@ -813,7 +813,7 @@ try {
                 if ($i -lt $passages.Length) { $capacityWaitMs += $wait.Elapsed.TotalMilliseconds }
                 $bytes = [byte[]]::new(2 * $slot.Samples)
                 $Marshal::Copy($slot.Pcm, $bytes, 0, $bytes.Length)
-                $said.Add($bytes)
+                $said.Add($bytes); . $arrive
                 $rendered.Add($wait.Elapsed.TotalMilliseconds)
                 if ($said.Count -eq 1) { $firstMs = $documentClock.Elapsed.TotalMilliseconds }
             }
@@ -892,6 +892,10 @@ try {
         try {
         for ($pass = 0; $pass -lt $passes; $pass++) {
             $overlap = $streamDocument -or $frontOnly -or $pass % 2 -eq 0; $cpuTotal = 0.0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0; $stageTotals = @{}; $trail.Clear(); $coreMs = @{}; $coreN = @{}; $gc0 = @(0..2 | ForEach-Object { [GC]::CollectionCount($_) }); $gcPause0 = [GC]::GetTotalPauseDuration().TotalMilliseconds
+            $given = [Security.Cryptography.IncrementalHash]::CreateHash([Security.Cryptography.HashAlgorithmName]::SHA256)
+            # When each passage was there, and how long collections held everything up since the one before. No single pause was longer.
+            $arrived = [Collections.Generic.List[double]]::new(); $pauses = @{ Most = 0.0; Before = $gcPause0 }
+            $arrive = { $arrived.Add($documentClock.Elapsed.TotalMilliseconds); $held = [GC]::GetTotalPauseDuration().TotalMilliseconds; $pauses.Most = [Math]::Max($pauses.Most, $held - $pauses.Before); $pauses.Before = $held }
             $rendered = [Collections.Generic.List[double]]::new(); $ahead = [Collections.Generic.Queue[object]]::new(); $asked = 0; $deep = $overlap ? $workers : 0
             if ($null -ne $ready) { $null = $ready.Wait(); $lines.Add("WorkersReadyMs=$($readyClock.Elapsed.TotalMilliseconds.ToString('F1',$inv)) Workers=$workers"); $ready = $null }
             $documentClock = [Diagnostics.Stopwatch]::StartNew()
@@ -929,11 +933,13 @@ try {
                         $Marshal::WriteInt32($slot.State, $slot.Samples)
                         if (!$i) { $streamRunning = $streamShell.BeginInvoke() }
                     } elseif ($frontOnly) {
-                        # The front end alone: silence of the passage's length stands in for its samples.
-                        $said.Add([byte[]]::new(600 * $job.Ticks))
+                        # The front end alone: silence of the passage's length stands in for its samples. The document's hash then says
+                        # nothing, so pass 1 hashes all that the generator would have been given. That pass's time includes it.
+                        if ($pass -eq 1) { $given.AppendData($job.Input.Bytes, 0, ($validPcmOffset -gt 0 ? $validPcmOffset : $job.Input.Bytes.Length)); if ($job.Kms -is [byte[]]) { $given.AppendData($job.Kms) } }
+                        $said.Add([byte[]]::new(600 * $job.Ticks)); . $arrive
                         if (!$i) { $firstMs = $documentClock.Elapsed.TotalMilliseconds }
                     } else {
-                        $said.Add((& $finish $job))
+                        $said.Add((& $finish $job)); . $arrive
                         if (!$i) { $firstMs = $documentClock.Elapsed.TotalMilliseconds }
                     }
                 }
@@ -954,6 +960,13 @@ try {
             if ($streamDocument) {
                 $lines.Add("StreamPass=$pass RequiredPcmTiles=$requiredTiles RenderedPcmTiles=$executedTiles DspInputWaitMs=$(($dspWaitTicks/19200.0).ToString('F3',$inv)) ProducerCapacityWaitMs=$($capacityWaitMs.ToString('F3',$inv))")
             }
+            # As a listener has it who starts at the first passage: the longest wait between two passages, the least sound still in hand
+            # when one arrived, and the silence there would have been.
+            $gap = 0.0; $lead = [double]::PositiveInfinity; $stall = 0.0; $played = 0.0
+            for ($k = 1; $k -lt $arrived.Count; $k++) { $gap = [Math]::Max($gap, $arrived[$k] - $arrived[$k - 1]); $played += $said[$k - 1].Length / 48.0; $have = $played + $stall - ($arrived[$k] - $arrived[0]); $lead = [Math]::Min($lead, $have); if ($have -lt 0) { $stall -= $have } }
+            if ($frontOnly -and $pass -eq 1) { $lines.Add("GeneratorInputSHA256=$([Convert]::ToHexString($given.GetHashAndReset()))") }
+            $slow = [double[]]@($prepared | Sort-Object)
+            $lines.Add("Latency=$pass FirstMs=$($firstMs.ToString('F1',$inv)) LongestGapMs=$($gap.ToString('F1',$inv)) LeastLeadMs=$($lead.ToString('F0',$inv)) StallMs=$($stall.ToString('F0',$inv)) PassageMedianMs=$($slow[[int][Math]::Floor($slow.Length / 2)].ToString('F1',$inv)) Passage95Ms=$($slow[[int][Math]::Floor(0.95 * ($slow.Length - 1))].ToString('F1',$inv)) PassageWorstMs=$($slow[-1].ToString('F1',$inv)) MostPauseBetweenPassagesMs=$($pauses.Most.ToString('F1',$inv))")
             $generatorMetric = $streamDocument ? 'ConsumerWaitMs' : 'Generator'
             $lines.Add("DocumentPass=$pass Overlap=$overlap Invocations=$invocations Ms=$($documentMs.ToString('F3',$inv)) Seconds=$(($documentBytes/48000.0).ToString('F3',$inv)) FirstMs=$($firstMs.ToString('F3',$inv)) Cleared=$(!$streamDocument -and $pass % 4 -eq 3) $generatorMetric=$(($rendered.Count ? [Linq.Enumerable]::Average($rendered) : 0.0).ToString('F1',$inv)) Prepare=$(([Linq.Enumerable]::Average($prepared)).ToString('F1',$inv)) Each=$(@($prepared).ForEach({ $_.ToString('F1',$inv) }) -join ',') CpuMs=$($cpuTotal.ToString('F0',$inv)) Stages=$(@($stageTotals.Keys | Sort-Object).ForEach({ "${_}:$(([double]$stageTotals[$_]).ToString('F0',$inv))" }) -join ',') Cores=$(@($coreMs.Keys | Sort-Object).ForEach({ "${_}:$($coreN[$_])x$(([double]$coreMs[$_]/$coreN[$_]).ToString('F0',$inv))" }) -join ',') GC=$(@(0..2 | ForEach-Object { [GC]::CollectionCount($_) - $gc0[$_] }) -join '/') GcPauseMs=$(([GC]::GetTotalPauseDuration().TotalMilliseconds - $gcPause0).ToString('F0',$inv)) SHA256=$hash")
         }
