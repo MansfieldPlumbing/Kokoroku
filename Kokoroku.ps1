@@ -5658,6 +5658,8 @@ class StudentSetup {
     [int] $Until              # the last place where it can be paid
     [bool] $Holds
 }
+# A question under discussion: what was asked, or what a denial or a statement leaves open. The full words of it, by root.
+class StudentAsked { [int[]] $Roots; [int] $Word; [int] $Until; [int] $Weight }   # 3 asked, 2 denied, 1 only stated
 # Every word she knows by number. The text of a word is looked at the first time only.
 # student/word-bearings.txt, read once.
 class StudentBearings {
@@ -5704,6 +5706,9 @@ class StudentWordIds {
     [System.Collections.Generic.List[int]] $Bears = [System.Collections.Generic.List[int]]::new()
     [System.Collections.Generic.List[int]] $Under = [System.Collections.Generic.List[int]]::new()
     [StudentBearings] $Table
+    [System.Collections.Generic.List[int]] $Deeds = [System.Collections.Generic.List[int]]::new()
+    # A word by what it is or does, whatever its form.
+    [int] Core([int] $id) { [int] $d = $this.Deeds[$id]; return $d -ge 0 ? $d : $this.Roots[$id] }
     # Its shape beside a verb: 1 is, 2 my, 3 their, 4 the, 5 me, 6 you, 7 them, 8 the dog's, 9 who or to, 0 none of these.
     [System.Collections.Generic.List[int]] $Shapes = [System.Collections.Generic.List[int]]::new()
     static [string[]] $ShapeWords = @('is are was were been being am be got get gets', 'my our', 'his her their your its', 'the a an this that these those some old little poor', 'i me we us', 'you', 'he him she they them', '', 'who which whoever to of and or it there what', 'in at from with on near by beside', 'if unless whether suppose imagine', 'very so really truly quite too terribly badly')
@@ -5724,12 +5729,17 @@ class StudentWordIds {
         $this.Seen[$written] = $id; return $id
     }
     hidden [int] Learn([string] $w) {
-        [int] $id = $this.Roots.Count; $this.Seen[$w] = $id; $this.Roots.Add($id); $this.Bits.Add(0); $this.Bears.Add(0); $this.Under.Add(0); $this.Shapes.Add($this.ShapeFor($w)); [int] $is = 0; $null = $this.Listed.TryGetValue($w, [ref]$is); $t = $this.Turning
+        [int] $id = $this.Roots.Count; $this.Seen[$w] = $id; $this.Roots.Add($id); $this.Bits.Add(0); $this.Bears.Add(0); $this.Under.Add(0); $this.Deeds.Add(-1); $this.Shapes.Add($this.ShapeFor($w)); [int] $is = 0; $null = $this.Listed.TryGetValue($w, [ref]$is); $t = $this.Turning
         [bool] $small = $t.Small.Contains($w); [bool] $person = $t.Person.ContainsKey($w); [bool] $helps = [Array]::IndexOf([StudentTurns]::Helping, $w) -ge 0; [bool] $form = $t.Base.ContainsKey($w)
         if ($person) { $is = $is -bor 2 }; if ($helps) { $is = $is -bor 4 }; if ($form) { $is = $is -bor 32 }; if ($w.EndsWith("n't", [System.StringComparison]::Ordinal)) { $is = $is -bor 4194304 -bor 131072 }
         if ($w.EndsWith('er', [System.StringComparison]::Ordinal)) { $is = $is -bor 33554432 }; if ($w.EndsWith('ly', [System.StringComparison]::Ordinal)) { $is = $is -bor 67108864 }
         [int] $kind = $t.Kind ? $t.Kind.Invoke($w) : 0; [string] $root = $w
         if (!$small -and !$person -and !$helps -and !$this.Lights.Contains($w)) { $is = $is -bor 1; $root = $t.Root([StudentContexts]::Plain($w)); if (![string]::Equals($root, $w, [System.StringComparison]::Ordinal)) { $this.Roots[$id] = $this.Of($root) } }
+        # What is done, whenever it is done: moved is move and ate is eat. Below zero if it is no such form.
+        [string] $does = ''; if ($form) { $does = $t.Base[$w] } elseif ($w.Length -gt 4 -and $w.EndsWith('ed', [System.StringComparison]::Ordinal) -and $t.Kind) {
+            foreach ($cut in 1, 2, 3) { $stem = $w.Substring(0, $w.Length - $cut); if (($cut -lt 3 -or $w[-3] -eq $w[-4]) -and ($t.Kind.Invoke($stem) -band 2)) { $does = $stem; break } }
+        }
+        if ($does -and !$small -and !$helps) { [int] $of = $this.Of($does); $this.Deeds[$id] = $this.Roots[$of] }
         if ($kind -eq 2) { $is = $is -bor 16 }
         if (!$small -and !$person -and !$helps -and ($form -or ((($kind -bor ($t.Kind ? $t.Kind.Invoke($root) : 0)) -band 2) -ne 0))) { $is = $is -bor 8 }
         $this.Bits[$id] = $is; if ($this.Table) { $found = $this.Table.Listing($w); if ($found) { $this.Bears[$id] = $this.Table.Bits[$found] }; [int] $number = 0; if ($this.Table.Number.TryGetValue($w, [ref]$number) -or ($found -and $this.Table.Number.TryGetValue($found, [ref]$number))) { $this.Under[$id] = $number } }; return $id
@@ -5740,6 +5750,7 @@ class StudentRelations {
     [StudentWordIds] $Ids
     [System.Collections.Generic.Dictionary[int, int]] $Heard = [System.Collections.Generic.Dictionary[int, int]]::new()   # where each root was last said
     [System.Collections.Generic.List[StudentSetup]] $Open = [System.Collections.Generic.List[StudentSetup]]::new()
+    [System.Collections.Generic.List[StudentAsked]] $Asked = [System.Collections.Generic.List[StudentAsked]]::new()   # the last one asked is on top
     [int] $Place                             # words before this stretch
     [int[]] $Was = [int[]]@()                # the sentence before, by id
     [int] $WasAt
@@ -5861,10 +5872,10 @@ class StudentRelations {
         if (!$what) { return }
         # It colors the clause it is in, and the words that announce it.
         [int] $from = $begin; while ($from -gt $a -and !($marks[$from] -band 1) -and !($is[$from - 1] -band 512)) { $from-- }; if ($news -ge 0 -and $news -lt $from) { $from = $a }
-        [int] $to = $at + 1; while ($to -lt $b -and !($marks[$to] -band 1) -and !($is[$to] -band 512)) { $to++ }; $kind = [StudentDoing]$what
+        [int] $to = $at + 1; while ($to -lt $b -and !($marks[$to] -band 1) -and !($is[$to] -band 512)) { $to++ }; $kind = [StudentDoing]$what; [bool] $again = $null -ne $this.Made[$at] -and ($this.Made[$at].Kind -band [StudentDoing]::Known)
         if ($what -eq 16384) { $this.Stretch($from, $to, $kind, -1.8 * $best, 1.0 - 0.3 * $best, 1.0 + 0.16 * $best); if ($this.Made[$at].Lean -le 0) { $this.Made[$at].Hold = [int][Math]::Round(2.4 * $best) } }
-        elseif ($what -eq 32768) { $this.Stretch($from, $to, $kind, 0.5 * $best, 1.0 + 0.22 * $best, 1.0 - 0.05 * $best); $this.LeanOn($at, $kind, 4.0 * $best, 2, $id[$begin]) }
-        elseif ($what -eq 65536) { $this.Stretch($from, $to, $kind, 1.4 * $best, 1.0 + 0.28 * $best, 1.0 - 0.04 * $best); $this.LeanOn($at, $kind, 2.5 * $best, 1, $id[$begin]) }
+        elseif ($what -eq 32768) { $this.Stretch($from, $to, $kind, 0.5 * $best, 1.0 + 0.22 * $best, 1.0 - 0.05 * $best); if (!$again) { $this.LeanOn($at, $kind, 4.0 * $best, 2, $id[$begin]) } }
+        elseif ($what -eq 65536) { $this.Stretch($from, $to, $kind, 1.4 * $best, 1.0 + 0.28 * $best, 1.0 - 0.04 * $best); if (!$again) { $this.LeanOn($at, $kind, 2.5 * $best, 1, $id[$begin]) } }
         else { $this.Stretch($from, $to, $kind, 0.3, 1.08, 1.0); $this.LeanOn($at, $kind, 3.5 * $best, 3, $id[$begin]); $this.Made[$at].Late = 6 }   # a late top is how disbelief is said: Ward 2025, some 80 ms
         if ($this.Made[$at].Against -lt 0) { $this.Made[$at].Against = $id[$begin] }
     }
@@ -5934,10 +5945,17 @@ class StudentRelations {
             if (!($is[$i] -band 1)) { continue }; [int] $at = 0; if ($this.Heard.TryGetValue($root[$i], [ref]$at) -and $this.Place + $i - $at -le [StudentRelations]::Reach -and ($this.Was.Length -eq 0 -or $at -ge $this.WasAt)) { $known[$i - $a] = $true; $old++ } else { $new++; if ($firstNew -lt 0) { $firstNew = $i }; $lastNew = $i }
             $this.Heard[$root[$i]] = $this.Place + $i
         }
-        # The answer to a question, when it is one phrase and the rest was in the question.
-        if ($this.Awaited(1) -and !$asks -and $new -gt 0 -and $lastNew - $firstNew -eq $new - 1 -and $new -le 3 -and !($is[$lastNew] -band 48)) {
-            [int] $asked = 0; [int] $back = 0; foreach ($w in $this.Was) { if (($this.Ids.Bits[$w] -band 262145) -eq 1) { $asked++; for ([int] $j = $a; $j -lt $b; $j++) { if ($root[$j] -eq $this.Ids.Roots[$w]) { $back++; break } } } }
-            if ($back -gt 0 -and 2 * $back -ge $asked) { $answer = $lastNew; $this.LeanOn($lastNew, [StudentDoing]::Answer, 3.5, 2, $this.Awaited(1).Word) }
+        # The answer to a question, when it is one phrase and the rest was in the question. Questions wait on a stack, and what is answered goes, with all
+        # that was asked since (after Grove and White 2025). A denial leaves one open too: he did not win, my sister won. So does a statement, but only for
+        # the next sentence, only with the same doing, and only for who does it.
+        if (!$asks) {
+            for ([int] $k = $this.Asked.Count - 1; $k -ge 0; $k--) {
+                $q = $this.Asked[$k]; if ($q.Until -lt $now -or $answer -ge 0) { continue }; [int] $back = 0; [int] $first = -1; [int] $end = -1; [int] $more = 0; [int] $does = -1
+                for ([int] $i = $a; $i -lt $b; $i++) { if (($is[$i] -band 1) -and !($is[$i] -band 262144)) { if ([Array]::IndexOf($q.Roots, $this.Ids.Core($id[$i])) -ge 0) { $back++; if ($does -lt 0 -and (($is[$i] -band 8) -or $this.Ids.Deeds[$id[$i]] -ge 0)) { $does = $i } } else { $more++; if ($first -lt 0) { $first = $i }; $end = $i } } }
+                if (!$back -or !$more -or $more -gt 3 -or $end - $first -ne $more - 1 -or 2 * $back -lt $q.Roots.Length -or ($is[$end] -band 48)) { continue }
+                if ($q.Weight -lt 3 -and ($does -lt 0 -or ($q.Weight -eq 1 -and $end -gt $does) -or ($q.Weight -eq 2 -and $end -gt $does -and $first -lt $does))) { continue }
+                $answer = $end; $this.LeanOn($end, [StudentDoing]::Answer, ($q.Weight -eq 1 ? 2.5 : 3.5), 2, $q.Word); $this.Asked.RemoveRange($k, $this.Asked.Count - $k)
+            }
         }
 
         # The red one, where the blue one was. And the blue one again, after all, though it was broken.
@@ -5984,6 +6002,12 @@ class StudentRelations {
         if ($size -gt 2 -and ($is[$a + 1] -band 8)) { $this.Await([StudentAwaits]::Trying, $a + 1, $soon, $false) }
         if ($fail -ge 0) { $this.Await([StudentAwaits]::Missing, $fail, $soon, $false) }
         if ($size -gt 3 -and ($is[$a] -band 2097152) -and $v -ge 0) { [int] $what = $this.Ids.Bits[$root[$v]]; [int] $kind = $what -band 32768 ? 4 : $what -band 65536 ? 8 : 0; if ($kind) { if ($no) { $kind = $kind -bor 64 }; $this.Await([StudentAwaits]$kind, $v, $soon, $false) } }
+        for ([int] $k = $this.Asked.Count - 1; $k -ge 0; $k--) { if ($this.Asked[$k].Weight -eq 1 -or $this.Asked[$k].Until -lt $now) { $this.Asked.RemoveAt($k) } }
+        [int] $many = 0; for ([int] $i = $a; $i -lt $b; $i++) { if (($is[$i] -band 262145) -eq 1) { $many++ } }
+        if ($many -and $many -le 6) {
+            $q = [StudentAsked]::new(); $q.Weight = $asks ? 3 : $no ? 2 : 1; $q.Until = $now + $soon; $q.Word = $id[$which -ge 0 ? $which : $v -ge 0 ? $v : $a]; $q.Roots = [int[]]::new($many); $many = 0
+            for ([int] $i = $a; $i -lt $b; $i++) { if (($is[$i] -band 262145) -eq 1) { $q.Roots[$many++] = $this.Ids.Core($id[$i]) } }; if ($this.Asked.Count -ge 4) { $this.Asked.RemoveAt(0) }; $this.Asked.Add($q)
+        }
         $this.Was = [int[]]::new($size); [Array]::Copy($id, $a, $this.Was, 0, $size); $this.WasAt = $now
         if ($this.Heard.Count -gt 1024) { $this.Heard.Clear() }
     }
