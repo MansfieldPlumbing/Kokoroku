@@ -6298,8 +6298,8 @@ class StudentBearings {
     [System.Collections.Generic.Dictionary[int, int]] $Pairs = [System.Collections.Generic.Dictionary[int, int]]::new()
     StudentBearings([string] $text) {
         foreach ($line in $text.Replace("`r", '').Split([char]10)) {
-            if (!$line -or $line[0] -eq [char]35) { continue }; [int] $cut = $line.IndexOf([char]32); $kind = $line.Substring(0, $cut); $rest = $line.Substring($cut + 1); [int] $bit = [int][StudentBearing]$kind.TrimEnd([char]43)
-            if ($kind.EndsWith('+')) { foreach ($pair in $rest.Split([char]59)) { $w = $pair.Trim().Split([char]32); $this.Add($w[0], 4096); $this.Pairs[$this.Count($w[0]) * 1024 + $this.Count($w[1])] = $bit } } else { foreach ($w in $rest.Split([char]32)) { $this.Add($w, $bit) } }
+            if ($line.Length -eq 0 -or $line[0] -eq [char]35) { continue }; [int] $cut = $line.IndexOf([char]32); $kind = $line.Substring(0, $cut); $rest = $line.Substring($cut + 1); [int] $bit = [int][StudentBearing]$kind.TrimEnd([char]43)
+            if ($kind.EndsWith('+')) { foreach ($pair in $rest.Split([char]59)) { [string[]] $two = $pair.Trim().Split([char]32); $this.Add($two[0], 4096); $this.Pairs[$this.Count($two[0]) * 1024 + $this.Count($two[1])] = $bit } } else { foreach ($w in $rest.Split([char]32)) { $this.Add($w, $bit) } }
         }
     }
     hidden [void] Add([string] $w, [int] $bit) { [int] $had = 0; $null = $this.Bits.TryGetValue($w, [ref]$had); $this.Bits[$w] = $had -bor $bit }
@@ -6307,7 +6307,7 @@ class StudentBearings {
     # The listed word this is a form of, or nothing: died, robbed, tries.
     [string] Listing([string] $w) {
         if ($this.Bits.ContainsKey($w)) { return $w }; if ($w.EndsWith("'s", [System.StringComparison]::Ordinal)) { $w = $w.Substring(0, $w.Length - 2); if ($this.Bits.ContainsKey($w)) { return $w } }; [int] $n = $w.Length
-        foreach ($end in 's', 'es', 'd', 'ed', 'ing') {
+        foreach ($end in [string[]]@('s', 'es', 'd', 'ed', 'ing')) {
             if ($n - $end.Length -lt 3 -or !$w.EndsWith($end, [System.StringComparison]::Ordinal)) { continue }; $stem = $w.Substring(0, $n - $end.Length); if ($end -ceq 'd' -and $stem[-1] -ne [char]101) { continue }; if ($this.Bits.ContainsKey($stem)) { return $stem }
             if ($end -ceq 'ing' -and $this.Bits.ContainsKey($stem.Insert($stem.Length, 'e'))) { return $stem.Insert($stem.Length, 'e') }
             if ($stem.Length -gt 3 -and $stem[-1] -eq $stem[-2] -and $this.Bits.ContainsKey($stem.Substring(0, $stem.Length - 1))) { return $stem.Substring(0, $stem.Length - 1) }
@@ -6331,7 +6331,13 @@ class StudentWordIds {
     [System.Collections.Generic.HashSet[string]] $Lights = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     [System.Collections.Generic.List[int]] $Roots = [System.Collections.Generic.List[int]]::new()
     [System.Collections.Generic.List[int]] $Bits = [System.Collections.Generic.List[int]]::new()
-    [object] $Turning                        # a StudentTurns, compiled or not
+    # What StudentTurns knows of words: light ones, the plain form of a verb, whose person it is, what a word can be, and what it is a form of.
+    [System.Collections.Generic.HashSet[string]] $Small
+    [System.Collections.Generic.Dictionary[string, string]] $Base
+    [System.Collections.Generic.Dictionary[string, string]] $Person
+    [string[]] $Helping
+    [System.Func[string, int]] $Kind
+    [System.Func[string, string]] $Root
     # The bearing of a word on whom it happens to, and its number in the table where two words have one together.
     [System.Collections.Generic.List[int]] $Bears = [System.Collections.Generic.List[int]]::new()
     [System.Collections.Generic.List[int]] $Under = [System.Collections.Generic.List[int]]::new()
@@ -6348,8 +6354,8 @@ class StudentWordIds {
         if (![StudentWordIds]::ShapeOf) { $of = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal); for ([int] $k = 0; $k -lt 12; $k++) { foreach ($x in [StudentWordIds]::ShapeWords[$k].Split([char]32)) { if ($x) { $of[$x] = $k + 1 } } }; [StudentWordIds]::ShapeOf = $of }
         [int] $is = 0; if ([StudentWordIds]::ShapeOf.TryGetValue($w, [ref]$is)) { return $is }; if ($w.EndsWith("'s", [System.StringComparison]::Ordinal)) { return 8 }; return 0
     }
-    StudentWordIds([object] $turns) {
-        $this.Turning = $turns; foreach ($w in [StudentWordIds]::Light.Split([char]32)) { $null = $this.Lights.Add($w) }
+    StudentWordIds([System.Collections.Generic.HashSet[string]] $small, [System.Collections.Generic.Dictionary[string, string]] $base, [System.Collections.Generic.Dictionary[string, string]] $person, [string[]] $helping, [System.Func[string, int]] $kind, [System.Func[string, string]] $root) {
+        $this.Small = $small; $this.Base = $base; $this.Person = $person; $this.Helping = $helping; $this.Kind = $kind; $this.Root = $root; foreach ($w in [StudentWordIds]::Light.Split([char]32)) { $null = $this.Lights.Add($w) }
         foreach ($line in [StudentWordIds]::Lists) { $w = $line.Split([char]32); [int] $bit = [int][StudentWordIs]$w[0]; for ([int] $i = 1; $i -lt $w.Length; $i++) { [int] $had = 0; $null = $this.Listed.TryGetValue($w[$i], [ref]$had); $this.Listed[$w[$i]] = $had -bor $bit } }
     }
     # The number of a word as it is written. Every way of writing it has the same one.
@@ -6359,19 +6365,19 @@ class StudentWordIds {
         $this.Seen[$written] = $id; return $id
     }
     hidden [int] Learn([string] $w) {
-        [int] $id = $this.Roots.Count; $this.Seen[$w] = $id; $this.Roots.Add($id); $this.Bits.Add(0); $this.Bears.Add(0); $this.Under.Add(0); $this.Deeds.Add(-1); $this.Shapes.Add($this.ShapeFor($w)); [int] $is = 0; $null = $this.Listed.TryGetValue($w, [ref]$is); $t = $this.Turning
-        [bool] $small = $t.Small.Contains($w); [bool] $person = $t.Person.ContainsKey($w); [bool] $helps = [Array]::IndexOf($t.Helping, $w) -ge 0; [bool] $form = $t.Base.ContainsKey($w)
-        if ($person) { $is = $is -bor 2 }; if ($helps) { $is = $is -bor 4 }; if ($form) { $is = $is -bor 32 }; if ($w.EndsWith("n't", [System.StringComparison]::Ordinal)) { $is = $is -bor 4194304 -bor 131072 }
+        [int] $id = $this.Roots.Count; $this.Seen[$w] = $id; $this.Roots.Add($id); $this.Bits.Add(0); $this.Bears.Add(0); $this.Under.Add(0); $this.Deeds.Add(-1); $this.Shapes.Add($this.ShapeFor($w)); [int] $is = 0; $null = $this.Listed.TryGetValue($w, [ref]$is)
+        [bool] $tiny = $this.Small.Contains($w); [bool] $who = $this.Person.ContainsKey($w); [bool] $helps = [System.Array]::IndexOf($this.Helping, $w) -ge 0; [bool] $form = $this.Base.ContainsKey($w)
+        if ($who) { $is = $is -bor 2 }; if ($helps) { $is = $is -bor 4 }; if ($form) { $is = $is -bor 32 }; if ($w.EndsWith("n't", [System.StringComparison]::Ordinal)) { $is = $is -bor 4194304 -bor 131072 }
         if ($w.EndsWith('er', [System.StringComparison]::Ordinal)) { $is = $is -bor 33554432 }; if ($w.EndsWith('ly', [System.StringComparison]::Ordinal)) { $is = $is -bor 67108864 }
-        [int] $kind = $t.Kind ? $t.Kind.Invoke($w) : 0; [string] $root = $w
-        if (!$small -and !$person -and !$helps -and !$this.Lights.Contains($w)) { $is = $is -bor 1; $root = $t.Root([StudentContexts]::Plain($w)); if (![string]::Equals($root, $w, [System.StringComparison]::Ordinal)) { $this.Roots[$id] = $this.Of($root) } }
+        [int] $can = $this.Kind.Invoke($w); [string] $plain = $w
+        if (!$tiny -and !$who -and !$helps -and !$this.Lights.Contains($w)) { $is = $is -bor 1; $plain = $this.Root.Invoke($w); if (![string]::Equals($plain, $w, [System.StringComparison]::Ordinal)) { $this.Roots[$id] = $this.Of($plain) } }
         # What is done, whenever it is done: moved is move and ate is eat. Below zero if it is no such form.
-        [string] $does = ''; if ($form) { $does = $t.Base[$w] } elseif ($w.Length -gt 4 -and $w.EndsWith('ed', [System.StringComparison]::Ordinal) -and $t.Kind) {
-            foreach ($cut in 1, 2, 3) { $stem = $w.Substring(0, $w.Length - $cut); if (($cut -lt 3 -or $w[-3] -eq $w[-4]) -and ($t.Kind.Invoke($stem) -band 2)) { $does = $stem; break } }
+        [string] $does = ''; if ($form) { $does = $this.Base[$w] } elseif ($w.Length -gt 4 -and $w.EndsWith('ed', [System.StringComparison]::Ordinal)) {
+            foreach ($cut in 1, 2, 3) { $stem = $w.Substring(0, $w.Length - $cut); if (($cut -lt 3 -or $w[-3] -eq $w[-4]) -and ($this.Kind.Invoke($stem) -band 2)) { $does = $stem; break } }
         }
-        if ($does -and !$small -and !$helps) { [int] $of = $this.Of($does); $this.Deeds[$id] = $this.Roots[$of] }
-        if ($kind -eq 2) { $is = $is -bor 16 }
-        if (!$small -and !$person -and !$helps -and ($form -or ((($kind -bor ($t.Kind ? $t.Kind.Invoke($root) : 0)) -band 2) -ne 0))) { $is = $is -bor 8 }
+        if ($does -and !$tiny -and !$helps) { [int] $of = $this.Of($does); $this.Deeds[$id] = $this.Roots[$of] }
+        if ($can -eq 2) { $is = $is -bor 16 }
+        if (!$tiny -and !$who -and !$helps -and ($form -or ((($can -bor $this.Kind.Invoke($plain)) -band 2) -ne 0))) { $is = $is -bor 8 }
         $this.Bits[$id] = $is; if ($this.Table) { $found = $this.Table.Listing($w); if ($found) { $this.Bears[$id] = $this.Table.Bits[$found] }; [int] $number = 0; if ($this.Table.Number.TryGetValue($w, [ref]$number) -or ($found -and $this.Table.Number.TryGetValue($found, [ref]$number))) { $this.Under[$id] = $number } }; return $id
     }
 }
@@ -6392,7 +6398,7 @@ class StudentRelations {
     # The words of this stretch.
     [int[]] $WordId; [int[]] $RootId; [int[]] $Bits; [int[]] $Between
     [bool[]] $Pressed; [bool[]] $Lean; [StudentRelation[]] $Made
-    StudentRelations([object] $turns) { $this.Ids = [StudentWordIds]::new($turns) }
+    StudentRelations([StudentWordIds] $ids) { $this.Ids = $ids }
 
     static [int] Read([string] $gap) {
         [int] $is = 0; [int] $many = 0; [int] $quotes = 0
@@ -6653,7 +6659,7 @@ class StudentRelations {
     }
 }
 # The rows for what the front end read. A word that is leaned on gets the stress of a full word, as in Read-StudentTurns.
-function Read-StudentRelations([StudentRelations] $Relations, $Read, $Turned) {
+function Read-StudentRelations($Relations, $Read, $Turned) {
     $spoken = Get-StudentWords $Read; $count = $spoken.Words.Length; if (!$count) { return }; $forced = [bool[]]::new($count); $leaned = [bool[]]::new($count); foreach ($t in $Turned) { $leaned[$t.Word] = $true }
     foreach ($m in $Read.Marks) { if ($m.Kind -cne 'Emphasis') { continue }; $said = $Read.Spoken.Said; for ($n = 0; $n -lt $count; $n++) { if ($said[$n].SourceStart -eq $m.At) { $forced[$n] = $true; break } } }
     # Capitals on every word are a manner of writing and single none of them out.
@@ -9249,7 +9255,11 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     # The words are listed once, compiled where the package has it, for every rule below.
     if ($lists -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian') { $null = Get-StudentWords $read (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentSpoken', $true) }
     $turned = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { $turns = $Reading ? $Reading.Turns : $null; if (!$turns) { $sets = Use-KokorokuPart $System 'TurnLists' { Open-StudentTurnLists }; $turns = (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentTurns', $true)::new($lists.Small, $sets.Base, $sets.Person, $sets.Joining, $sets.People, $sets.Helping, [StudentBreaths]::Which, $kinds); if ($Reading) { $Reading.Turns = $turns } }; Read-StudentTurns $turns $read $Reading })
-    $relations = $null; $related = @(if ($relate -and $read.Complete) { $relations = $Reading ? $Reading.Relations : $null; if (!$relations) { $sets = Use-KokorokuPart $System 'TurnLists' { Open-StudentTurnLists }; $about = $Reading ? $Reading.Turns : (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentTurns', $true)::new($lists.Small, $sets.Base, $sets.Person, $sets.Joining, $sets.People, $sets.Helping, [StudentBreaths]::Which, $kinds); $relations = [StudentRelations]::new($about); $relations.Ids.Table = Use-KokorokuPart $System 'Bearings' { [StudentBearings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'WordBearings'))) }; if ($Reading) { $Reading.Relations = $relations } }; Read-StudentRelations $relations $read $turned })
+    $relations = $null; $related = @(if ($relate -and $read.Complete) { $relations = $Reading ? $Reading.Relations : $null; if (!$relations) { $relations = [StudentRelations]::new((Use-KokorokuPart $System 'WordIds' {
+            # The words are numbered once for every reading: what a word is does not change with who reads.
+            $sets = Use-KokorokuPart $System 'TurnLists' { Open-StudentTurnLists }; $about = (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentTurns', $true)::new($lists.Small, $sets.Base, $sets.Person, $sets.Joining, $sets.People, $sets.Helping, [StudentBreaths]::Which, $kinds)
+            $formOf = [Func[string, string]]$about.Root; $ids = [StudentWordIds]::new($lists.Small, $sets.Base, $sets.Person, $sets.Helping, $kinds, [Func[string, string]]{ param($w) $formOf.Invoke([StudentContexts]::Plain($w)) }.GetNewClosure())
+            $ids.Table = [StudentBearings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'WordBearings'))); $ids })); if ($Reading) { $Reading.Relations = $relations } }; Read-StudentRelations $relations $read $turned })
     $commas = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { Read-StudentCommas (Use-KokorokuPart $System 'Commas' { $made = [StudentCommas]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'CommaRules')), $System.Manifest.Resources.CommaRules.SHA256.Substring(0, 12), $lists); $made.Settle((Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentCommaFinder', $true)); $made }) $read })
     if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) {
         $commas = @(@($commas) + @(Read-StudentBreaths (Use-KokorokuPart $System 'Breaths' { $made = [StudentBreaths]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'BreathRules')), $System.Manifest.Resources.BreathRules.SHA256.Substring(0, 12), $lists); $made.Settle((Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentBreathing', $true), $kinds); $made }) $read $Reading ([int[]]@($commas.Where({ $_.Rest -lt 100 }).ForEach({ $_.Word })))) | Sort-Object Word)
