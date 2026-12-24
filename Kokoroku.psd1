@@ -351,6 +351,7 @@
         @{ Name = 'Names'; File = 'student/Test-Names.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
         @{ Name = 'Occurrences'; File = 'student/Test-Occurrences.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
         @{ Name = 'Numbers'; File = 'student/Test-Numbers.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
+        @{ Name = 'Phrases'; File = 'student/Test-Phrases.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
         @{ Name = 'Passage'; File = 'student/Test-Passage.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
         @{ Name = 'Gestures'; File = 'student/Test-Gestures.ps1'; Arguments = @{}; Covers = 'Gestures Laughs' }
         @{ Name = 'Baseline'; File = 'student/Test-HeartBaseline.ps1'; Arguments = @{ PackagePath = 'Package' }; Covers = 'Pitch Steady, Field Split' }
