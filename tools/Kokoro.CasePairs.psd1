@@ -54,6 +54,7 @@
         @{ File = 'Invoke-SpeakerObservation.ps1'; Names = 'row Row' }
         @{ File = 'Invoke-SpeakerObservation.ps1'; Names = 'State state' }
         @{ File = 'Invoke-SpeakerObservation.ps1'; Names = 'TokenHash tokenHash' }
+        @{ File = 'Kokoro.LiveStateCheck.ps1'; Names = 'to To(property)' }
         @{ File = 'Kokoroku.ps1'; Names = 'kinds Kinds(property)' }
         @{ File = 'Kokoroku.ps1'; Names = 'place Place(property)' }
         @{ File = 'Kokoroku.ps1'; Names = 'reading Reading(property)' }
