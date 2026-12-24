@@ -12,7 +12,7 @@ This page names the current way to do each job. If a file, a result or your memo
 | Voices | `Kokoroku.psd1` `Voices`. Heart is the default. A new voice needs Scott's ear. |
 | Generator | The live generator: one call from start to stop, any length. On branch `live-generator`: `tools/Export-LiveGenerator.ps1`, then `tools/Set-LiveRun.ps1`. |
 | Feeding it | On `live-generator`: `src/runspace/Kokoro.LiveSession.ps1` and `Kokoro.LiveInput.ps1`. |
-| Voice levels | Live levels, which follow the speech. Never one set for each passage or cut of the text. Design: [the stream contract](docs/results/generator-stream-contract-20261221.md). |
+| Voice levels | One steady set per voice, in `student/voice-levels`. This is the default everywhere. `FollowPitch` (a session setting, and `-FollowPitch` on the live phone run) makes them follow the running pitch instead. Never one set for each passage or cut of the text. |
 | Phone run | On `live-generator`: `tools/Invoke-GeneratorTailProbe.ps1 -Live -Composition Preferred -Silent`. |
 | Build the pair | `./Restore-KokorokuAssets.ps1`, then `./Build-Kokoroku.ps1 -OutputDirectory <folder>`. |
 | Tests | `./Test-Kokoroku.ps1 -Package <folder>`. For the live files, `tools/Test-LiveInput.ps1` and `tools/Test-LiveSession.ps1` on their branch. |
@@ -26,7 +26,7 @@ This page names the current way to do each job. If a file, a result or your memo
 Name the current choice yourself until these change:
 
 - `Kokoroku.ps1` picks `Shipping`, the December 18 front end, when no composition is given. Pass `-Composition Preferred`.
-- `student/Invoke-HeartUtterance.ps1` uses one level set for each passage (`-LevelMode Passage`) and runs the generator by windows.
+- `student/Invoke-HeartUtterance.ps1` runs the generator by windows. Its levels are the steady ones.
 - `hexagon-sound/Generator-default.dll` in the assets is the 208x window generator, not the live one.
 
 ## Kept only to compare against

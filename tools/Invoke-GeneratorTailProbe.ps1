@@ -55,7 +55,6 @@ param(
     [ValidateRange(1, 8)][int] $Workers = 1,
     # A document's front end alone, with the generator call left out (silence stands in for each passage's samples).
     [switch] $FrontOnly,
-    [ValidatePattern('^(Passage|Steady|Trailing[0-9]+)$')][string] $LevelMode = 'Passage',
     # The phone makes each passage's generator coefficients from its text, instead of reading heart-style.bin.
     [switch] $PhoneStyle,
     # An emission with -InputRing -InputRingMailbox: the phone fills the input ring span by span while the DSP runs, from
@@ -67,11 +66,15 @@ param(
     # weights.bin and tables.bin. Always silent. -LiveOrigin starts the noise that many spans into the stream.
     [switch] $Live,
     [string] $LiveInputAssembly,
-    [ValidateRange(0, 9000000000000)][long] $LiveOrigin
+    [ValidateRange(0, 9000000000000)][long] $LiveOrigin,
+    # The passes one by one: N as usual, P prepared, S prepared and as short as the generator's speed test, R ten seconds' rest.
+    [ValidatePattern('^[NPSR]+$')][string] $LivePlan,
+    # The voice levels follow the running pitch, in place of one steady set per voice.
+    [switch] $FollowPitch
 )
 $ErrorActionPreference = 'Stop'
 if ($Live -and ($GeneratorAssembly -or $RingFeed -or $Serve -or $Speech -or !$Composition -or !$LiveInputAssembly -or !$Silent)) { throw 'Live needs a composition, the input assembly and Silent, and no other mode.' }
-if ($Live) { $CapturePcm = $true }
+if ($Live) { $CapturePcm = $true } elseif ($FollowPitch) { throw 'Only the live generator follows the pitch.' }
 if ($HeartStyle -and !$StudentHeart) { throw 'Heart style requires StudentHeart' }
 if ($StreamDocument -and (!$Document -or !$PhoneStyle -or !$SharedWorkspace -or !$Silent)) { throw 'StreamDocument needs a silent phone-style document with shared workspace.' }
 if ($PhoneStyle -and (!$HeartStyle -or !$Composition)) { throw 'Phone style needs HeartStyle and a composition' }
@@ -136,7 +139,7 @@ if ($GeneratorAssembly) {
     if ($StudentHeart) { [IO.File]::AppendAllText($spec, "StudentHeart=True`n") }
     if ($HeartStyle) { [IO.File]::AppendAllText($spec, "HeartStyle=True`n") }
     if ($PhoneStyle) { [IO.File]::AppendAllText($spec, "PhoneStyle=True`n") }
-    if ($Document) { [IO.File]::AppendAllText($spec, "Document=$Document`nWorkers=$Workers`nLevels=$LevelMode`n") }
+    if ($Document) { [IO.File]::AppendAllText($spec, "Document=$Document`nWorkers=$Workers`n") }
     if ($FrontOnly) { [IO.File]::AppendAllText($spec, "FrontOnly=True`n") }
     if ($StreamDocument) { [IO.File]::AppendAllText($spec, "StreamDocument=True`n") }
     if ($VoicePacks) { [IO.File]::AppendAllText($spec, "VoiceTags=True`n") }
@@ -149,7 +152,7 @@ if ($CapturePcm) {
 }
 if ($ExpectedPcmSHA256) { [IO.File]::AppendAllText($spec, "ExpectedPcmSHA256=$ExpectedPcmSHA256`n") }
 if ($Silent) { [IO.File]::AppendAllText($spec, "Silent=1`n") }
-if ($Live) { [IO.File]::AppendAllText($spec, "Live=True`nWorkers=$Workers`nComposition=$Composition`nLiveOrigin=$LiveOrigin`n") }
+if ($Live) { [IO.File]::AppendAllText($spec, "Live=True`nWorkers=$Workers`nComposition=$Composition`nLiveOrigin=$LiveOrigin`n$(if ($LivePlan) { "LivePlan=$LivePlan`n" })$(if ($FollowPitch) { "FollowPitch=True`n" })") }
 if ($RingFeed) {
     $ringLines = [IO.File]::ReadAllLines((Join-Path $emission 'input-ring.txt')); $h = $ringLines[0].Split(' ')
     $ring = @{}; for ($i = 0; $i -lt $h.Count; $i += 2) { $ring[$h[$i]] = [long]$h[$i + 1] }

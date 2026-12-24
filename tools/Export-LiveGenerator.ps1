@@ -1,15 +1,17 @@
 # Builds the generator that starts and stops on command: fixed buffers, its end set by the producer while it runs, noise and
 # levels per 4.8 s span, a minute's wait for input. Nothing in it grows with length. It is merged from three builds a span apart,
 # made side by side (about 1 GB each) and kept in -Work, so that a failed merge can be tried again without them.
-# Writes the library, folded-tables.json and live-layout.json, which has what the producer needs.
+# Writes the library, folded-tables.json, live-layout.json, which has what the producer needs, and library-source.json: the commit it
+# was made from, clean only if nothing was changed from the start of the three builds to the end of the merge.
 param([Parameter(Mandatory)][string]$OutputDirectory,[Parameter(Mandatory)][string]$Work,[ValidateSet(2,4,8,16)][int]$Slots=4,[ValidateRange(-1,2)][int]$Part=-1,[switch]$MergeOnly)
 $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnostics.Stopwatch]::StartNew()
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'
 . (Join-Path $root 'Invoke-HexagonDevelopment.ps1')
 . (Join-Path $root 'src/jobs/Kokoro.Generator60x16Run.ps1')
+. (Join-Path $root 'src/jobs/Kokoro.SourceState.ps1')
 $options=@{Frames=169561;BatchTiles=4;HvxThreads=4;AdaInMode='Constants';Tail=$true;Front=$true;Whole=$true;Source=$true;Schedule='Backward';SpanTiles=120
     SeededNoise=$true;WeightPlanes=1;ResidentSourceChannels=@(128,256);AsyncWeights=$true;HostCoefficients=$true;VectorPackets=$true;PowerVotes=@('HvxPower','CoreMax','HmxPower')
-    SpanSource=$true;WorkspaceWindows=$true;SpinLimitMs=1000;InputRing=$Slots;InputRingMailbox=$true;PcmRing=$true;InputRingOnly=$true;LevelBanks=$true;StreamSeeds=$true;InputRingWaitMs=60000}
+    SpanSource=$true;WorkspaceWindows=$true;SpinLimitMs=1000;InputRing=$Slots;InputRingMailbox=$true;PcmRing=$true;InputRingOnly=$true;LevelBanks=$true;StreamSeeds=$true;InputRingWaitMs=60000;SpanClock=$true}
 $plain=[Text.Json.JsonSerializerOptions]::new()
 if($Part -ge 0){
     $o=$options.Clone(); $o.Frames+=23040*$Part; $o.SpanEndFromProducer=$true; $o.KeepRingTags=$true
@@ -20,6 +22,7 @@ if($Part -ge 0){
 }
 if(-not $MergeOnly){
     if(Test-Path -LiteralPath $Work){ throw 'Choose a new work directory, or -MergeOnly.' }; $null=New-Item -ItemType Directory -Path $Work
+    Get-KokoroSourceState $root | ConvertTo-Json | Set-Content -LiteralPath "$Work/source.json"
     $made=@(foreach($p in 0,1,2){ Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoProfile','-File',"`"$PSCommandPath`"",'-OutputDirectory',"`"$OutputDirectory`"",'-Work',"`"$Work`"",'-Slots',$Slots,'-Part',$p) -PassThru -NoNewWindow -RedirectStandardOutput "$Work/part$p.log" -RedirectStandardError "$Work/part$p.err" })
     foreach($one in $made){ $null=$one.Handle; $one.WaitForExit() }; if(@($made | Where-Object ExitCode).Count){ throw "A build failed: $((Get-Content "$Work/part*.err" | Select-Object -Last 6) -join ' ')" }
     "Three builds after $([int]$clock.Elapsed.TotalSeconds) s" }
@@ -40,5 +43,7 @@ $stream=$job.Layout.Stream
         LoopFirst=$one.SpanLoop.First;LoopEnd=$one.SpanLoop.End;Ring=$one.InputRing;Spans=@($one.Spans | Select-Object Index,J0,J1,K0,K1,C0,C1,G0,G1,T0,T1) } }) } |
     ConvertTo-Json -Depth 8 | Set-Content -LiteralPath (Join-Path $out 'live-layout.json')
 if($job.Layout.FoldedTables){ $job.Layout.FoldedTables | ConvertTo-Json | Set-Content (Join-Path $out 'folded-tables.json') }
-Get-FileHash -LiteralPath (Join-Path $out 'libkokoro_generator_tail_skel.so')
+$hash=Get-FileHash -LiteralPath (Join-Path $out 'libkokoro_generator_tail_skel.so'); $hash
+$now=Get-KokoroSourceState $root; $then=(Test-Path -LiteralPath "$Work/source.json") ? (Get-Content -LiteralPath "$Work/source.json" -Raw | ConvertFrom-Json) : $null
+[ordered]@{Commit=($then ? $then.Commit : $now.Commit);Clean=[bool]($then -and $then.Clean -and $now.Clean -and $then.Commit -ceq $now.Commit);SHA256=$hash.Hash} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'library-source.json')
 "Done after $([int]$clock.Elapsed.TotalSeconds) s"

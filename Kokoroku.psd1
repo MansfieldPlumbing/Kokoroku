@@ -115,25 +115,31 @@
         Folder = 'consolidation/voices/packs'; Status = 'Reference'; Open = 'With Heart''s timing and pitch, so not the stock speaker''s delivery'
         # Middle pitch against Heart's 194.3 Hz, on five sentences said by the original: Emma 182.5, Adam 113.1. A voice not here speaks at Heart's height.
         Height = @{ bf_emma = 0.939; am_adam = 0.582 }
-        # Voices with their own levels in the phone generator, one entry each. File is made by student/Export-VoiceLevels.ps1, Height is
-        # as above, GainDb brings the phone's sound to the original's loudness. Only an entry with Heard is offered to anyone:
-        # it says who accepted the voice by ear, when, and on what. How to add one: student/Voices.md
+        # The voices to choose from besides Heart, one entry each. Height is as above. GainDb is a volume trim for the phone's sound. Only an
+        # entry with Heard and with its own Levels is offered to anyone: Heard says who accepted the voice by ear, when, and on what.
+        # How to add one: student/Voices.md
         Calibrated = @{
-            af_alloy = @{ Label = 'Alloy'; Height = 0.717; GainDb = -1.7; File = 'student/voices/af_alloy.f32'; SHA256 = 'CB15B83E9AEBAD30AA95EBEF91AE5EF6A8484AB686BF1CE960D974F6EA7B0BEB'
-                Heard = 'Scott, 2026-12-23: chapter 14, paragraph 3, on SM8550, against the original'
-                Open = 'Heart''s timing and melody at Alloy''s height. Heard on one passage; the gain was matched on that passage' }
-            # Measured 2026-12-23 and not heard yet, so not offered. GainDb 0.0 is a place holder until a clip from the phone gives it.
-            af_aoede = @{ Label = 'Aoede'; Height = 0.896; GainDb = 0.0; File = 'student/voices/af_aoede.f32'; SHA256 = '4E639C8EA07D9E0C4D37414DEF988B3FFCEB037EBA8CB0F85896A241A69C2B24'; Open = 'Not heard' }
-            af_bella = @{ Label = 'Bella'; Height = 1.031; GainDb = 0.0; File = 'student/voices/af_bella.f32'; SHA256 = '152E5665351AA84AC89AE1CAC35D623E2D303AD1248C8A11693529F1D006288C'; Open = 'Not heard' }
-            af_nicole = @{ Label = 'Nicole'; Height = 0.779; GainDb = 0.0; File = 'student/voices/af_nicole.f32'; SHA256 = 'FB5B150374562E6DCB29A8CE709CBDDED86F4DF566E398F5530F46D16A13483A'; Open = 'Not heard' }
-            af_nova = @{ Label = 'Nova'; Height = 0.78; GainDb = 0.0; File = 'student/voices/af_nova.f32'; SHA256 = '097C54600C8A269BC78DBAFFD030B69A6F28D83A5ED71D221507FCB26DB520F0'; Open = 'Not heard' }
-            af_sky = @{ Label = 'Sky'; Height = 0.783; GainDb = 0.0; File = 'student/voices/af_sky.f32'; SHA256 = '30863E7BEFA969A80C3A2194D9552E78D3851F09A6D56AEFBF2F958BA86AC87B'; Open = 'Not heard' }
-            am_puck = @{ Label = 'Puck'; Height = 0.548; GainDb = 0.0; File = 'student/voices/am_puck.f32'; SHA256 = 'C5CB855451200256445077698E586D16FA22435B2CEAC28CEC47C0E7C4949F12'; Open = 'Not heard' }
-            bf_emma = @{ Label = 'Emma'; Height = 0.939; GainDb = 0.0; File = 'student/voices/bf_emma.f32'; SHA256 = '8184D62C2D3CD3B3514158E21D7545A918B5314E77EC69720CAA869CA93F6790'; Open = 'Not heard' }
-            bm_lewis = @{ Label = 'Lewis'; Height = 0.517; GainDb = 0.0; File = 'student/voices/bm_lewis.f32'; SHA256 = '0C42DB078E7D5A1EAF195A7893D469BFA0AE48BB4EC1E851217C1B40CBF508BA'; Open = 'Not heard' }
-            hf_alpha = @{ Label = 'Alpha'; Height = 1.023; GainDb = 0.0; File = 'student/voices/hf_alpha.f32'; SHA256 = '154156EDDF9F215E3BBDC73CC5F1907558AFE4BAC8C9340C773552C75DD746E2'; Open = 'Not heard' }
-            zf_xiaoxiao = @{ Label = 'Xiaoxiao'; Height = 1.167; GainDb = 0.0; File = 'student/voices/zf_xiaoxiao.f32'; SHA256 = '0C7C1895B7065EB0280F89B84EA71C5D35FB65A172D0BCCD399B04C44A444EEA'; Open = 'Not heard' }
-            zm_yunxi = @{ Label = 'Yunxi'; Height = 0.761; GainDb = 0.0; File = 'student/voices/zm_yunxi.f32'; SHA256 = 'DB099E83DD1918061FF25623F60E7D0D5FAACC07C9B2178903F6B0F8D025B7FD'; Open = 'Not heard' }
+            af_alloy = @{ Label = 'Alloy'; Height = 0.717; GainDb = 0.0
+                Heard = 'Scott, 2026-12-24, of the one steady level set: "way way better"'
+                Open = 'Heart''s timing and melody at Alloy''s height' }
+            af_aoede = @{ Label = 'Aoede'; Height = 0.896; GainDb = 0.0; Open = 'Not heard' }
+            af_bella = @{ Label = 'Bella'; Height = 1.031; GainDb = 0.0; Open = 'Not heard' }
+            af_nicole = @{ Label = 'Nicole'; Height = 0.779; GainDb = 0.0; Open = 'Not heard' }
+            af_nova = @{ Label = 'Nova'; Height = 0.78; GainDb = 0.0; Open = 'Not heard' }
+            af_sky = @{ Label = 'Sky'; Height = 0.783; GainDb = 0.0; Open = 'Not heard' }
+            am_puck = @{ Label = 'Puck'; Height = 0.548; GainDb = 0.0; Open = 'Not heard' }
+            bf_emma = @{ Label = 'Emma'; Height = 0.939; GainDb = 0.0; Open = 'Not heard' }
+            bm_lewis = @{ Label = 'Lewis'; Height = 0.517; GainDb = 0.0; Open = 'Not heard' }
+            hf_alpha = @{ Label = 'Alpha'; Height = 1.023; GainDb = 0.0; Open = 'Not heard' }
+            zf_xiaoxiao = @{ Label = 'Xiaoxiao'; Height = 1.167; GainDb = 0.0; Open = 'Not heard' }
+            zm_yunxi = @{ Label = 'Yunxi'; Height = 0.761; GainDb = 0.0; Open = 'Not heard' }
+        }
+        # The generator's levels for a voice: the log variance and then the mean, in deviations, of each of its 9,216 channels, in the phone's
+        # units, over five long passages with row 120 (3,968 ticks). A voice not here has Heart's.
+        Levels = @{
+            Heart = 'DFE7BA6CDB9ECCD67DC03E2A6BCE47618A19DCAFA52C69493A378C11655334C4'
+            af_alloy = '229E9F735AA66D61D37A4A936BD1218524B4CCF893755F13E621C79E3BCDC3E1'
+            am_puck = '3D72F2AF9F8E9480B6DCE80F5A3D1478ADC9DF858CCE69F773C9ED331F4B3645'
         }
         SHA256 = @{
             af_alloy = '6D877149DD8B348FBAD12E5845B7E43D975390E9F3B68A811D1D86168BEF5AA3'
@@ -279,9 +285,9 @@
         LaughLong = @{ Pack = $true; In = 'Repository'; File = 'student/gestures/laugh-long.f32'; Kind = 'Voice'; SHA256 = '1C84AAB62F769B86F17C8C95189E1663A9EA02D68558DFCCCF1F6E978D21C084'
             Source = 'As LaughShort'
             Producer = 'Assets generator-reach/scripts/lol.py' }
-        HeartLevels = @{ Pack = $true; In = 'Repository'; File = 'student/heart-levels.f32'; Kind = 'Relationship'; SHA256 = 'B65E317B62209B2B2B7297E82796EEB9B8E18B6B1357D0E925AF777F0FBD81AD'
-            Source = 'How each level inside the Hexagon generator follows a sentence''s length, voicing and pitch, from the CPU generator on 164 sentences in the Preferred voice'
-            Producer = 'Assets hexagon-sound, Learn.ps1, Short.ps1, Fit.ps1 and Pack.ps1' }
+        PitchLevels = @{ Pack = $true; In = 'Repository'; File = 'student/voice-levels/pitch.f32'; Kind = 'Relationship'; SHA256 = 'C3343E85FB1BD236B24C778CE7178D0714E03C8A6C887E0D80E764DD30267B89'
+            Source = 'How each level inside the Hexagon generator moves with the pitch and its spread, for the FollowPitch switch. From the CPU generator on 164 sentences in the Preferred voice'
+            Producer = 'The last third of student/heart-levels.f32 at 22f0f0f. Assets hexagon-sound, Learn.ps1, Short.ps1, Fit.ps1 and Pack.ps1' }
         GeneratorStyleKernel = @{ Pack = $true; In = 'Assets'; File = 'generator-style/StudentGeneratorStyle.dll'; Kind = 'Realization'; SHA256 = 'F8B4B43C43F19A25F522CD09CE8CDAB991DA3539914F2E98035A4628D32182EF'
             Source = 'StudentGeneratorStyle in Kokoroku.ps1, compiled by PSC'
             Producer = './student/Build-StudentAcousticField.ps1 -ClassName StudentGeneratorStyle -OutputPath <assets>/generator-style/StudentGeneratorStyle.dll' }
