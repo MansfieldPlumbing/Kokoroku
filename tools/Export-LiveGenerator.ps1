@@ -12,7 +12,9 @@ param([Parameter(Mandatory)][string]$OutputDirectory,[Parameter(Mandatory)][stri
     # A generator option that the sound does not change with, not in the default build.
     [switch]$MatrixLockApi,
     # For trials: the build without that check. Its library is never marked clean.
-    [switch]$SkipStateCheck)
+    [switch]$SkipStateCheck,
+    # The same generator with clock readings between its parts, for a phone run without -CapturePcm. For measuring only.
+    [switch]$ProfileTiming)
 $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnostics.Stopwatch]::StartNew()
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'
 . (Join-Path $root 'Invoke-HexagonDevelopment.ps1')
@@ -22,7 +24,7 @@ $options=@{Frames=169561;BatchTiles=4;HvxThreads=4;AdaInMode='Constants';Tail=$t
     SeededNoise=$true;WeightPlanes=1;ResidentSourceChannels=@(128,256);AsyncWeights=$true;HostCoefficients=$true;VectorPackets=$true;PowerVotes=@('HvxPower','CoreMax','HmxPower')
     SpanSource=$true;WorkspaceWindows=$true;SpinLimitMs=1000;InputRing=$Slots;InputRingMailbox=$true;PcmRing=$true;InputRingOnly=$true;LevelBanks=$true;StreamSeeds=$true;InputRingWaitMs=60000;SpanClock=$true
     ContinuousCombine=$true;ContinuousFront=$true;FillSetupOnce=$true;JoinedTail=$true;LiveState=$true}
-if($MatrixLockApi){ $options.MatrixLockApi=$true }; $extra=@('MatrixLockApi','SkipStateCheck' | Where-Object { $PSBoundParameters[$_] })
+if($MatrixLockApi){ $options.MatrixLockApi=$true }; if($ProfileTiming){ $options.PmuEvents=@(0)*8 }; $extra=@('MatrixLockApi','SkipStateCheck','ProfileTiming' | Where-Object { $PSBoundParameters[$_] })
 # A kernel's steps for each name, all in one file, and how many each has in a second one.
 function Write-Kernels([object[]]$Pairs){ $all=[Collections.Generic.List[HexagonStep]]::new(); $counts=[ordered]@{}
     foreach($pair in $Pairs){ $typed=[HexagonStep]::FromTables($script:Hexagon,@($pair[1])); $all.AddRange($typed); $counts[$pair[0]]=$typed.Length }
@@ -88,6 +90,7 @@ $stream=$job.Layout.Stream
     Builds=@($stream.Layouts | ForEach-Object { $one=$_; [ordered]@{ Frames=$one.Frames;Tiles=$one.Tiles;Samples=$one.Samples;OutputBytes=$one.OutputBytes;PcmOffset=$one.PcmOffset;InputBytes=$one.InputBytes
         LoopFirst=$one.SpanLoop.First;LoopEnd=$one.SpanLoop.End;Ring=$one.InputRing;Spans=@($one.Spans | Select-Object Index,J0,J1,K0,K1,C0,C1,G0,G1,T0,T1) } }) } |
     Export-Clixml -Depth 8 -LiteralPath (Join-Path $out 'live-layout.clixml')
+if($ProfileTiming){ $built[0].Layout.PmuProfile | Export-Clixml -Depth 5 -LiteralPath (Join-Path $out 'profile-layout.clixml') }
 if($job.Layout.FoldedTables){ $job.Layout.FoldedTables | Export-Clixml -LiteralPath (Join-Path $out 'folded-tables.clixml') }
 $hash=Get-FileHash -LiteralPath (Join-Path $out 'libkokoro_generator_tail_skel.so'); $hash
 $now=Get-KokoroSourceState $root; if($KernelsOnly){ $now.Clean=$false }; $then=(Test-Path -LiteralPath "$Work/source.clixml") ? (Import-Clixml -LiteralPath "$Work/source.clixml") : $null

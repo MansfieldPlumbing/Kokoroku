@@ -915,9 +915,11 @@ function New-KokoroGenerator60x16RunSteps {
     # Performance counters (as Kokoro.Generator60xResidentRun.ps1; record at r25 + scratch).
     $pmuCategories=@('Setup','Dma','Coefficients','AdaInSnake','HmxConv','Combine','Moments','Mean','Sync','TileFix')
     $pmuCategories+=@('Source','Decoder','Tail','Boundary','Lockstep')
-    $pmuStages=@('Setup','Decoder','Source','HarLayout','Front256','Noise256','Ups256','Res256_0','Res256_1','Res256_2','Mean256','Front128','Noise128','Ups128','Res128_0','Res128_1','Res128_2','Mean128','Tail','Exit')
+    $pmuStages=@('Setup','Decoder','Source','HarLayout','Front256','Noise256','Ups256','Res256_0','Res256_1','Res256_2','Mean256','Front128','Noise128','Ups128','Res128_0','Res128_1','Res128_2','Mean128','Tail','Exit','Main128')
     $pmuCategories+=@($pmuStages | ForEach-Object {"Stage.$_"})
     $pmuCategories+=@('Unmarked')
+    # All events zero: only the clocks are read, and the performance counters are left alone.
+    $pmuCounters=[bool]@($PmuEvents | Where-Object { $_ }).Count
     $pmuStage=[string[]]@('Setup')
     $pmuOffset=$scratchOffset
     # Per-site records use unused scratch between the pool and its stacks.
@@ -947,7 +949,7 @@ function New-KokoroGenerator60x16RunSteps {
     $mark={param([string]$category,[string]$nextStage='',[int]$site=-1)
         if(-not $PmuEvents -or $marksOff){return}
         $c=[array]::IndexOf($pmuCategories,$category); if($c -lt 0){throw "Unknown PMU category $category"}
-        $stageIndex=[array]::IndexOf($pmuCategories,"Stage.$($pmuStage[0])"); if($stageIndex -lt 0){throw 'Unknown PMU stage'}
+        $stageIndex=[array]::IndexOf($pmuCategories,"Stage.$($pmuStage[0])"); if($stageIndex -lt 0){throw "Unknown PMU stage [$($pmuStage[0])] at $category $site $((Get-PSCallStack | Select-Object -First 4 | ForEach-Object ScriptLineNumber) -join ',')"}
         $recordOffset=256+64*$c
         if($category -ceq 'Unmarked'){if($site -cnotin $pmuSites.Index){throw 'Invalid Unmarked PMU site.'};$recordOffset=$pmuSiteOffset+64*$site}
         & $ptr 0 25 ($pmuOffset+$recordOffset); & $ptr 1 25 ($pmuOffset+256+64*$stageIndex); & $call 'body_pmu_mark'
@@ -1196,9 +1198,9 @@ function New-KokoroGenerator60x16RunSteps {
         & $ptr 4 25 ($pmuOffset+$pmuSiteOffset); for($k=0;$k -lt [math]::Ceiling(64*$pmuSiteRecordCount/128);$k++){$s.Add(@{Op='vstore';s=4;t=0;Offset=(128*($k%8))}); if($k%8 -eq 7){$s.Add(@{Op='addi';d=4;s=4;i=1024})}}
         foreach($row in $(if($MatrixThread){0,1,2}else{,0})){ & $ptr 4 25 ($lockstepTelemetryOffset-4096*$row); $s.Add(@{Op='vstore';s=4;t=0;Offset=0}); $s.Add(@{Op='vstore';s=4;t=0;Offset=128}) }
         & $ptr 4 25 ($pmuOffset+64); $s.Add(@{Op='store-d';s=4;t=26;Offset=32}); $s.Add(@{Op='upcycle';d=6}); $s.Add(@{Op='store-d';s=4;t=6;Offset=40})
-        $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x55}); & $ptr 2 25 $pmuOffset; $s.Add(@{Op='store';s=2;t=0;Offset=4})
-        foreach($w in @(@(4,$pmucfg),@(5,$evtcfg),@(10,$evtcfg1))){ $s.Add(@{Op='imm';d=0;i=$w[0]}); & $imm 1 $w[1]; $s.Add(@{Op='imm';d=2;i=1}); $s.Add(@{Op='trap0';i=0x4a}) }
-        $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=1;i=1}); $s.Add(@{Op='imm';d=2;i=0}); $s.Add(@{Op='trap0';i=0x4a})
+        if($pmuCounters){ $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x55}); & $ptr 2 25 $pmuOffset; $s.Add(@{Op='store';s=2;t=0;Offset=4}) }
+        foreach($w in @(@(4,$pmucfg),@(5,$evtcfg),@(10,$evtcfg1))){ $s.Add(@{Op='imm';d=0;i=$w[0]}); & $imm 1 $w[1]; $s.Add(@{Op='imm';d=2;i=1}); if($pmuCounters){ $s.Add(@{Op='trap0';i=0x4a}) } }
+        $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=1;i=1}); $s.Add(@{Op='imm';d=2;i=0}); if($pmuCounters){ $s.Add(@{Op='trap0';i=0x4a}) }
         & $ptr 2 25 $pmuOffset; & $imm 4 $pmucfg; $s.Add(@{Op='store';s=2;t=4;Offset=16}); & $imm 4 $evtcfg; $s.Add(@{Op='store';s=2;t=4;Offset=20}); & $imm 4 $evtcfg1; $s.Add(@{Op='store';s=2;t=4;Offset=24})
         & $mark 'Setup'
     }
@@ -2745,6 +2747,7 @@ function New-KokoroGenerator60x16RunSteps {
         $ledgerSpan=if($Generic){"$u0-$($u1-1)"}else{"$($span.Index)"}
         if($StopAfterSpanStage -eq 'Start'){ $spanStopped=$true }
         if($spanStopped){ return }
+        if($PmuEvents){ $pmuStage[0]='Source' }
         & $windowMoves $span.Index
         if($InputRingMailbox){
             # Wait until the producer has filled this span's slot (produced > k), at most InputRingWaitMs; past that the
@@ -3076,7 +3079,7 @@ function New-KokoroGenerator60x16RunSteps {
     & $poolStop
     & $mark 'Boundary' 'Exit'
     if($PmuEvents){
-        $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=1;i=0}); $s.Add(@{Op='imm';d=2;i=0}); $s.Add(@{Op='trap0';i=0x4a})
+        $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=1;i=0}); $s.Add(@{Op='imm';d=2;i=0}); if($pmuCounters){ $s.Add(@{Op='trap0';i=0x4a}) }
         & $ptr 2 25 $pmuOffset; & $imm 4 0x31554D50L; $s.Add(@{Op='store';s=2;t=4;Offset=0})
     }
     $s.Add(@{Op='hwticks';d=0});$s.Add(@{Op='store-d';s=23;t=26;Offset=0});$s.Add(@{Op='store-d';s=23;t=0;Offset=8})
@@ -3306,7 +3309,15 @@ function New-KokoroGenerator60x16RunSteps {
         $s.Add(@{Op='label';Name=$idle}); & $futexWait 17 18; & $jump $loop
         $s.Add(@{Op='label';Name=$quit}); $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='got-call';Import='qurt_thread_exit';d=14})
     }
-    if($PmuEvents){
+    if($PmuEvents -and -not $pmuCounters){
+        # Clocks only: the ticks since the last mark go to the records at r0 and r1, with a count of marks in each.
+        $s.Add(@{Op='label';Name='body_pmu_mark'}); $s.Add(@{Op='hwticks';d=6}); & $ptr 3 25 ($pmuOffset+64)
+        $s.Add(@{Op='load';d=4;s=3;Offset=32}); $s.Add(@{Op='store';s=3;t=6;Offset=32}); $s.Add(@{Op='sub';d=6;s=6;t=4})
+        foreach($r in 0,1){ $s.Add(@{Op='load';d=4;s=$r;Offset=32}); $s.Add(@{Op='add';d=4;s=4;t=6}); $s.Add(@{Op='store';s=$r;t=4;Offset=32})
+            $s.Add(@{Op='load';d=4;s=$r;Offset=48}); $s.Add(@{Op='addi';d=4;s=4;i=1}); $s.Add(@{Op='store';s=$r;t=4;Offset=48}) }
+        $s.Add(@{Op='return'})
+    }
+    elseif($PmuEvents){
         $s.Add(@{Op='label';Name='body_pmu_mark'}); $s.Add(@{Op='allocframe';Bytes=16}); $s.Add(@{Op='store';s=29;t=0;Offset=0}); $s.Add(@{Op='store';s=29;t=1;Offset=4})
         $s.Add(@{Op='imm';d=5;i=0}); $s.Add(@{Op='trap0';i=0x63})
         & $ptr 9 25 ($pmuOffset+128); for($k=0;$k -lt 8;$k++){ $s.Add(@{Op='store';s=9;t=(1+$k);Offset=(4*$k)}) }
