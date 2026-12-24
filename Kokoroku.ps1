@@ -8530,6 +8530,34 @@ function Use-KokorokuPart($System, [string] $Key, [scriptblock] $Open, [string] 
     $shelf = $System.Cache; if ($Of) { $shelf = $shelf[$Key]; if (!$shelf) { $shelf = $System.Cache[$Key] = @{} }; $Key = $Of }
     if (!$shelf.ContainsKey($Key)) { $shelf[$Key] = & $Open }; , $shelf[$Key]
 }
+# A table that is only read once it is made, one for the whole process: whoever asks first makes it, and every other worker takes that one.
+# The process holds it no longer than a system does. Key names all it is made from. With Idle, nothing is made if somebody is making it already.
+function Use-KokorokuTable($System, [string] $Key, [scriptblock] $Open, [switch] $Idle) {
+    if ($System.Cache.ContainsKey($Key)) { return , $System.Cache[$Key] }
+    $domain = [AppDomain]::CurrentDomain; $all = $null; [Threading.Monitor]::Enter($domain)
+    try { $all = $domain.GetData('Kokoroku.Tables'); if (!$all) { $all = [Collections.Hashtable]::new([StringComparer]::Ordinal); $domain.SetData('Kokoroku.Tables', $all) }; $entry = $all[$Key]; if (!$entry) { $entry = $all[$Key] = [object[]]@([object]::new(), $null) } } finally { [Threading.Monitor]::Exit($domain) }
+    if ($Idle) { if (![Threading.Monitor]::TryEnter($entry[0])) { return } } else { [Threading.Monitor]::Enter($entry[0]) }
+    try { $made = $entry[1] ? $entry[1].Target : $null; if ($null -eq $made) { $made = & $Open; $entry[1] = [WeakReference]::new($made) }; $System.Cache[$Key] = $made } finally { [Threading.Monitor]::Exit($entry[0]) }
+    , $made
+}
+function Open-KokorokuModel($System, [switch] $Idle) { $package = Open-KokorokuPackage $System; Use-KokorokuTable $System "Model $($package.Location)" { Open-StudentHeart $package } -Idle:$Idle }
+function Open-KokorokuTimings($System, [string] $Name, [switch] $Idle) { $package = Open-KokorokuPackage $System; Use-KokorokuTable $System "Timing$Name $($package.Location)" { Read-StudentTimingTable (Read-HeartResource $package "Timing$Name") } -Idle:$Idle }
+# The readings, with the corrected words and the frames unless Name is Readings.
+function Open-KokorokuReadings($System, [string] $Name, [switch] $Idle) {
+    $package = Open-KokorokuPackage $System; $about = $System.Manifest.Resources; $plain = $Name -ceq 'Readings'
+    Use-KokorokuTable $System "Readings $($package.Location) $($plain ? '' : $about.WordCorrections.SHA256) $($plain ? '' : $about.WordFrames.SHA256)" {
+        $lines = { param($r) , [Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System $r)).TrimStart([char]0xFEFF).Split("`n").ForEach({ $_.TrimEnd("`r") }) }
+        $table = Read-StudentReadings ([Text.Encoding]::UTF8.GetString((Read-HeartResource $package 'HeartReadings.tsv')))
+        if (!$plain) { foreach ($l in (& $lines 'WordCorrections')) { if ($l -and $l[0] -cne '#') { $c = $l.Split(','); $table.Corrections[$c[0]] = [string[]]($c[1], $c[2]) } }; $table | Add-Member -NotePropertyName Frames -NotePropertyValue (Read-StudentFrames (& $lines 'WordFrames')) }
+        $table
+    } -Idle:$Idle
+}
+# Workers that open together each make a table nobody has begun, so none waits while there is one left to make.
+function Open-KokorokuTables($System) {
+    $choose = $System.Composition; $null = Open-KokorokuModel $System -Idle
+    if ($choose.Pronunciation -cne 'Shipping') { $null = Open-KokorokuReadings $System $choose.Pronunciation -Idle }
+    if ($choose.Timing -cnotin 'Shipping', 'Stock') { $null = Open-KokorokuTimings $System $choose.Timing -Idle }
+}
 
 # Pronunciation, each layer over the one before: the released reader, retained readings, names, words as objects, words from
 # their parts, and numbers.
@@ -8537,7 +8565,8 @@ function Open-KokorokuPronunciation($System, [string] $Name) {
     Use-KokorokuPart $System 'Pronunciations' -Of $Name {
         $package = Open-KokorokuPackage $System; $front = Open-StudentPronunciation $package; if ($Name -ceq 'Shipping') { return $front }
         $lexicon = $front.Pronounce.Method.DeclaringType.Assembly.GetType('Lexicon', $true); $lines = { param($r) , [Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System $r)).TrimStart([char]0xFEFF).Split("`n").ForEach({ $_.TrimEnd("`r") }) }
-        $table = Read-StudentReadings ([Text.Encoding]::UTF8.GetString((Read-HeartResource $package 'HeartReadings.tsv'))); if ($Name -cne 'Readings') { foreach ($l in (& $lines 'WordCorrections')) { if ($l -and $l[0] -cne '#') { $c = $l.Split(','); $table.Corrections[$c[0]] = [string[]]($c[1], $c[2]) } }; $table | Add-Member -NotePropertyName Frames -NotePropertyValue (Read-StudentFrames (& $lines 'WordFrames')) }; if ($Name -ceq 'Readings') { return Open-StudentReadings $front $table 'ʒ' }
+        # What is remembered from sentence to sentence is this system's own; the rest of the table is everybody's.
+        $table = (Open-KokorokuReadings $System $Name).PSObject.Copy(); if ($Name -ceq 'Readings') { return Open-StudentReadings $front $table 'ʒ' }
         $speller = (Open-KokorokuKernel $System 'SpellerKernel' 'StudentSpeller')::new($lexicon.GetMethod('Find').CreateDelegate([Func[string, int]]), $lexicon.GetMethod('Capabilities').CreateDelegate([Func[int, int]])); $front = Open-StudentReadings $front $table '' 0.7 $speller
         $front = Open-StudentOccurrences (Open-StudentNames $front) $lexicon (& $lines 'NameBook')
         $front = Open-StudentWordParts $front $lexicon (Open-KokorokuKernel $System 'WordPartsKernel' 'StudentWordParts') (& $lines 'WordPieces') (& $lines 'ShortForms') (& $lines 'WordStress') (Use-KokorokuPart $System 'Learned' { $l = (Open-KokorokuKernel $System 'LearnerKernel' 'StudentLearner')::new(); $null = $l.Load([string[]](& $lines 'ReadingRules')); $l })
@@ -8669,7 +8698,7 @@ function Open-KokorokuDecoder($System, [string] $Field) {
 function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false, $Reading = $null, $Haste = $null, $Place = $null) {
     $choose = $System.Composition; $watch = [Diagnostics.Stopwatch]::StartNew(); $lap = { param($n) $Clock[$n] += $watch.Elapsed.TotalMilliseconds; $watch.Restart() }
     $front = Open-KokorokuPronunciation $System $choose.Pronunciation; $package = Open-KokorokuPackage $System
-    $kernel = Open-KokorokuKernel $System 'StudentProsody' 'StudentAcousticField'; $model = Use-KokorokuPart $System 'Model' { Open-StudentHeart $package }
+    $kernel = Open-KokorokuKernel $System 'StudentProsody' 'StudentAcousticField'; $model = Open-KokorokuModel $System
     $split = if ($choose.Pitch -ceq 'Steady' -or $choose.Field -ceq 'Split') { Use-KokorokuPart $System 'Split' { Open-StudentFieldSplit (Open-KokorokuKernel $System 'StudentFieldSplit' 'StudentFieldSplit') $model } }
     $decoder = if ($choose.Field -cnotin 'Shipping', 'Split', 'Stock') { Use-KokorokuPart $System 'Fields' -Of $choose.Field { Open-KokorokuDecoder $System $choose.Field } }
     $styles = Open-KokorokuVoice $System $choose.Voice; & $lap 'Opening'
@@ -8709,7 +8738,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($ours -and $choose.Field -cnotin 'Shipping', 'Split' ? 120 : $phones.Length - 1), $style, 0, 128)
     $contexts = $null
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
-    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones $Place (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves')).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read ([bool]$Place.Open) ([string[]]($Place.Before ?? @())); foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves'); if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    elseif ($ours) { $table = Open-KokorokuTimings $System $choose.Timing; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones $Place (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves')).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read ([bool]$Place.Open) ([string[]]($Place.Before ?? @())); foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves'); if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { $endings = if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively') { Use-KokorokuPart $System 'QuestionEndings' { [StudentQuestionEndings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'QuestionEndings'))) } }; if ($endings) { Set-StudentQuestionShapes $questions $endings $contexts $phones $Reading } else { Set-StudentQuestionEnds $questions $Reading }; Set-StudentTurnTime $questions $phones $durations }
     # What is leaned on is also held: 175 ms at least, and a question word 250.
     foreach ($lean in $turned) { if (!$contexts) { break }; $have = 0; $vowel = -1; for ($i = $contexts.From[$lean.Word]; $i -le $contexts.To[$lean.Word]; $i++) { $have += $durations[$i + 1]; if ($vowel -lt 0 -and 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($phones[$i]) -ge 0) { $vowel = $i } }; if ($vowel -ge 0 -and $have -lt $lean.Least) { $durations[$vowel + 1] += $lean.Least - $have } }
@@ -8755,6 +8784,7 @@ function Start-KokorokuStages($System, [int] $From = 0, [int] $To = 6) {
     $lines = 'Yes.', 'Well, she said, "Is it really 1984 already?" and he laughed.', 'He gave the red book to her, and she gave the blue one to him; that was all.',
         'It was cold, and the wind had been blowing since morning, but nobody in the house seemed to mind it very much.', '"No!" cried Anna. "Leave me here, then, if you must go."',
         'When they reached the bridge at half past ten, the water was so high that they had to turn back.'
+    if (!$From) { Open-KokorokuTables $System }
     for ($i = $From; $i -le $To; $i++) {
         if ($i -lt 6) { $null = Invoke-KokorokuStages $System $lines[$i] }
         else { $null = Invoke-KokorokuStages $System 'It was cold, and the wind had been blowing since morning.' @{} $null $false $null @{ Threads = 2; Lead = 96; Shaped = { }; Early = { } } }
@@ -8765,13 +8795,14 @@ function Start-KokorokuStages($System, [int] $From = 0, [int] $To = 6) {
 function New-KokorokuCrew([int] $Workers) { @{ Turn = [Threading.SemaphoreSlim]::new([Math]::Max(1, $Workers - 1)); Rest = [Threading.SemaphoreSlim]::new($Workers); Workers = $Workers } }
 
 # The next job for a worker that has said Start-KokorokuStages' first line, or nothing once the queue has ended. While no worker has text it says
-# the other lines, one at a time, so text that comes meanwhile goes to the worker that is free. Own is the worker's: @{ Next = 1; Busy = $false }.
+# the other lines, one at a time, so text that comes meanwhile goes to the worker that is free. It says them four times: PowerShell compiles a
+# script only once it has run some 32 times, and what is not compiled by then is compiled while she speaks. Own is the worker's: @{ Next = 1; Busy = $false }.
 function Receive-KokorokuJob($System, $Jobs, $Crew, $Own) {
     if ($Own.Busy) { $Own.Busy = $false; $null = $Crew.Rest.Release() }
     $job = $null; $found = $false
-    while (!$found -and $Own.Next -le 6 -and !$Jobs.IsCompleted) {
+    while (!$found -and $Own.Next -le 24 -and !$Jobs.IsCompleted) {
         $found = $Jobs.TryTake([ref]$job, 0); if ($found) { break }
-        if ($Crew.Rest.CurrentCount -eq $Crew.Workers -and $Crew.Turn.Wait(0)) { try { Start-KokorokuStages $System $Own.Next $Own.Next; $Own.Next++ } finally { $null = $Crew.Turn.Release() } }
+        if ($Crew.Rest.CurrentCount -eq $Crew.Workers -and $Crew.Turn.Wait(0)) { try { $line = 1 + ($Own.Next - 1) % 6; Start-KokorokuStages $System $line $line; $Own.Next++ } finally { $null = $Crew.Turn.Release() } }
         else { $found = $Jobs.TryTake([ref]$job, 5) }
     }
     if (!$found) { $found = $Jobs.TryTake([ref]$job, -1) }
