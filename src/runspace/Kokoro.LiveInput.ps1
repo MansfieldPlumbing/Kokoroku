@@ -44,10 +44,10 @@ class KokoroLiveInput {
     static [double] $HeartMiddle = 184.0
     static [double] $HeartWide = 51.0
 
-    KokoroLiveInput([int] $loopFirst, [int] $closing, [int] $fieldBytes, [int] $seedsAt, [int] $slotBytes, [int] $seed, [int] $noiseScale) {
-        if ($loopFirst -lt 0 -or $closing -lt 1 -or $fieldBytes -ne 14 * 32768 -or $seedsAt -lt $fieldBytes + 1616 -or $slotBytes -lt $seedsAt + 8) { throw [ArgumentException]::new('Unexpected generator layout.') }
-        $this.LoopFirst = $loopFirst; $this.Closing = $closing; $this.FieldBytes = $fieldBytes; $this.SeedsAt = $seedsAt; $this.SlotBytes = $slotBytes
-        $this.Seed = $seed; $this.NoiseScale = $noiseScale; $this.Flushed = $true
+    KokoroLiveInput([int] $loopStart, [int] $after, [int] $pitchAt, [int] $noiseAt, [int] $whole, [int] $start, [int] $loudness) {
+        if ($loopStart -lt 0 -or $after -lt 1 -or $pitchAt -ne 14 * 32768 -or $noiseAt -lt $pitchAt + 1616 -or $whole -lt $noiseAt + 8) { throw [ArgumentException]::new('Unexpected generator layout.') }
+        $this.LoopFirst = $loopStart; $this.Closing = $after; $this.FieldBytes = $pitchAt; $this.SeedsAt = $noiseAt; $this.SlotBytes = $whole
+        $this.Seed = $start; $this.NoiseScale = $loudness; $this.Flushed = $true
         $this.Tiles = [uint16[]]::new(64 * 16384)
         $this.Pitch = [int[]]::new(4096); 
         $this.RunFrom = [long[]]::new(64); $this.RunTo = [long[]]::new(64)

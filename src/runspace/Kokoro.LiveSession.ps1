@@ -1,7 +1,7 @@
 # Text to sound through the generator that starts once and stops once. Front end workers make passages in any order, the live
 # input (Kokoro.LiveInput.ps1) turns them into spans in theirs, and the DSP runs in one call from start to stop.
 # $Session holds what the caller opened: Abi, Native, Invoke, Handle, Weights, Tables (bytes), Payloads (freed by the caller),
-# Ring (live-layout.json's numbers), InputType, System (Kokoroku.ps1), Composition, Scales, Workers. CallScript stands in for the
+# Ring (live-ring.clixml's numbers), InputType, System (Kokoroku.ps1), Composition, Scales, Workers. CallScript stands in for the
 # DSP in tools/Test-LiveSession.ps1. FollowPitch makes the voice levels follow the running pitch in place of one steady set per voice.
 function Open-KokoroLive($Session) {
     $M = [Runtime.InteropServices.Marshal]; $r = $Session.Ring

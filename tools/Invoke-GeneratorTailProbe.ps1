@@ -99,7 +99,8 @@ if ($null -ne $EmissionArtifact) {
     $layout = $EmissionArtifact.Layout
 } elseif (!$GeneratorAssembly) {
     # Preserved reference artifacts retain their original metadata contract.
-    $layout = Get-Content (Join-Path $emission 'runner-layout.json') -Raw | ConvertFrom-Json
+    $file = Join-Path $emission 'runner-layout.clixml'
+    $layout = (Test-Path -LiteralPath $file) ? (Import-Clixml -LiteralPath $file) : (Get-Content (Join-Path $emission 'runner-layout.json') -Raw | ConvertFrom-Json)
 }
 if (!$GeneratorAssembly -and !$RingFeed -and ([long]$layout.Tiles -lt 1 -or [long]$layout.Tiles -gt 32768 -or
     [long]$layout.InputBytes -lt 1 -or [long]$layout.Samples -lt 1 -or
@@ -222,7 +223,7 @@ try {
         if ($Live) {
             foreach ($n in 'Kokoroku.ps1', 'Kokoroku.dll') { $files += , @((Join-Path $fixture $n), "$target/system/$n") }
             foreach ($n in 'heart.txt', 'scales.bin') { $files += , @((Join-Path $fixture $n), "$target/$n") }
-            $files += , @((Join-Path $emission 'live-ring.json'), "$target/live-ring.json"); $files += , @($LiveInputAssembly, "$target/KokoroLiveInput.dll")
+            $files += , @((Join-Path $emission 'live-ring.clixml'), "$target/live-ring.clixml"); $files += , @($LiveInputAssembly, "$target/KokoroLiveInput.dll")
             $files += , @("$PSScriptRoot/../src/runspace/Kokoro.LiveSession.ps1", "$target/Kokoro.LiveSession.ps1")
         } else { $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin") }
         $files += , @((Get-KokoroBuildTables $emission $fixture), "$target/tables.bin")

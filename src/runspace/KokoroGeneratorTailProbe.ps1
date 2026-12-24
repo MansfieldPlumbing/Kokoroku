@@ -428,7 +428,7 @@ try {
         # Text to sound in one generator call from start to stop (Kokoro.LiveSession.ps1): the text several times over, then a talk
         # with pauses, an interruption and a stop. Everything is timed from the moment the text is given.
         . ([IO.Path]::Combine($dir, 'Kokoro.LiveSession.ps1')); $systemScript = [IO.Path]::Combine($dir, 'system', 'Kokoroku.ps1'); . $systemScript
-        $numbers = Get-Content -LiteralPath ([IO.Path]::Combine($dir, 'live-ring.json')) -Raw | ConvertFrom-Json -AsHashtable
+        $numbers = Import-Clixml -LiteralPath ([IO.Path]::Combine($dir, 'live-ring.clixml'))
         $scaleBytes = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'scales.bin')); $scales = [double[]]::new(512); [Buffer]::BlockCopy($scaleBytes, 0, $scales, 0, 4096)
         $text = [IO.File]::ReadAllLines([IO.Path]::Combine($dir, 'heart.txt')); $line = $text[0]; $long = @($text | Sort-Object Length)[-1]
         $watch = [Diagnostics.Stopwatch]::StartNew(); $live = Open-KokoroLive @{ Abi = $abi; Native = $native; Invoke = $invoke; Handle = $handle; Weights = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'weights.bin')); Tables = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'tables.bin')); Payloads = $sharedPayloads; Ring = $numbers
