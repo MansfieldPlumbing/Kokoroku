@@ -29,10 +29,14 @@ $stand=@{Levels=[Collections.ArrayList]::new();Ring=$ring;Type=$type;SpanMs=$Spa
 $live=Open-KokoroLive @{Abi=$abi;Native=[IntPtr]::Zero;Invoke=$stand;Handle=0;Weights=[byte[]]::new(4);Tables=[IO.File]::ReadAllBytes($Tables);Payloads=$payloads;Ring=$ring;InputType=$type;System=$systemScript;Composition='Preferred';Scales=$scale;Workers=$Workers;CallScript=$standIn;IdleMs=400;Heights=@{af_alloy=0.9};State=$(if($OwnState){[initialsessionstate]::CreateDefault2()})}
 $stand.Base=$live.Base
 $text='The kettle was already warm.','Nobody had touched it since morning, so she stood by the window and tried to remember who else had a key.','Yes.','It took the better part of an hour to find the drawer, and when it opened there was only a folded map, two pencils, and a note that said, "Not here."','Try the shed.'
-# Every passage of up to 540 ticks has to speak with the levels of its own pitch alone, as when it was said by itself.
-$own={param($lines,$systems) $at=0; $n=0; for($q=0;$q -lt $lines.Count;$q++){ $l=$lines[$q]; $made=Invoke-KokorokuStages $(if($systems){$systems[$q]}else{$live.Kokoroku}) $l; $mid=$at+$made.F0.Length/2; $at+=$made.F0.Length; if($made.F0.Length -gt 540){ continue }
-    $kms=Get-KokorokuGeneratorCoefficients $live.Style $made.Style $made.F0; $b=[byte[]]::new(55296); [Array]::Copy($kms,$b,55296); $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
-    $heard=@($stand.Levels).Where({ $_.Tick -le $mid }) | Sort-Object { $_.Tick } | Select-Object -Last 1; if($heard.Hash -cne $hash){ throw "Passage '$l' has another's levels." }; $n++ }; "$n passages with their own levels" }
+# The generator has to get the levels of the running pitch: worked out here from the passages' own pitch, laid end to end from tick 0.
+$own={param($lines,$systems) $state=@{}; $at=0; $n=0; $step=0.0041579966; $list=[Collections.Generic.List[object]]::new(); $was=$null
+    for($q=0;$q -lt $lines.Count;$q++){ $from=$systems ? $systems[$q] : $live.Kokoroku; $made=Invoke-KokorokuStages $from $lines[$q]; $name=$from.Composition.Voice; $size=$name -ceq 'af_alloy' ? 0.9 : 1.0
+        if(!$state[$name]){ $state[$name]=[double[]]@((184*$size),(51*$size*51*$size)) }; $x=$state[$name]
+        for($i=0;$i -lt $made.F0.Length;$i++){ if(($at+$i)%128 -eq 0 -or $name -cne $was){ $was=$name; $list.Add(@{Tick=$at+$i;Style=$made.Style;Mean=$x[0];Spread=[Math]::Sqrt($x[1])}) }
+            if($made.F0[$i] -gt 10){ $off=[double]$made.F0[$i]-$x[0]; $x[0]+=$step*$off; $x[1]=(1-$step)*($x[1]+$step*$off*$off) } }; $at+=$made.F0.Length }
+    foreach($l in $list){ $kms=Get-KokorokuGeneratorCoefficients $live.Style $l.Style ([float[]]$type::Typical($l.Mean,$l.Spread)); $b=[byte[]]::new(55296); [Array]::Copy($kms,$b,55296); $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
+        $heard=@($stand.Levels).Where({ $_.Tick -le $l.Tick+4 }) | Sort-Object { $_.Tick } | Select-Object -Last 1; if($heard.Hash -cne $hash){ throw "The level at tick $($l.Tick) is another." }; $n++ }; "$n levels right" }
 $want={param([string[]]$lines) $all=[Collections.Generic.List[int16]]::new(); foreach($l in $lines){ foreach($h in (Invoke-KokorokuStages $live.Kokoroku $l).F0){ $v=[int16](([int][Math]::Round([double]$h*65536) -shr 10) -band 32767); for($i=0;$i -lt 300;$i++){ $all.Add($v) } } }; ,$all.ToArray() }
 $got={ $b=Get-KokoroLiveSound $live; $o=[int16[]]::new($b.Length/2); [Buffer]::BlockCopy($b,0,$o,0,$b.Length); ,$o }
 $same={param([int16[]]$a,[int16[]]$b,$what) if(-not [Linq.Enumerable]::SequenceEqual($a,$b)){ throw "$what : $($a.Length) samples, wanted $($b.Length)." } }
