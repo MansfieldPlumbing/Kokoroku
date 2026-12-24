@@ -6,6 +6,8 @@ While it looks for the best way, a reading is a number, and its parts are other 
 
 `student/Test-WordParts.ps1 -ReferencePath <older kernel>` checks this against the solver before December 24, 2026, whose kernel is `git show 7344bef:assets/word-parts/build/StudentWordParts-pull.dll.1`. On December 24, 2026 both built 100,838 words alike in every part: 93,382 dictionary words passed over as unknown, 7,440 made up and 16 odd ones. A word took 0.08 ms on average against 0.74 ms, call included, on a laptop busy with other work.
 
+The kernel, `StudentWordParts-tables.dll`, was compiled by passing PSC the same classes and switches that `Build-StudentAcousticField.ps1` passes. That script itself has not been run to the end for this kernel, so it is not yet shown that it gives the same file.
+
 `Open-StudentWordParts` wraps a frontend. Only words whose source was the spelling guess change. The shipping voice does not use it.
 
 ## What was there
