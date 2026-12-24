@@ -428,11 +428,11 @@ try {
         # Text to sound in one generator call from start to stop (Kokoro.LiveSession.ps1): the text several times over, then a talk
         # with pauses, an interruption and a stop. Everything is timed from the moment the text is given.
         . ([IO.Path]::Combine($dir, 'Kokoro.LiveSession.ps1')); $systemScript = [IO.Path]::Combine($dir, 'system', 'Kokoroku.ps1'); . $systemScript
-        $numbers = Get-Content -LiteralPath ([IO.Path]::Combine($dir, 'live-ring.json')) -Raw | ConvertFrom-Json -AsHashtable
+        $numbers = Import-Clixml -LiteralPath ([IO.Path]::Combine($dir, 'live-ring.clixml'))
         $scaleBytes = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'scales.bin')); $scales = [double[]]::new(512); [Buffer]::BlockCopy($scaleBytes, 0, $scales, 0, 4096)
         $text = [IO.File]::ReadAllLines([IO.Path]::Combine($dir, 'heart.txt')); $line = $text[0]; $long = @($text | Sort-Object Length)[-1]
         $watch = [Diagnostics.Stopwatch]::StartNew(); $live = Open-KokoroLive @{ Abi = $abi; Native = $native; Invoke = $invoke; Handle = $handle; Weights = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'weights.bin')); Tables = [IO.File]::ReadAllBytes([IO.Path]::Combine($dir, 'tables.bin')); Payloads = $sharedPayloads; Ring = $numbers
-            InputType = [Reflection.Assembly]::LoadFile([IO.Path]::Combine($dir, 'KokoroLiveInput.dll')).GetType('KokoroLiveInput', $true); System = $systemScript; Composition = $kv.Composition; Scales = $scales; Workers = [int]$kv.Workers }
+            InputType = [Reflection.Assembly]::LoadFile([IO.Path]::Combine($dir, 'KokoroLiveInput.dll')).GetType('KokoroLiveInput', $true); System = $systemScript; Composition = $kv.Composition; Scales = $scales; Workers = [int]$kv.Workers; FollowPitch = $kv.ContainsKey('FollowPitch') }
         try {
             $lines.Add("LiveOpenMs=$($watch.Elapsed.TotalMilliseconds.ToString('F1', $inv)) LiveScript=$($live.Kokoroku.SourceSHA256) Workers=$($kv.Workers) Passages=$($text.Length)"); $first = $null
             # LivePlan, a letter a pass: N as usual, P prepared, S the first 40 s of the text, prepared, as long as the generator's short
@@ -460,8 +460,10 @@ try {
             }
             for ($i = 0; $i -lt 5; $i++) {
                 $had = $live.Samples; Add-KokoroLiveText $live @($long, $long, $long); while ($live.Samples -eq $had) { if (!(Step-KokoroLive $live)) { [Threading.Thread]::Sleep(0) } }
-                $from = $live.Clock.Elapsed.TotalMilliseconds; Clear-KokoroLive $live; Add-KokoroLiveText $live $line; Wait-KokoroLive $live
-                $lines.Add("LiveInterrupt=$i AnswerFirstSoundMs=$(($live.FirstAt - $from).ToString('F1', $inv))")
+                $from = $live.Clock.Elapsed.TotalMilliseconds; Clear-KokoroLive $live; $cut = $live.Samples; Add-KokoroLiveText $live $line; Wait-KokoroLive $live
+                # The generator's noise and phase go by the span. So an answer is the same sound, sample for sample, only after as many spans.
+                $sound = Get-KokoroLiveSound $live; $answer = [byte[]]::new($sound.Length - 2 * $cut); [Buffer]::BlockCopy($sound, 2 * $cut, $answer, 0, $answer.Length)
+                $lines.Add("LiveInterrupt=$i AnswerFirstSoundMs=$(($live.FirstAt - $from).ToString('F1', $inv)) SentBefore=$($live.Mute) AnswerSHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($answer)))")
             }
             $watch.Restart(); Wait-KokoroLive $live -Stop; $lines.Add("LiveStopMs=$($watch.Elapsed.TotalMilliseconds.ToString('F1', $inv)) Spans=$($live.Feed.Spans)")
             $talk = Get-KokoroLiveSound $live; [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, 'tail-output.bin'), $talk); $lines.Add("OutputSHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($talk)))")
@@ -516,7 +518,8 @@ try {
                 try { $phoneTables = [byte[]]::new($tableStream.Length); $tableStream.ReadExactly($phoneTables, 0, $phoneTables.Length) } finally { $tableStream.Dispose() }
                 $generatorStyle = Open-KokorokuGeneratorStyle $heartSystem $phoneTables; $styleOpenMs = $styleClock.Elapsed.TotalMilliseconds; $styleClock.Restart()
                 $firstMade = & $tagged $heartText[0] $null; $firstStagesMs = $styleClock.Elapsed.TotalMilliseconds; $styleClock.Restart()
-                $firstKms = Get-KokorokuGeneratorCoefficients $generatorStyle $firstMade.Style $firstMade.F0
+                $firstVoice = $heartText[0] -cmatch '^\[voice:([a-z_]+)\] ' ? $Matches[1] : [string]$heartSystem.Composition.Voice
+                $firstKms = Get-KokorokuGeneratorCoefficients $generatorStyle $firstMade.Style (Get-KokorokuVoiceLevels $heartSystem $generatorStyle $firstVoice)
                 $firstDigest = [byte[]]::new(512); [Buffer]::BlockCopy($firstMade.Style, 0, $firstDigest, 0, 512)
                 $heartStyle = [byte[]]::new(110624); [Security.Cryptography.SHA256]::HashData($firstDigest).CopyTo($heartStyle, 0); $firstKms.CopyTo($heartStyle, 32)
                 $lines.Add("PhoneStyle=True OpenMs=$($styleOpenMs.ToString('F3',$inv)) FirstStagesMs=$($firstStagesMs.ToString('F3',$inv)) FirstCoefficientsMs=$($styleClock.Elapsed.TotalMilliseconds.ToString('F3',$inv)) FirstCoefficientsSHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($firstKms)))")
@@ -892,14 +895,10 @@ try {
         # The workers open as the app starts, before any text: each opens the front end and speaks one short word it throws
         # away, so its first passage pays only for itself. The document's clock starts once all are ready.
         $ready = [Threading.CountdownEvent]::new($workers); $readyClock = [Diagnostics.Stopwatch]::StartNew()
-        # Levels=Steady: every passage's generator levels come from one typical passage instead of its own pitch (median of
-        # Alice ch1 and a story chapter: 358 ticks, 92 % voiced, 157 Hz mean, 67 Hz spread), to hear what steady levels cost.
-        $trailingTicks = if ([string]$kv.Levels -clike 'Trailing*') { [int]([string]$kv.Levels).Substring(8) } else { 0 }; $trail = [Collections.Generic.List[float]]::new()
-        $steadyPitch = if ([string]$kv.Levels -ceq 'Steady') { $p = [float[]]::new(358); for ($i = 0; $i -lt 329; $i++) { $p[$i] = 157 + ($i % 2 ? -67 : 67) }; , $p } else { $null }
         $crew = @(for ($i = 0; $i -lt $workers; $i++) {
         $worker = [powershell]::Create(); $workerSpace = [runspacefactory]::CreateRunspace($workerState); $workerSpace.Open(); $worker.Runspace = $workerSpace
         $null = $worker.AddScript({
-            param($Script, $Composition, $Jobs, $Scales, $Blank, $Tables, $Ready, $Steady, $VoiceTags, $VoiceHeight)
+            param($Script, $Composition, $Jobs, $Scales, $Blank, $Tables, $Ready, $VoiceTags, $VoiceHeight)
             $voices = @{}
             $ErrorActionPreference = 'Stop'
             try {
@@ -915,14 +914,14 @@ try {
                     if ($VoiceTags -and $text -cmatch '^\[voice:([a-z_]+)\] (.*)$') { $text = $Matches[2]; if (!$voices.ContainsKey($Matches[1])) { $voices[$Matches[1]] = Select-Kokoroku $system @{ Voice = $Matches[1] } }; $said = $voices[$Matches[1]] }
                     $made = Invoke-KokorokuStages $said $text $clock; $stage = [Diagnostics.Stopwatch]::StartNew()
                     $kernel::PackHeart($made.Field, $made.F0, $Scales, $job.Target, 0); $clock['Pack'] = $stage.Elapsed.TotalMilliseconds; $stage.Restart()
-                    if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style ($Steady ? $Steady : $made.F0) ; $clock['Levels'] = $stage.Elapsed.TotalMilliseconds; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
+                    if ($Tables) { $levelStyle = Open-KokorokuGeneratorStyle $system $Tables; $job.Kms = Get-KokorokuGeneratorCoefficients $levelStyle $made.Style (Get-KokorokuVoiceLevels $system $levelStyle ([string]$said.Composition.Voice)); $clock['Levels'] = $stage.Elapsed.TotalMilliseconds; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
                     if ($cpu0 -ge 0) { try { $job.CpuMs = ([long]([IO.File]::ReadAllText('/proc/thread-self/schedstat').Split(' ')[0]) - $cpu0) / 1e6 } catch { } }
                     $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.F0 = $made.F0; $job.Clock = $clock; $job.Ms = $watch.Elapsed.TotalMilliseconds
                     # The core this passage finished on (field 39 of the thread's stat), for the profile by core.
                     try { $job.Core = [int](([IO.File]::ReadAllText('/proc/thread-self/stat') -replace '^.*\) ', '').Split(' ')[36]) } catch { $job.Core = -1 }
                 } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $job.Done.Set() }
             }
-        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank).AddArgument($phoneTables).AddArgument($ready).AddArgument($steadyPitch).AddArgument($kv.ContainsKey('VoiceTags')).AddArgument([string]$kv.VoiceHeight)
+        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank).AddArgument($phoneTables).AddArgument($ready).AddArgument($kv.ContainsKey('VoiceTags')).AddArgument([string]$kv.VoiceHeight)
         [pscustomobject]@{ Shell = $worker; Space = $workerSpace; Working = $worker.BeginInvoke() } })
         $prepare = { param($index, $slot) $job = [hashtable]::Synchronized(@{ Text = $passages[$index]; Index = $index; Input = $inputs[$slot]; Target = $inputs[$slot].Bytes; Done = [Threading.ManualResetEventSlim]::new(); Error = $null }); $jobs.Add($job); $job }
         $render = { param($job)
@@ -948,7 +947,7 @@ try {
         $passes = [int]$kv.Document * ($streamDocument ? 1 : 2)
         try {
         for ($pass = 0; $pass -lt $passes; $pass++) {
-            $overlap = $streamDocument -or $frontOnly -or $pass % 2 -eq 0; $cpuTotal = 0.0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0; $stageTotals = @{}; $trail.Clear(); $coreMs = @{}; $coreN = @{}; $gc0 = @(0..2 | ForEach-Object { [GC]::CollectionCount($_) }); $gcPause0 = [GC]::GetTotalPauseDuration().TotalMilliseconds
+            $overlap = $streamDocument -or $frontOnly -or $pass % 2 -eq 0; $cpuTotal = 0.0; $said = [Collections.Generic.List[byte[]]]::new(); $prepared = [Collections.Generic.List[double]]::new(); $firstMs = 0.0; $stageTotals = @{}; $coreMs = @{}; $coreN = @{}; $gc0 = @(0..2 | ForEach-Object { [GC]::CollectionCount($_) }); $gcPause0 = [GC]::GetTotalPauseDuration().TotalMilliseconds
             $rendered = [Collections.Generic.List[double]]::new(); $ahead = [Collections.Generic.Queue[object]]::new(); $asked = 0; $deep = $overlap ? $workers : 0
             if ($null -ne $ready) { $null = $ready.Wait(); $lines.Add("WorkersReadyMs=$($readyClock.Elapsed.TotalMilliseconds.ToString('F1',$inv)) Workers=$workers"); $ready = $null }
             $documentClock = [Diagnostics.Stopwatch]::StartNew()
@@ -965,11 +964,6 @@ try {
                 while ($deep -and $asked -lt $passages.Length -and $asked -le $i + $deep) { $ahead.Enqueue((& $prepare $asked ($asked % $inputs.Count))); $asked++ }
                 try {
                     $prepared.Add($job.Ms)
-                    if ($trailingTicks -and $job.F0) {
-                        # Levels=Trailing: the levels come from the last $trailingTicks ticks of the stream, ending with this passage, in order.
-                        $trail.AddRange([float[]]$job.F0); $keep = [Math]::Max($trailingTicks, $job.F0.Length); if ($trail.Count -gt $keep) { $trail.RemoveRange(0, $trail.Count - $keep) }
-                        $job.Kms = Get-KokorokuGeneratorCoefficients $generatorStyle $job.Style $trail.ToArray()
-                    }
                     # Front-end time by stage across the pass (each worker's own clock), for the profile.
                     if ($null -ne $job.Core) { $coreMs["cpu$($job.Core)"] = [double]$coreMs["cpu$($job.Core)"] + $job.Ms; $coreN["cpu$($job.Core)"] = [int]$coreN["cpu$($job.Core)"] + 1 }
                     if ($null -ne $job.CpuMs) { $cpuTotal += [double]$job.CpuMs }

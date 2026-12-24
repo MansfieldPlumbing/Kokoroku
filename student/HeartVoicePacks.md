@@ -6,7 +6,7 @@ The Windows launcher accepts one original Kokoro v1.0 voice pack by literal path
 ./Kokoroku.ps1 -VoicePack ./voices/am_michael.pt -Text 'Three silver spoons slipped into the sink.' -NoPlayback
 ```
 
-In the interactive console, `/voice <path>` selects a pack and `/voice` restores Heart. A failed selection preserves the current voice. The next render reuses the loaded Student and generator. The package DLL is the existing Windows release DLL `86469EE83815131A83C4C5BD0C98F3784538A4F7484086B6440344FFC28D2097`. Generate the launcher with `student/Export-HeartConsole.ps1` beside that DLL. The manifest pins the regenerated launcher.
+In the interactive console, `/voice <path>` selects a pack and `/voice` restores Heart. A failed selection preserves the current voice. The next render reuses the loaded Student and generator. The package DLL is the existing Windows release DLL `86469EE83815131A83C4C5BD0C98F3784538A4F7484086B6440344FFC28D2097`. The launcher that pinned it was removed from the repository; `Kokoroku.ps1 -Mode Api` offers the same packs under `Voices`.
 
 ## Original voice contract
 

@@ -5,12 +5,13 @@
 # Start, Add as speech comes, Flush when nothing more is at hand (what was said comes out whole and nothing is reset),
 # Add again after any wait, Drop when interrupted, End to stop. Plain bookkeeping: no pointers, no waiting, no threads.
 #
-# A piece is speech whose field was made together, and voice levels belong to it: the level model was fitted on whole pieces,
-# and a short one leveled by its neighbours came out 14 dB too quiet. A piece of up to 540 ticks (6.75 s) has one level set, from
-# its own pitch. A longer one is followed along: a set about every 1.6 s, from the 540 ticks around it. A span takes up to four.
+# Voice levels belong to the voice and not to the pieces: a level set starts where the voice changes, and nothing it says moves it. A
+# span takes up to four.
+# With Following on, they follow the pitch instead: each voice has a running mean and spread of its pitch with a memory of 3 s of
+# voiced sound. It starts from the voice's own, looks only back, and holds through rests and through other voices. A level set is
+# then that state every 128 ticks (1.6 s) as well.
 class KokoroLiveInput {
     [long] $Ticks                       # ticks laid down, silent filling included
-    [long] $Spoken                      # ticks of speech among them
     [long] $Next                        # the next span to hand over
     [long] $Spans                       # the end mark once the run ends, else 0
     [long] $Origin                      # spans this run is taken to have had before its first: only for testing long runs
@@ -26,25 +27,32 @@ class KokoroLiveInput {
     [uint16[]] $Tiles                    # 64 field tiles, 25.6 s
     [long] $Touched                     # tiles made neutral so far
     [int[]] $Pitch                      # by tick, 4,096 of them
-    [long[]] $SpokenAt                  # speech ticks before each tick
-    [float[]] $Hertz                    # by speech tick
     [long[]] $RunFrom                   # the last 64 stretches of speech, in ticks
     [long[]] $RunTo
     [long] $Runs
-    [long] $Sets                        # level sets so far; the last 256: first tick, pitch from which speech tick, how many
+    [long] $Sets                        # level sets so far; the last 256: first tick, whose voice, and its pitch then
     [long[]] $SetFrom
-    [long[]] $SetPitch
-    [int[]] $SetTicks
-    [bool[]] $SetInside                 # not the first of its piece
+    [int[]] $SetVoice
+    [double[]] $SetMean
+    [double[]] $SetSpread
+    [bool] $Following                   # the levels follow the pitch; set before any speech
+    [int] $Speaker                      # whose voice speaks, a number the caller gives; -1 before any
+    [double[]] $Mean                    # each voice's running pitch, in Hz, and its variance
+    [double[]] $Variance
 
-    KokoroLiveInput([int] $loopFirst, [int] $closing, [int] $fieldBytes, [int] $seedsAt, [int] $slotBytes, [int] $seed, [int] $noiseScale) {
-        if ($loopFirst -lt 0 -or $closing -lt 1 -or $fieldBytes -ne 14 * 32768 -or $seedsAt -lt $fieldBytes + 1616 -or $slotBytes -lt $seedsAt + 8) { throw [ArgumentException]::new('Unexpected generator layout.') }
-        $this.LoopFirst = $loopFirst; $this.Closing = $closing; $this.FieldBytes = $fieldBytes; $this.SeedsAt = $seedsAt; $this.SlotBytes = $slotBytes
-        $this.Seed = $seed; $this.NoiseScale = $noiseScale; $this.Flushed = $true
+    # Heart's middle pitch and its spread, in Hz; another voice's are higher or lower by its height.
+    static [double] $HeartMiddle = 184.0
+    static [double] $HeartWide = 51.0
+
+    KokoroLiveInput([int] $loopStart, [int] $after, [int] $pitchAt, [int] $noiseAt, [int] $whole, [int] $start, [int] $loudness) {
+        if ($loopStart -lt 0 -or $after -lt 1 -or $pitchAt -ne 14 * 32768 -or $noiseAt -lt $pitchAt + 1616 -or $whole -lt $noiseAt + 8) { throw [ArgumentException]::new('Unexpected generator layout.') }
+        $this.LoopFirst = $loopStart; $this.Closing = $after; $this.FieldBytes = $pitchAt; $this.SeedsAt = $noiseAt; $this.SlotBytes = $whole
+        $this.Seed = $start; $this.NoiseScale = $loudness; $this.Flushed = $true
         $this.Tiles = [uint16[]]::new(64 * 16384)
-        $this.Pitch = [int[]]::new(4096); $this.SpokenAt = [long[]]::new(4096); $this.Hertz = [float[]]::new(4096)
+        $this.Pitch = [int[]]::new(4096); 
         $this.RunFrom = [long[]]::new(64); $this.RunTo = [long[]]::new(64)
-        $this.SetFrom = [long[]]::new(256); $this.SetPitch = [long[]]::new(256); $this.SetTicks = [int[]]::new(256); $this.SetInside = [bool[]]::new(256)
+        $this.SetFrom = [long[]]::new(256); $this.SetVoice = [int[]]::new(256); $this.SetMean = [double[]]::new(256); $this.SetSpread = [double[]]::new(256)
+        $this.Speaker = -1; $this.Mean = [double[]]::new(256); $this.Variance = [double[]]::new(256)
     }
 
     hidden [void] Blank([long] $end) {
@@ -57,7 +65,8 @@ class KokoroLiveInput {
     hidden [void] Silence([long] $end) {
         while ($this.Ticks -lt $end) {
             [int] $p = [int]($this.Ticks % 4096)
-            $this.Pitch[$p] = 0; $this.SpokenAt[$p] = $this.Spoken
+            $this.Pitch[$p] = 0
+            if ($this.Ticks % 128 -eq 0) { $this.Mark($this.Ticks) }
             $this.Ticks++
         }
         $this.Blank(($end + 31) -shr 5)
@@ -99,12 +108,12 @@ class KokoroLiveInput {
         return $cells
     }
 
-    [void] Add([float[]] $field, [float[]] $speech, [double[]] $scales) { $this.Lay([KokoroLiveInput]::Round($field, $scales), $speech) }
+    [void] Add([float[]] $field, [float[]] $speech, [double[]] $scales, [int] $voice) { $this.Lay([KokoroLiveInput]::Round($field, $scales), $speech, $voice) }
 
     # The next speech: a field as Round leaves it, and its pitch in Hz.
-    [void] Lay([uint16[]] $cells, [float[]] $speech) {
+    [void] Lay([uint16[]] $cells, [float[]] $speech, [int] $voice) {
         if ($cells.Length -ne 512 * $speech.Length) { throw [ArgumentException]::new('Invalid piece of field.') }
-        $this.Plan($speech)
+        $this.Plan($speech, $voice)
         $this.LayPart($cells, $speech, 0)
     }
 
@@ -113,12 +122,22 @@ class KokoroLiveInput {
 
     # The next speech in parts. Plan first, with the pitch of the whole piece: its level sets are there from then on, before any of
     # its field. Then the field from tick $offset on, part after part, always with that pitch. It sounds as the piece does whole.
-    [void] Plan([float[]] $speech) {
+    [void] Plan([float[]] $speech, [int] $voice) {
         if ($this.Spans -ne 0) { throw [InvalidOperationException]::new('The run has ended.') }
         if ($speech.Length -lt 1) { throw [ArgumentException]::new('A piece without speech.') }
         if ($this.Rest -ne 0) { throw [InvalidOperationException]::new('The rest of a piece is still to come.') }
+        if ($voice -lt 0 -or $voice -gt 255 -or $this.Mean[$voice] -le 0.0) { throw [ArgumentException]::new('That voice has no pitch of its own yet.') }
         $this.Rest = $speech.Length
-        $this.Level($this.Ticks, $speech)
+        if ($voice -ne $this.Speaker) { $this.Speaker = $voice; $this.Mark($this.Ticks) }
+        $this.Follow($this.Ticks, $speech)
+    }
+    # Some of a field as Round leaves it: $n ticks from tick $from on. For a piece too long to be laid down at once.
+    static [uint16[]] Slice([uint16[]] $cells, [int] $from, [int] $n) {
+        [int] $all = $cells.Length -shr 9
+        if ($cells.Length -ne 512 * $all -or $from -lt 0 -or $n -lt 1 -or $from + $n -gt $all) { throw [ArgumentException]::new('Invalid piece of field.') }
+        [uint16[]] $some = [uint16[]]::new(512 * $n)
+        for ([int] $block = 0; $block -lt 16; $block++) { [Array]::Copy($cells, 32 * ($block * $all + $from), $some, 32 * $block * $n, 32 * $n) }
+        return $some
     }
     [void] LayPart([uint16[]] $cells, [float[]] $speech, [int] $offset) {
         [int] $n = $cells.Length -shr 9; [int] $length = $speech.Length
@@ -140,27 +159,44 @@ class KokoroLiveInput {
         }
         for ([int] $i = 0; $i -lt $n; $i++) {
             [int] $p = [int](($from + $i) % 4096)
-            $this.Pitch[$p] = [int][Math]::Round([double]$speech[$offset + $i] * 65536.0); $this.SpokenAt[$p] = $this.Spoken + $i
+            $this.Pitch[$p] = [int][Math]::Round([double]$speech[$offset + $i] * 65536.0)
         }
         $this.Rest = $length - $offset - $n
-        $this.Ticks = $from + $n; $this.Spoken += $n
+        $this.Ticks = $from + $n
         if ($this.Flushed) { $this.RunFrom[[int]($this.Runs % 64)] = $from; $this.Runs++; $this.Flushed = $false }
         $this.RunTo[[int](($this.Runs - 1) % 64)] = $this.Ticks
     }
 
-    # A new piece's level sets, from its whole pitch. Steps whose window is the same share one.
-    hidden [void] Level([long] $from, [float[]] $speech) {
-        [int] $n = $speech.Length
-        for ([int] $i = 0; $i -lt $n; $i++) { $this.Hertz[[int](($this.Spoken + $i) % 4096)] = $speech[$i] }
-        [int] $steps = 1; [long] $window = -1
-        if ($n -gt 540) { $steps = $n -shr 7 }
-        for ([int] $e = 0; $e -lt $steps; $e++) {
-            [long] $a = [Math]::DivRem([long]$n * (2 * $e + 1), [long](2 * $steps)).Item1 - 270
-            $a = [Math]::Max([long]0, [Math]::Min([long]($n - 540), $a))
-            if ($a -eq $window) { continue }
-            [int] $s = [int]($this.Sets % 256); $window = $a
-            $this.SetFrom[$s] = $from + [Math]::DivRem([long]$n * $e, [long]$steps).Item1; $this.SetPitch[$s] = $this.Spoken + $a
-            $this.SetTicks[$s] = [Math]::Min($n, 540); $this.SetInside[$s] = $e -gt 0; $this.Sets++
+    # A voice's own middle pitch and spread, in Hz, from which its levels start. Before its first words.
+    [void] Voice([int] $number, [double] $middle, [double] $wide) {
+        if ($number -lt 0 -or $number -gt 255 -or $middle -le 0.0 -or $wide -lt 0.0) { throw [ArgumentException]::new('Invalid voice.') }
+        $this.Mean[$number] = $middle; $this.Variance[$number] = $wide * $wide
+    }
+
+    # The speaker's state is the level from this tick on. When it has not moved the last set goes on.
+    hidden [void] Mark([long] $tick) {
+        [int] $v = $this.Speaker
+        if ($v -lt 0) { return }
+        [double] $wide = [Math]::Sqrt($this.Variance[$v])
+        if ($this.Sets -gt 0) {
+            [int] $was = [int](($this.Sets - 1) % 256)
+            if ($this.SetVoice[$was] -eq $v -and $this.SetMean[$was] -eq $this.Mean[$v] -and $this.SetSpread[$was] -eq $wide) { return }
+        }
+        [int] $s = [int]($this.Sets % 256)
+        $this.SetFrom[$s] = $tick; $this.SetVoice[$s] = $v; $this.SetMean[$s] = $this.Mean[$v]; $this.SetSpread[$s] = $wide; $this.Sets++
+    }
+
+    # Follows a new piece's pitch. Only voiced ticks move the state: by 1 - exp(-1 / 240) each, 3 s of them.
+    hidden [void] Follow([long] $from, [float[]] $speech) {
+        if (-not $this.Following) { return }
+        [int] $v = $this.Speaker; [double] $step = 0.0041579966
+        for ([int] $i = 0; $i -lt $speech.Length; $i++) {
+            if (($from + $i) % 128 -eq 0) { $this.Mark($from + $i) }
+            if ($speech[$i] -gt 10) {
+                [double] $off = [double]$speech[$i] - $this.Mean[$v]
+                $this.Mean[$v] += $step * $off
+                $this.Variance[$v] = (1.0 - $step) * ($this.Variance[$v] + $step * $off * $off)
+            }
         }
     }
 
@@ -182,17 +218,30 @@ class KokoroLiveInput {
         $this.Silence([Math]::Max([long]416, $this.Ticks + 384))
     }
 
+    # The levels of speech that will not come go: each voice goes back to where it was at the first of them.
+    hidden [void] Unsay() {
+        while ($this.Sets -gt 0) {
+            [int] $s = [int](($this.Sets - 1) % 256); [int] $v = $this.SetVoice[$s]
+            $this.Speaker = $v
+            if ($this.SetFrom[$s] -lt $this.Ticks) { break }
+            $this.Mean[$v] = $this.SetMean[$s]; $this.Variance[$v] = $this.SetSpread[$s] * $this.SetSpread[$s]; $this.Speaker = -1; $this.Sets--
+        }
+    }
+    # The rest of a piece will not come. What was laid down of it stays, and the next piece can follow.
+    [void] Release() {
+        if ($this.Rest -eq 0) { return }
+        $this.Rest = 0; $this.Unsay()
+    }
+
     # Interrupted: forgets the speech not handed over yet. What was handed over is the player's to leave out.
     [void] Drop() {
         if ($this.Spans -ne 0) { return }
         [long] $keep = 0
         if ($this.Next -gt 0) { $keep = 384 * $this.Next + 32 }
         if ($this.Ticks -gt $keep) {
-            $this.Spoken = $this.SpokenAt[[int]($keep % 4096)]
             $this.Ticks = $keep; $this.Touched = $keep -shr 5
         }
-        # With it the levels of speech that will not come.
-        while ($this.Sets -gt 0 -and $this.SetFrom[[int](($this.Sets - 1) % 256)] -ge $this.Ticks) { $this.Sets-- }
+        $this.Unsay()
         $this.Rest = 0
         # The coming spans' sound starts 15.5 ticks before their first tick: none of the old speech is in it.
         [long] $heard = [Math]::Max([long]0, 384 * $this.Next - 16)
@@ -218,11 +267,18 @@ class KokoroLiveInput {
         return $this.Ticks -ge 384 * $this.Next + 416
     }
 
-    # The pitch that makes level set s.
-    [float[]] LevelPitch([long] $s) {
-        [int] $i = [int]($s % 256); [long] $a = $this.SetPitch[$i]; [int] $n = $this.SetTicks[$i]
-        [float[]] $out = [float[]]::new($n)
-        for ([int] $j = 0; $j -lt $n; $j++) { $out[$j] = $this.Hertz[[int](($a + $j) % 4096)] }
+    # The level model asks for a passage. This is one of 540 ticks with that pitch and spread and the usual share of voiced ticks,
+    # so its length and what is voiced in it are the same for every level.
+    static [float[]] Typical([double] $middle, [double] $wide) {
+        [float[]] $out = [float[]]::new(540)
+        for ([int] $i = 0; $i -lt 456; $i += 2) { $out[$i] = [float]($middle + $wide); $out[$i + 1] = [float][Math]::Max(11.0, $middle - $wide) }
+        return $out
+    }
+
+    # Level set s: the voice's number, its running pitch and the spread of it.
+    [double[]] Level([long] $s) {
+        [int] $i = [int]($s % 256); [double[]] $out = [double[]]::new(3)
+        $out[0] = $this.SetVoice[$i]; $out[1] = $this.SetMean[$i]; $out[2] = $this.SetSpread[$i]
         return $out
     }
 
@@ -241,13 +297,13 @@ class KokoroLiveInput {
             $which[$count] = $s; $tile[$count] = $at; $count++
         }
         while ($count -gt 4) {
-            # Too many. Out goes one that ends before the span, else a change inside a piece, else the shortest; the one before it goes on.
+            # Too many. Out goes one that ends before the span, else a change that keeps the voice, else the shortest; the one before it goes on.
             [int] $gone = 0; [long] $short = 1000
             if ($tile[1] -gt 0) {
                 for ([int] $e = 1; $e -lt $count; $e++) {
                     [long] $size = 120 - $tile[$e]
                     if ($e + 1 -lt $count) { $size = $tile[$e + 1] - $tile[$e] }
-                    if ($this.SetInside[[int]($which[$e] % 256)]) { $size -= 500 }
+                    if ($this.SetVoice[[int]($which[$e] % 256)] -eq $this.SetVoice[[int]($which[$e - 1] % 256)]) { $size -= 500 }
                     if ($size -lt $short) { $short = $size; $gone = $e }
                 }
             }

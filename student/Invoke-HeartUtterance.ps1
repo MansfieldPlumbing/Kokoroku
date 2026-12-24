@@ -12,19 +12,15 @@ param(
     [switch] $StreamDocument,
     # Voice packs for passages tagged [voice:name] (on the phone).
     [string[]] $VoicePacks,
-    # With -PreparedOnPc: the voice the PC says each passage in, and a levels file per passage in place of LevelsPath.
+    # With -PreparedOnPc: the voice the PC says each passage in.
     [string] $Voice = 'Heart',
     # name=ratio: that pack's height against Heart's, on the PC and the phone (as VoicePacks.Height).
     [string] $VoiceHeight,
-    [string[]] $PassageLevels,
     [switch] $Silent,
     [string] $DeviceModel,
     [ValidateRange(1, 8)][int] $Workers = 1,
     [switch] $FrontOnly,
-    [ValidatePattern('^(Passage|Steady|Trailing[0-9]+)$')][string] $LevelMode = 'Passage',
     [string] $ScalesPath = "$HeartDirectory/scales.bin",
-    # How the voice's signal levels follow a sentence's length, voicing and pitch, in place of the generator's fixed levels.
-    [string] $LevelsPath = "$PSScriptRoot/heart-levels.f32",
     [Parameter(Mandatory)][string] $GeneratorAssembly,
     [string] $PackingPath,
     [Parameter(Mandatory)][string] $OutputDirectory,
@@ -67,39 +63,6 @@ $check = ConvertTo-KokoroGeneratorStageCoefficients $tables $layout
 $original = [byte[]]::new($packing.KmBytes)
 [Buffer]::BlockCopy($tables,$packing.HostCoefficientsOffset,$original,0,$original.Length)
 if (![Linq.Enumerable]::SequenceEqual[byte]($check,$original)) { throw 'Base coefficient parity failed' }
-if ($LevelsPath -and !$Composition) { $LevelsPath = '' }
-if ($LevelsPath) {
-    if (!$Composition) { throw 'Levels need -Composition' }
-    $raw = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $LevelsPath).Path)
-    $levels = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $levels, 0, $raw.Length)
-    if ($raw.Length -ne 3 * $packing.ConstantsBytes) { throw 'Unexpected levels' }
-}
-# Write each channel's inverse deviation and mean, in the generator's integer units, for one sentence's pitch. The six
-# totals weigh log variance and then the mean in deviations. Run after the style, because the ratio must leave the
-# 64-bit product with Ka in range.
-function Set-OfflineGeneratorLevels([byte[]] $Image, $Constants, [float[]] $Weights, [float[]] $Pitch) {
-    $voiced = 0; $sum = 0.0; $squares = 0.0
-    foreach ($hertz in $Pitch) { if ($hertz -gt 10) { $voiced++; $sum += $hertz; $squares += [double]$hertz * $hertz } }
-    $mean = $voiced ? $sum / $voiced : 200.0
-    $spread = $voiced ? [Math]::Sqrt([Math]::Max(0, $squares / $voiced - $mean * $mean)) : 0.0
-    $totals = [double[]]@(1, [Math]::Log($Pitch.Length), (100.0 / $Pitch.Length), ($voiced / $Pitch.Length), ($mean / 200), ($spread / 50))
-    $channels = $Weights.Length / 12; $at = 0
-    foreach ($site in $Constants.MomentSites) {
-        for ($channel = 0; $channel -lt $site.Width; $channel++, $at++) {
-            $variance = 0.0; $shift = 0.0
-            for ($j = 0; $j -lt 6; $j++) { $variance += $totals[$j] * $Weights[2 * $j * $channels + $at]; $shift += $totals[$j] * $Weights[(2 * $j + 1) * $channels + $at] }
-            $deviation = [Math]::Exp($variance / 2); $average = [Math]::Round($shift * $deviation * 65535)
-            $ka = [Math]::Abs([double][BitConverter]::ToInt64($Image, $site.RecordOffset + 32 * $channel)); $unit = 1073741824.0
-            while ($unit / $deviation -gt 2147483647 -or $ka * $unit / $deviation -gt 1.8e19) { $unit /= 2 }
-            if ($unit / $deviation -lt 1000 -or [Math]::Abs($average) -gt 2147483647) { throw "Level out of range: $($site.Module) $($site.Block) $channel" }
-            $ratio = $Constants.ConstantsTableOffset + $site.Offset + 16 * $channel
-            [BitConverter]::GetBytes([uint32][Math]::Round($unit / $deviation)).CopyTo($Image, $ratio)
-            [BitConverter]::GetBytes([uint32]$unit).CopyTo($Image, $ratio + 4)
-            [BitConverter]::GetBytes([int]$average).CopyTo($Image, $ratio + 8)
-            [BitConverter]::GetBytes([uint32]65535).CopyTo($Image, $ratio + 12)
-        }
-    }
-}
 $cpu = [Reflection.Assembly]::Load([IO.File]::ReadAllBytes((Resolve-Path $CpuPackage).Path))
 $checkpoint = @{ Tensors=@{} }
 foreach ($name in $cpu.GetManifestResourceNames()) { $checkpoint.Tensors[($name -creplace '\.br$','')] = $true }
@@ -111,11 +74,11 @@ function Read-OfflineWeight([string] $Name) {
     return ,$values
 }
 $kokoroku = $Composition ? (& (Resolve-Path "$HeartDirectory/Kokoroku.ps1").Path -Mode Api).With($Composition) : $null
-$voice = $Composition ? $kokoroku.Voices.$Voice : $null
+$speaker = $Composition ? $kokoroku.Voices.$Voice : $null
 $onPhone = $Composition -and !$PreparedOnPc
 $payloads = foreach ($Passage in ($onPhone ? @() : $Text)) {
 if ($Composition) {
-    $said = $voice; $spoken = $Passage
+    $said = $speaker; $spoken = $Passage
     if ($Passage -cmatch '^\[voice:([a-z_]+)\] (.*)$') { $said = $kokoroku.Voices[$Matches[1]]; $spoken = $Matches[2] }
     if ($VoiceHeight) { $said.System.Manifest.VoicePacks.Height[$VoiceHeight.Split('=')[0]] = [double]$VoiceHeight.Split('=')[1] }
     $made = $said.Analyze($spoken)
@@ -133,9 +96,9 @@ $style = [float[]]::new(128)
 $styleBytes = [byte[]]::new(512)
 [Buffer]::BlockCopy($style,0,$styleBytes,0,512)
 Set-OfflineGeneratorStyle $tables $packing.MomentSites $style
-if ($PassageLevels) { $at = [Array]::IndexOf([string[]]$Text, $Passage); $raw = [IO.File]::ReadAllBytes($PassageLevels[$at]); $one = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $one, 0, $raw.Length); Set-OfflineGeneratorLevels $tables $packing $one $made.Pitch }
-elseif ($LevelsPath) { Set-OfflineGeneratorLevels $tables $packing $levels $made.Pitch }
-$kms = ConvertTo-KokoroGeneratorStageCoefficients $tables $layout
+# The voice's steady levels, made as the phone makes them. Without a composition the generator keeps its own fixed ones.
+if ($Composition) { $levelStyle = Open-KokorokuGeneratorStyle $said.System $tables; $kms = Get-KokorokuGeneratorCoefficients $levelStyle $style (Get-KokorokuVoiceLevels $said.System $levelStyle $said.Name) }
+else { $kms = ConvertTo-KokoroGeneratorStageCoefficients $tables $layout }
 # One row is the generator's own, so a document may hold a passage that changes nothing.
 if (!$Document -and [Linq.Enumerable]::SequenceEqual[byte]($kms,$original)) { throw 'Style failed to change coefficients' }
 $payload = [byte[]]::new(32+$kms.Length)
@@ -151,7 +114,7 @@ Get-FileHash -LiteralPath (@($CpuPackage,$GeneratorAssembly,$PackingPath) + @($o
 $probeOptions = @{
     EmissionDirectory = $dest; FixtureDirectory = $dest; GeneratorAssembly = (Resolve-Path $GeneratorAssembly).Path
     StudentHeart = $true; HeartStyle = $true; SharedWorkspace = $true; ResidentPayloads = $true; CapturePcm = $true
-    Composition = $Composition; Document = $Document; Workers = $Workers; FrontOnly = $FrontOnly; LevelMode = $LevelMode; Runs = $Runs; TimeoutSeconds = $TimeoutSeconds
+    Composition = $Composition; Document = $Document; Workers = $Workers; FrontOnly = $FrontOnly; Runs = $Runs; TimeoutSeconds = $TimeoutSeconds
     Soc = $Soc; PhoneStyle = $onPhone; Adb = $Adb; Silent = ($Silent -or $StreamDocument); StreamDocument = $StreamDocument.IsPresent
 }
 if ($VoiceHeight) { $probeOptions.VoiceHeight = $VoiceHeight }
