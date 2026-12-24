@@ -137,8 +137,8 @@ function Add-KokoroHarmonicSource16JobSteps {
                 if($heldK -ne $L-1 -and $carryK -ne $L-1){ throw "The tail needs P_$($L-1) but the carry holds P_$carryK" }
                 & $phaseBases $tailAt; if($heldK -ne $L-1){ & $carry 'load' }; & $call 'body_source_phase_tail'
             }
-            $fA=[int][math]::Floor($m0/300); $fB=[math]::Min($L-1,[int][math]::Floor(($m1-1)/300))
-            & $ptr 0 18 ($f0At+4L*$fA); & $imm 1 ($fB-$fA+1); & $ptr 4 18 ($masks+600L*$fA); & $imm 5 $chb; & $ptr 6 18 $reg.SourceConstants.Offset
+            $frameFrom=[int][math]::Floor($m0/300); $frameTo=[math]::Min($L-1,[int][math]::Floor(($m1-1)/300))
+            & $ptr 0 18 ($f0At+4L*$frameFrom); & $imm 1 ($frameTo-$frameFrom+1); & $ptr 4 18 ($masks+600L*$frameFrom); & $imm 5 $chb; & $ptr 6 18 $reg.SourceConstants.Offset
             & $call 'body_source_voicing'
             $s.Add(@{Op='syncht'})
             if($EmitParallel){
