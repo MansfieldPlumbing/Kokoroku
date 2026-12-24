@@ -5631,6 +5631,9 @@ class StudentRelation {
     [double] $Tempo = 1       # how long its first vowel is
     [double] $Lean            # semitones on its stressed vowel
     [int] $Hold               # ticks more on that vowel
+    [int] $Late               # ticks its top comes after the usual place
+    [StudentDoing] $Also      # what else leans on it, and how many of the semitones are for that
+    [double] $Share
 }
 # What a word is, as bits, worked out once for each word she meets.
 [Flags()] enum StudentWordIs {
@@ -5792,7 +5795,13 @@ class StudentRelations {
     # One row a word. What a stretch of words is doing sets height, range and tempo, and what one word is doing adds to it.
     hidden [StudentRelation] Row([int] $i, [StudentDoing] $kind) { $r = $this.Made[$i]; if (!$r) { $r = [StudentRelation]::new(); $r.Word = $i; $this.Made[$i] = $r }; $r.Kind = $r.Kind -bor $kind; return $r }
     hidden [void] Stretch([int] $from, [int] $to, [StudentDoing] $kind, [double] $height, [double] $range, [double] $tempo) { for ([int] $i = $from; $i -lt $to; $i++) { $r = $this.Row($i, $kind); $r.Height += $height; $r.Range *= $range; $r.Tempo *= $tempo } }
-    hidden [void] LeanOn([int] $i, [StudentDoing] $kind, [double] $lean, [int] $hold, [int] $against) { if ($this.Lean[$i] -or ($this.Made[$i] -and $this.Made[$i].Lean -gt 0)) { return }; $r = $this.Row($i, $kind); $r.Lean = $lean; $r.Hold = $hold; $r.Against = $against }
+    # Two reasons to lean on one word are both heard: the stronger in full and half of the other, up to 5 semitones. One reason counts once.
+    # What Turned leans on is done elsewhere, so only the half is added to it.
+    hidden [void] LeanOn([int] $i, [StudentDoing] $kind, [double] $lean, [int] $hold, [int] $against) {
+        [bool] $turned = $this.Lean[$i]; $had = $this.Made[$i]; if (!$turned -and (!$had -or $had.Lean -le 0)) { $r = $this.Row($i, $kind); $r.Lean = $lean; $r.Hold = $hold; $r.Against = $against; return }
+        if ($had -and $had.Lean -gt 0) { if ($had.Kind -band $kind -or $had.Also) { return }; $first = $had.Lean; $had.Lean = [Math]::Min(5.0, [Math]::Max($first, $lean) + 0.5 * [Math]::Min($first, $lean)); $had.Also = $kind; $had.Share = $had.Lean - $first; $had.Hold = [Math]::Max($had.Hold, $hold); $had.Kind = $had.Kind -bor $kind; return }
+        if ([int]$kind -band 245760) { $r = $this.Row($i, $kind); $r.Lean = 0.5 * $lean; $r.Hold = $hold -shr 1; $r.Against = $against }
+    }
     hidden [void] Await([StudentAwaits] $what, [int] $i, [int] $words, [bool] $holds) { $s = [StudentSetup]::new(); $s.Awaits = $what; $s.At = $this.Place + $i; $s.Word = $this.RootId[$i]; $s.Until = $s.At + $words; $s.Holds = $holds; $this.Open.Add($s) }
     hidden [StudentSetup] Awaited([int] $what) { for ([int] $k = $this.Open.Count - 1; $k -ge 0; $k--) { if ([int]$this.Open[$k].Awaits -band $what) { return $this.Open[$k] } }; return $null }
     # The word that carries a phrase against another phrase: its last full word that the other does not have.
@@ -5837,7 +5846,7 @@ class StudentRelations {
         if ($what -eq 16384) { $this.Stretch($from, $to, $kind, -1.8 * $best, 1.0 - 0.3 * $best, 1.0 + 0.16 * $best); if ($this.Made[$at].Lean -le 0) { $this.Made[$at].Hold = [int][Math]::Round(2.4 * $best) } }
         elseif ($what -eq 32768) { $this.Stretch($from, $to, $kind, 0.5 * $best, 1.0 + 0.22 * $best, 1.0 - 0.05 * $best); $this.LeanOn($at, $kind, 4.0 * $best, 2, $id[$begin]) }
         elseif ($what -eq 65536) { $this.Stretch($from, $to, $kind, 1.4 * $best, 1.0 + 0.28 * $best, 1.0 - 0.04 * $best); $this.LeanOn($at, $kind, 2.5 * $best, 1, $id[$begin]) }
-        else { $this.Stretch($from, $to, $kind, 0.3, 1.08, 1.0); $this.LeanOn($at, $kind, 3.5 * $best, 3, $id[$begin]) }
+        else { $this.Stretch($from, $to, $kind, 0.3, 1.08, 1.0); $this.LeanOn($at, $kind, 3.5 * $best, 3, $id[$begin]); $this.Made[$at].Late = 6 }   # a late top is how disbelief is said: Ward 2025, some 80 ms
         if ($this.Made[$at].Against -lt 0) { $this.Made[$at].Against = $id[$begin] }
     }
     # How close the one named at i is to who speaks: 1 for me and mine who is near to me, less for a thing of mine, for someone else's, for anyone.
@@ -6014,7 +6023,7 @@ function Set-StudentRelatedVoice($Related, $Contexts, [string] $Phones, [int[]] 
         if ($r.Height -ne 0 -or $r.Range -ne 1) { $base = $middle * [Math]::Pow(2, $r.Height / 12.0); for ($t = $from; $t -le $to; $t++) { if ($Pitch[$t] -ge 40) { $Pitch[$t] = $base * [Math]::Pow($Pitch[$t] / $middle, $r.Range) }; if ($r.Height -lt 0 -and $Energy[$t] -gt 3) { $Energy[$t] -= 0.35 } } }
         if ($r.Lean -gt 0) {
             $mark = [Math]::Max($a, $Phones.IndexOf([char]0x2C8, $a, $z - $a + 1)); $v = $Phones.IndexOfAny($vowels, $mark, $z - $mark + 1); if ($v -lt 0) { $v = $a }
-            $Curves::Hill($Pitch, $still, 0.5 * ($starts[$v] + $starts[$v + 1]) - 4, $from, $to, $r.Lean)
+            $Curves::Hill($Pitch, $still, 0.5 * ($starts[$v] + $starts[$v + 1]) - 4 + $r.Late, $from, $to, $r.Lean)
             # As news it is hardly believed, so its end does not come down: it stays by the middle and turns up a little.
             if ([int]$r.Kind -band 131072) { $turn = [int]($starts[$v] + 0.6 * ($to - $starts[$v])); for ($t = $turn; $t -lt [Math]::Min($Pitch.Length, $to + 8); $t++) { if ($Pitch[$t] -ge 40) { $x = [Math]::Min(1.0, ($t - $turn) / [double][Math]::Max(1, $to - $turn)); $Pitch[$t] = [Math]::Max($Pitch[$t], $middle * [Math]::Pow(2.0, (-1.0 + 3.5 * $x) / 12.0)) } } }
         } elseif ([int]$r.Kind -band 1024) { $aim = 0.93 * $middle; for ($t = $from; $t -le $to; $t++) { if ($Pitch[$t] -gt $aim) { $Pitch[$t] = $aim + 0.5 * ($Pitch[$t] - $aim) } } }
