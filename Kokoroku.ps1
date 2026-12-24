@@ -5421,10 +5421,14 @@ function Open-StudentPhrases($Frontend, [type] $Lexicon) {
         # "That" is weak when it leads into something (I know that he left) and has its weight when it is the thing itself: with nothing
         # after it, or only the particle of its verb (sort that out). In LibriTTS-R readers stress it 42 % of the time before a mark, 4 % before a subject.
         # The numbers are listed already, so each change goes in at its place: Edit-StudentPhones takes them in order.
+        # An emphasis mark is a space by now, so spaces alone do not end the reach of that. With such a space before it as well, that is
+        # the word leaned on, and keeps its weight: not that _somebody_, but _that_ somebody.
+        $leads = { param($a, $b) (& $beside $a $b) -or $Sentence.Substring($a.SourceEnd, [Math]::Max(0, $b.SourceStart - $a.SourceEnd)) -cmatch '^ +$' }
         for ($i = 0; $i -lt $tokens.Count; $i++) {
             $t = $tokens[$i]; if ([string]$t.Word -cne 'that' -or [string]$t.Pron -cne 'ðæt') { continue }
-            $j = $i + 1; if ($j -lt $tokens.Count -and (& $beside $t $tokens[$j]) -and ([string]$tokens[$j].Word) -cin 'out', 'up', 'down', 'off', 'away', 'back', 'over', 'aside', 'together') { $j++ }
-            if ($j -lt $tokens.Count -and (& $beside $tokens[$j - 1] $tokens[$j])) { continue }
+            $at = [int]$t.SourceStart; $near = $at -and $Sentence[$at - 1] -ceq [char]32 -and ($at -eq 1 -or $Sentence[$at - 2] -ceq [char]32) ? $beside : $leads
+            $j = $i + 1; if ($j -lt $tokens.Count -and (& $near $t $tokens[$j]) -and ([string]$tokens[$j].Word) -cin 'out', 'up', 'down', 'off', 'away', 'back', 'over', 'aside', 'together') { $j++ }
+            if ($j -lt $tokens.Count -and (& $near $tokens[$j - 1] $tokens[$j])) { continue }
             if (([string]$result.KokoroPhones).Substring($t.EmissionStart, 3) -ceq 'ðæt') { $n = $edits.Count; while ($n -and $edits[$n - 1][0] -gt $t.EmissionStart) { $n-- }; $edits.Insert($n, @([int]$t.EmissionStart, 3, 'ðˈæt')); $t.Resolve('ðˈæt'); $t.PronunciationSource = 'Phrase that stands for a thing' }
         }
         if ($edits.Count) { Edit-StudentPhones $result $edits }
