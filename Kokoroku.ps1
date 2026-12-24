@@ -8369,17 +8369,19 @@ function Open-KokorokuGeneratorStyle($System, [byte[]] $Tables, [switch] $Interp
             for ($ch = 0; $ch -lt [int]$width; $ch++) { $steps.Add([BitConverter]::ToInt32($Tables, [int]$record + 32 * $ch + 12)) }
         }
         $raw = Read-KokorokuResource $System 'PitchLevels'; $slopes = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $slopes, 0, $raw.Length)
-        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Slopes = $slopes; Voices = [Collections.Generic.Dictionary[string, long[]]]::new([StringComparer]::Ordinal) }
+        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Slopes = $slopes; Steady = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal); Voices = [Collections.Generic.Dictionary[string, long[]]]::new([StringComparer]::Ordinal) }
     }
 }
 # The levels a voice speaks with: one steady set, measured for that voice, whatever it says. With -Follow they move from there with the
 # running pitch and its spread, starting at the voice's middle ones. Neither knows a passage's length or where the text is cut.
 function Get-KokorokuVoiceLevels($System, $Style, [string] $Voice, [switch] $Follow, [double] $Middle, [double] $Wide) {
-    $name = $System.Manifest.VoicePacks.Levels.ContainsKey($Voice) ? $Voice : 'Heart'; $raw = Read-KokorokuResource $System "VoiceLevels:$name"; $slopes = $Style.Slopes; $size = [int]($slopes.Length / 2)
+    $name = $System.Manifest.VoicePacks.Levels.ContainsKey($Voice) ? $Voice : 'Heart'; if (!$Follow -and $Style.Steady.ContainsKey($name)) { return , $Style.Steady[$name].Table }
+    $raw = Read-KokorokuResource $System "VoiceLevels:$name"; $slopes = $Style.Slopes; $size = [int]($slopes.Length / 2)
     if ($raw.Length -ne 4 * $size) { throw "FAIL_VOICE_LEVELS $name has levels for another generator." }
     # The kernel's table: the levels themselves, then what a length, a voiced share, the pitch and its spread add. The first three of those add nothing.
     $table = [float[]]::new(6 * $size); [Buffer]::BlockCopy($raw, 0, $table, 0, $raw.Length)
     if ($Follow) { for ($i = 0; $i -lt $size; $i++) { $m = $slopes[$i]; $s = $slopes[$size + $i]; $table[$i] = [float]([double]$table[$i] - $m * $Middle / 200 - $s * $Wide / 50); $table[4 * $size + $i] = $m; $table[5 * $size + $i] = $s } }
+    else { $Style.Steady[$name] = @{ Table = $table; Made = [Collections.Generic.Dictionary[string, byte[]]]::new([StringComparer]::Ordinal) } }
     , $table
 }
 
@@ -8389,6 +8391,8 @@ function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]
     # kernel's arrays whole: the pipeline would otherwise unroll 110,592 bytes into an object[] of boxed bytes.
     $row = [byte[]]::new(4 * $VoiceRow.Length); [Buffer]::BlockCopy($VoiceRow, 0, $row, 0, $row.Length); $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($row))
     if (!$Style.Voices.ContainsKey($key)) { if ($Style.Voices.Count -ge 64) { $Style.Voices.Clear() }; $Style.Voices[$key] = $Style.Kernel::Voice($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $VoiceRow) }
+    # A steady set gives the same bytes whatever is said, so they are kept too. They are not to be written to.
+    foreach ($one in $Style.Steady.Values) { if ([object]::ReferenceEquals($one.Table, $Levels)) { if (!$one.Made.ContainsKey($key)) { if ($one.Made.Count -ge 8) { $one.Made.Clear() }; $one.Made[$key] = $Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $Levels, $Pitch) }; return , $one.Made[$key] } }
     return , ($Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $Levels, $Pitch))
 }
 
