@@ -42,9 +42,6 @@
             Context = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'Durations from phrase context. student/HeartTimingCandidate.md'
                 Open = 'Does not qualify as the default on its sealed set' }
-            Matched = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'MatchKernel', 'MatchedLengths')
-                About = 'Lengths and rests as the original Heart has them, from a small network fitted to her readings. student/Matched.md'
-                Open = 'Not judged by ear' }
             Composition = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'First timing candidate.'
                 Open = 'Pauses after short openings are too long' }
@@ -68,9 +65,6 @@
             Californian = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
                 About = 'As Learned, and questions end the way a listener heard as a Californian accent: up early, level, and the last sound held.'
                 Open = 'One listener, two questions. Not checked against speakers from there' }
-            Matched = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'MatchKernel', 'MatchedVoice', 'LoneReplies', 'QuestionEndings'); Range = 1.0
-                About = 'Pitch, energy and voicing step by step as the original Heart has them, from a small network fitted to her readings. student/Matched.md'
-                Open = 'Not judged by ear' }
             Lively = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips'); Range = 1.3
                 About = 'As Learned, with as wide a range as hers.'
                 Open = 'Sounds the same as Learned to the ear so far' }
@@ -235,13 +229,6 @@
             Producer = 'student/Build-StudentAcousticField.ps1' }
         Melody = @{ Pack = $true; In = 'Repository'; File = 'student/melody/heart.bin'; Kind = 'Relationship'; SHA256 = 'B1F87FD5C65C27EA33408E429101FACA57B47A897DD1E6AA57FB97F7C82C9473'
             Source = 'Decision trees fitted to the original Heart reading stretches of 14 novels. See student/ContextTypes.md' }
-        MatchKernel = @{ Pack = $true; In = 'Repository'; File = 'student/melody/StudentMatch.dll'; Kind = 'Realization'; SHA256 = 'EF4C70A281E429EFDEBDFE2BCA57C9002DC39BC0A6E9522B8BBEE5D7505A4929'
-            Source = 'StudentMatch in Kokoroku.ps1, compiled by PSC'
-            Producer = 'student/Build-StudentAcousticField.ps1' }
-        MatchedVoice = @{ Pack = $true; In = 'Repository'; File = 'student/melody/matched-voice.bin'; Kind = 'Relationship'; SHA256 = '70DA36D7A251B61554A94174EF941DE64BA02F00F6419C83BEA90CF6C06B79B4'
-            Source = 'Small network fitted to the original Heart reading stretches of 14 novels. See student/Matched.md' }
-        MatchedLengths = @{ Pack = $true; In = 'Repository'; File = 'student/melody/matched-lengths.bin'; Kind = 'Relationship'; SHA256 = '24273ECD9025FA6448D10904B4E8FDBA9D96F490540CEB787F9F18BEB47F50B2'
-            Source = 'As MatchedVoice, for lengths' }
         ContextTypes = @{ Pack = $true; In = 'Repository'; File = 'student/context-types.txt'; Kind = 'Relationship'; SHA256 = 'CCAE398B0147B616957F2901ED3B4CB5E1620DD5C10BC6CE129BC336BDA7157D'
             Source = 'Small words from the Helsinki Prosody Corpus (CC BY 4.0), reporting verbs counted in the Project Dialogism Novel Corpus' }
         CommaRules = @{ Pack = $true; In = 'Repository'; File = 'student/comma-rules.txt'; Kind = 'Relationship'; SHA256 = '094F13828F5A6F94AD6A455DCD9A62E23E90090790EB6DBB2EB0FA7F394509F2'
