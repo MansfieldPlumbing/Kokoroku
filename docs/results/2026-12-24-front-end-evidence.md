@@ -13,7 +13,7 @@ This is evidence, not a design. The representation of the utterance is to be des
 | Place | What | State |
 |---|---|---|
 | `main` at `5a4d7de` | Faster front end (merge `1ecd537`); "lied", "old" and "belied" said right | Full tests pass on the PC. The phone has run `1ecd537`, not `5a4d7de` |
-| `front-end-speed` | Voice levels worked out once (`8a105c3`); probe hashes every pass (`e7a9b93`); turns, contexts, commas and rests compiled (`381ca7d`); shared tables and longer idle warm-up (`9f910f7`) | Chapter hash unchanged on the PC. **Not run on the phone. Not merged** |
+| `front-end-speed` | Voice levels worked out once (`8a105c3`); probe hashes every pass (`e7a9b93`); turns, contexts, commas and rests compiled (`381ca7d`); shared tables and longer idle warm-up (`9f910f7`) | Full tests pass on the PC on `9f910f7`: 33 passed, 0 failed, 5 not run for want of optional files. Chapter hash unchanged. **Not run on the phone. Not merged** |
 
 The longer idle warm-up in `9f910f7` is a stopgap that hides the glue. Do not merge it. The shared tables are in the same commit (`Use-KokorokuTable`), so take them apart first. Measuring scripts are on the branch in `tools/experiments/front-end-speed-20261224`; their paths are those of the PC they ran on.
 
@@ -103,7 +103,7 @@ The cause of the slow first pass; anything on `front-end-speed`; the word fix. O
 
 ## PSC
 
-Every build should take PSC main and record its commit. At `9102c31`, `StudentMelody` compiles to the same bytes twice, and to the same bytes as the shipped file. The other libraries were not finished, and the double-build difference reported for `Kokoro.LiveInput.ps1` was not looked at. Pins still there:
+Every build should take PSC main and record its commit. At `9102c31`, `StudentMelody`, `StudentCurves`, `StudentSmallDecoder`, `StudentTextOperation` and `StudentSpeller` each compile to the same bytes twice, equal to the files `front-end-speed` ships. The remaining libraries were not tried, and the double-build difference reported for `Kokoro.LiveInput.ps1` was not looked at. Pins still there:
 
 - `Invoke-HexagonDevelopment.ps1` line 1575, `tools/Invoke-KokoroPrecomputedDecoder.ps1` line 1503 and `tools/Kokoro.TextEncoder.psm1` line 19: `$loweringCommit = bb0f67a…` for `Export-LoweredAssembly.ps1`, the first two with a hash beside it. The generator's emitter uses the first, so changing it needs the generator's own checks.
 - `PacketIssue.dll` was built at PSC `50cda93` (`Kokoroku.psd1`, and a message in `src/kernels/Kokoro.AdaInSnakeContinuous.ps1`). A record, but old.
