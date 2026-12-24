@@ -7882,8 +7882,9 @@ function Split-KokorokuText($System, [string] $Text, [int] $Limit = 942) {
                 if ($break.Rank -ge 3) { $sentence = $b } elseif ($break.Rank -eq 2) { $mark = $b } else { $word = $b }
                 if ($size -gt $most) { break }
             }
-            # What is left may be shorter than half a window. Then the end is the place, and not the word before it.
-            $half = $from + $most / 2; $pick = $null -ne $sentence -and ($breaks[$sentence].End -ge $half -or $breaks[$sentence].Rank -eq 4) ? $sentence : $null -ne $mark -and ($breaks[$mark].End -ge $half) ? $mark : $word ?? $mark ?? $sentence
+            # Never inside a sentence while a whole one fits, however short it is. A line break ends nothing, a blank line does. One
+            # sentence too long to fit is cut at a mark, and between words only where no mark reaches half the window.
+            $half = $from + $most / 2; $pick = $null -ne $sentence ? $sentence : $null -ne $mark -and ($breaks[$mark].End -ge $half) ? $mark : $word ?? $mark
             if ($null -eq $pick) { throw "No place to cut at character $from fits $Limit ticks." }; if ($best -and $best.Break -ge $pick) { break }
             $one = & $measure $from $breaks[$pick].End; if (!$one) { $best = [pscustomobject]@{ Break = $pick; One = $null }; break }
             if ($one.Ticks -gt $Limit) { $over = $breaks[$pick].End; if ($best) { break }; $most = [Math]::Max(1, [int](0.97 * $most * $Limit / $one.Ticks)); $most = [Math]::Min($most, $over - $from - 1); continue }
