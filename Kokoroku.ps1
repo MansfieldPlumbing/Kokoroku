@@ -2838,7 +2838,12 @@ class StudentPlayPart {
     [int] $From
     [int] $To
     [int] $Margin
+    # A Field that holds only some of the frames: Width of them, from Skip on. Without Width it holds them all.
+    [int] $Width
+    [int] $Skip
     [void] Go() {
+        [int] $wide = $this.Frames
+        if ($this.Width -gt 0) { $wide = $this.Width }
         [int] $low = [Math]::Max(0, $this.From - $this.Margin)
         [int] $high = [Math]::Min($this.Frames, $this.To + $this.Margin)
         [int] $first = -1
@@ -2862,7 +2867,7 @@ class StudentPlayPart {
         [float[]] $breath = [float[]]::new($n)
         [Array]::Copy($this.Noise, 2 * $low, $breath, 0, $n)
         [float[]] $made = [StudentSmallDecoder]::Play($this.Parts, $this.Shape, $numbers, $lengths, $curve, $breath, $this.Work, $this.Steady)
-        for ([int] $c = 0; $c -lt 512; $c++) { [Array]::Copy($made, $c * $n + 2 * ($this.From - $low), $this.Field, 2 * ($c * $this.Frames + $this.From), 2 * ($this.To - $this.From)) }
+        for ([int] $c = 0; $c -lt 512; $c++) { [Array]::Copy($made, $c * $n + 2 * ($this.From - $low), $this.Field, 2 * ($c * $wide + $this.From - $this.Skip), 2 * ($this.To - $this.From)) }
     }
 }
 # Runs shares side by side, on the pool's threads and this one, and returns when all are done.
@@ -2909,8 +2914,9 @@ function New-StudentTextStream($Text) {
 }
 
 # Takes the next tokens and gives 512 numbers for each token that is now finished, which may be none. End says no more will come.
-function Step-StudentTextStream($Stream, [int[]] $Tokens, [switch] $End) {
-    if ($Stream.Ended) { throw 'The text has ended.' }
+# -Flush gives the numbers of all that is here, as if it ended, and more may still follow.
+function Step-StudentTextStream($Stream, [int[]] $Tokens, [switch] $End, [switch] $Flush) {
+    if ($Stream.Ended) { throw 'The text has ended.' }; $last = [bool]$End; $End = $End -or $Flush
     $text = $Stream.Text; $make = $text.Kernel; $none = [float[]]::new(0); foreach ($token in $Tokens) { $Stream.Held.Add($token) }
     # Windows, for every token whose six to the right are here. Seen counts them, and Windows keeps those not finished yet.
     $here = $Stream.From + $Stream.Held.Count; $sure = $End ? $here : $here - 6
@@ -2928,7 +2934,7 @@ function Step-StudentTextStream($Stream, [int[]] $Tokens, [switch] $End) {
         $make::Recur($part, $own, $text.Weights[2], $text.Ranks[2], $text.Bias[2], 0, $made, $none, $none, $Stream.Carry)
         [Array]::Copy($made, 0, $numbers, 512 * $from, 512 * $own)
     }
-    $Stream.Windows.RemoveRange(0, $done); $Stream.Made += $done; $Stream.Ended = [bool]$End
+    $Stream.Windows.RemoveRange(0, $done); $Stream.Made += $done; $Stream.Ended = $last
     , $numbers
 }
 
@@ -8014,11 +8020,13 @@ function Find-KokorokuSentences([StudentParagraph] $In) {
     $In.Looked = $from; if ($In.Whole -and $from -lt $text.Length) { $null = & $add $text.Length; $In.Looked = $text.Length }
 }
 # Reads the next sentences that have enough in view. -Now: also those that have not, for a voice about to run dry. Gives how many.
-function Read-KokorokuTalk([StudentTalk] $Talk, [StudentParagraph] $In, [switch] $Now) {
+function Read-KokorokuTalk([StudentTalk] $Talk, [StudentParagraph] $In, [switch] $Now, [int] $Threads = 1) {
     Find-KokorokuSentences $In; $all = $In.Ends.Count; $a = $In.Read; if ($a -ge $all) { if ($In.Whole) { $In.Settled = $true }; return 0 }
     $ready = $In.Whole -or $Now ? $all : $all - $Talk.Near; if ($a -ge $ready) { return 0 }
     if (!$a) { if ($Talk.Said.Count -gt 40) { $Talk.Said.RemoveRange(0, $Talk.Said.Count - 40) } }
     $begin = { param($k) $k ? $In.Ends[$k - 1] : 0 }; $near = $Talk.Near; $to = $ready - 1; $read = $null
+    # For the first words only what a span needs, about nine seconds of it. How many are read together changes nothing but the time.
+    if (!$In.Frames) { for ($k = $a; $k -lt $to; $k++) { if ($In.Ends[$k] - (& $begin $a) -ge 140) { $to = $k } } }
     while ($true) {
         $first = [Math]::Max(0, $a - $near); $last = [Math]::Min($all - 1, $to + $near); $at = & $begin $first; $long = $In.Ends[$last] - $at
         if ($long -gt $Talk.Most -and $to -gt $a) { $to--; continue }; if ($long -gt $Talk.Most -and $near) { $near--; continue }
@@ -8038,24 +8046,34 @@ function Read-KokorokuTalk([StudentTalk] $Talk, [StudentParagraph] $In, [switch]
     # The edges belong to the first sentence and the last.
     $i0 = $a ? $x + 1 : 0; $i1 = $ends ? $read.Tokens.Length : $y + 1; $t0 = 0; for ($i = 0; $i -lt $i0; $i++) { $t0 += 2 * $read.Durations[$i] }; $n = 0; for ($i = $i0; $i -lt $i1; $i++) { $n += 2 * $read.Durations[$i]; $In.Durations.Add($read.Durations[$i]) }
     $In.Pitch.AddRange([ArraySegment[float]]::new($read.F0, $t0, $n)); $In.Noise.AddRange([ArraySegment[float]]::new($read.N, $t0, $n)); $In.Frames += $n -shr 1
-    $In.Numbers.AddRange([float[]](Step-StudentTextStream $In.Stream ([int[]]$read.Tokens[$i0..($i1 - 1)]) -End:$ends)); $In.Read = $to + 1; $In.Settled = $ends; $to - $a + 1
+    # A paragraph read at one go needs no stream. Its numbers are the same.
+    if (!$a -and $ends) { $In.Numbers.AddRange([float[]](Get-StudentTextNumbers $Talk.Decoder.Text $read.Tokens $Threads)); $In.Stream.Ended = $true }
+    else { $In.Numbers.AddRange([float[]](Step-StudentTextStream $In.Stream ([int[]]$read.Tokens[$i0..($i1 - 1)]) -End:$ends)) }; $In.Read = $to + 1; $In.Settled = $ends; $to - $a + 1
 }
 # The next piece of field, or nothing when what is settled doesn't reach far enough. In order: Field, 512 channels by ticks, F0, Style, At, the
-# tick of the talk it begins on, and Rest, whether she comes to rest after it.
+# tick of the talk it begins on, and Rest, whether she comes to rest after it. -Now: the voice is about to run dry, so give what there is
+# of the whole sentences here. A piece given out is never changed. One call at a time on a talk.
 function Step-KokorokuTalk([StudentTalk] $Talk, [switch] $Now, [int] $Threads = 1) {
     while ($Talk.Paragraphs.Count) {
         $in = $Talk.Paragraphs[0]; $to = 0
         while ($true) {
             $have = 0; $tokens = [int]($in.Numbers.Count / 512); $sum = $in.Frame; for ($i = 0; $i -lt $tokens; $i++) { $sum += $in.Durations[$i] }; $have = $in.Settled ? $in.Frames : $sum - 12
-            $to = [Math]::Min($in.Made + $Talk.Span, $have); if ($to -eq $in.Made + $Talk.Span -or $in.Settled) { break }; if (!(Read-KokorokuTalk $Talk $in -Now:$Now) -and !$in.Settled) { return }
+            $to = [Math]::Min($in.Made + $Talk.Span, $have); if ($to -eq $in.Made + $Talk.Span -or ($in.Settled -and $in.Stream.Ended)) { break }
+            if ($in.Settled -or !(Read-KokorokuTalk $Talk $in -Now:$Now -Threads $Threads)) {
+                # The last sentence can be read before it is known to be the last. Then what the text step held back comes now.
+                if ($in.Settled) { if (!$in.Stream.Ended) { $in.Numbers.AddRange([float[]](Step-StudentTextStream $in.Stream ([int[]]::new(0)) -End)) } }
+                elseif (!$Now -or $in.Frames -le $in.Made) { return }
+                # All that is settled, though it doesn't fill the span. What follows goes on from there.
+                else { $in.Numbers.AddRange([float[]](Step-StudentTextStream $in.Stream ([int[]]::new(0)) -Flush)); $to = [Math]::Min($in.Made + $Talk.Span, $in.Frames); break }
+            }
         }
         if ($to -le $in.Made) { if (!$in.Settled) { return }; $Talk.Paragraphs.RemoveAt(0); continue }
         $d = $Talk.Decoder; $type = $d.Kernel.Assembly.GetType('StudentPlayPart', $true); $n = $to - $in.Made; $field = [float[]]::new(1024 * $n); $lead = $in.Made - $in.Frame; $tokens = [int]($in.Numbers.Count / 512)
         $lengths = [int[]]$in.Durations.GetRange(0, $tokens).ToArray(); $frames = 0; foreach ($v in $lengths) { $frames += $v }; $numbers = $in.Numbers.ToArray(); $pitch = $in.Pitch.GetRange(0, 2 * $frames).ToArray(); $noise = $in.Noise.GetRange(0, 2 * $frames).ToArray()
         $shares = [Math]::Max(1, [Math]::Min($Threads, [int][Math]::Ceiling($n / 36.0))); if (!$d.Desks) { $d.Desks = [Collections.Generic.List[object]]::new() }; while ($d.Desks.Count -lt $shares) { $d.Desks.Add([float[][]]::new(14)) }
         $jobs = @(for ($i = 0; $i -lt $shares; $i++) { $p = $type::new(); $p.Parts = $d.Parts; $p.Shape = $d.Shape; $p.Text = $numbers; $p.Durations = $lengths; $p.Pitch = $pitch; $p.Noise = $noise; $p.Work = $d.Desks[$i]; $p.Steady = $d.Steady; $p.Frames = $frames; $p.Margin = 12
-            $p.From = $lead + [int][Math]::Floor($n * $i / $shares); $p.To = $lead + [int][Math]::Floor($n * ($i + 1) / $shares); $p.Field = [float[]]::new(1024 * $frames); $p })
-        Invoke-StudentParts $jobs; foreach ($p in $jobs) { for ($c = 0; $c -lt 512; $c++) { [Array]::Copy($p.Field, 2 * ($c * $frames + $p.From), $field, 2 * ($c * $n + $p.From - $lead), 2 * ($p.To - $p.From)) } }
+            $p.From = $lead + [int][Math]::Floor($n * $i / $shares); $p.To = $lead + [int][Math]::Floor($n * ($i + 1) / $shares); $p.Field = $field; $p.Width = $n; $p.Skip = $lead; $p })
+        Invoke-StudentParts $jobs
         $made = [pscustomobject]@{ Field = $field; F0 = $in.Pitch.GetRange(2 * $lead, 2 * $n).ToArray(); N = $in.Noise.GetRange(2 * $lead, 2 * $n).ToArray(); Style = $Talk.Style; At = $Talk.Ticks; Rest = $in.Settled -and $to -eq $in.Frames }
         $in.Made = $to; $Talk.Ticks += 2 * $n
         # What lies more than twelve frames behind is done with.
