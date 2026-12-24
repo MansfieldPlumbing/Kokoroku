@@ -10,7 +10,7 @@ This page names the current way to do each job. If a file, a result or your memo
 |---|---|
 | Text to speech, front end | `Kokoroku.ps1`. Its default composition is `Preferred`. `Kokoroku.psd1` lists every stage, resource and digest. |
 | Voices | `Kokoroku.psd1` `Voices`. Heart is the default. A new voice needs Scott's ear. |
-| Generator | The live generator: one call from start to stop, any length. `tools/Export-LiveGenerator.ps1`, then `tools/Set-LiveRun.ps1`. `tools/New-LivePackage.ps1` puts all it runs with into one folder. |
+| Generator | The live generator: one call from start to stop, any length. `tools/Export-LiveGenerator.ps1`, then `tools/Set-LiveRun.ps1`. The build checks that the state it keeps between spans misses nothing. `tools/New-LivePackage.ps1` puts all it runs with into one folder. |
 | Feeding it | `src/runspace/Kokoro.LiveSession.ps1` and `Kokoro.LiveInput.ps1`. |
 | Voice levels | One steady set per voice, in `student/voice-levels`. This is the default everywhere. `FollowPitch` (a session setting, and `-FollowPitch` on the live phone run) makes them follow the running pitch instead. Never one set for each passage or cut of the text. |
 | Phone run | `tools/Invoke-GeneratorTailProbe.ps1 -Live -Composition Preferred -Silent`. |
