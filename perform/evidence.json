@@ -8,330 +8,330 @@
   "Sounds": {
     " ": {
       "Count": 1249,
-      "Length": 2.721,
-      "Loud": -1.097,
+      "Length": 2.069,
+      "Loud": 1.95,
       "Voiced": 0.507,
       "Bend": -0.594
     },
     ",": {
       "Count": 53,
-      "Length": 1.019,
-      "Loud": 3.179,
+      "Length": 1.0,
+      "Loud": 4.205,
       "Voiced": 0.778,
       "Bend": -1.448
     },
     "!": {
       "Count": 14,
-      "Length": 2.143,
-      "Loud": -9.017,
+      "Length": 2.0,
+      "Loud": -9.504,
       "Voiced": 0.033,
       "Bend": -7.065
     },
     "?": {
       "Count": 65,
-      "Length": 2.4,
-      "Loud": -9.266,
+      "Length": 2.333,
+      "Loud": -9.459,
       "Voiced": 0.0,
       "Bend": 0
     },
     ".": {
       "Count": 170,
-      "Length": 2.212,
-      "Loud": -9.461,
+      "Length": 2.0,
+      "Loud": -9.496,
       "Voiced": 0.001,
       "Bend": -2.862
     },
     "\"": {
       "Count": 30,
-      "Length": 1.2,
-      "Loud": 3.126,
+      "Length": 1.0,
+      "Loud": 5.413,
       "Voiced": 0.611,
       "Bend": -0.589
     },
     "ˈ": {
       "Count": 662,
-      "Length": 2.775,
-      "Loud": 6.993,
+      "Length": 2.553,
+      "Loud": 7.229,
       "Voiced": 1.0,
       "Bend": 0.441
     },
     "ˌ": {
       "Count": 30,
-      "Length": 1.867,
-      "Loud": 7.0,
+      "Length": 1.6,
+      "Loud": 7.134,
       "Voiced": 1.0,
       "Bend": 0.03
     },
     "A": {
       "Count": 57,
-      "Length": 4.193,
-      "Loud": 1.651,
+      "Length": 2.828,
+      "Loud": 3.451,
       "Voiced": 0.632,
       "Bend": 0.663
     },
     "æ": {
       "Count": 104,
-      "Length": 1.923,
-      "Loud": 4.351,
+      "Length": 2.0,
+      "Loud": 4.724,
       "Voiced": 0.925,
       "Bend": 0.303
     },
     "ɑ": {
       "Count": 73,
-      "Length": 2.192,
-      "Loud": 4.879,
+      "Length": 2.0,
+      "Loud": 5.448,
       "Voiced": 0.959,
       "Bend": 0.562
     },
     "b": {
       "Count": 60,
-      "Length": 2.1,
-      "Loud": 6.372,
+      "Length": 2.0,
+      "Loud": 7.48,
       "Voiced": 0.917,
       "Bend": -0.166
     },
     "d": {
       "Count": 165,
-      "Length": 2.509,
-      "Loud": 1.561,
+      "Length": 1.53,
+      "Loud": 3.85,
       "Voiced": 0.537,
       "Bend": 0.114
     },
     "ð": {
       "Count": 114,
-      "Length": 1.518,
-      "Loud": 7.522,
+      "Length": 1.241,
+      "Loud": 7.723,
       "Voiced": 1.0,
       "Bend": 0.233
     },
     "ʤ": {
       "Count": 13,
-      "Length": 1.538,
-      "Loud": 7.041,
+      "Length": 1.286,
+      "Loud": 7.701,
       "Voiced": 1.0,
       "Bend": 1.043
     },
     "ə": {
       "Count": 235,
-      "Length": 1.894,
-      "Loud": 4.926,
+      "Length": 1.619,
+      "Loud": 6.208,
       "Voiced": 0.887,
       "Bend": -0.699
     },
     "ɛ": {
       "Count": 101,
-      "Length": 2.089,
-      "Loud": 5.753,
+      "Length": 2.0,
+      "Loud": 5.995,
       "Voiced": 0.995,
       "Bend": 0.534
     },
     "ɜ": {
       "Count": 18,
-      "Length": 1.833,
-      "Loud": 7.343,
+      "Length": 2.0,
+      "Loud": 7.542,
       "Voiced": 1.0,
       "Bend": 1.319
     },
     "f": {
       "Count": 70,
-      "Length": 2.314,
-      "Loud": 3.629,
+      "Length": 2.0,
+      "Loud": 5.984,
       "Voiced": 0.741,
       "Bend": 0.671
     },
     "ɡ": {
       "Count": 40,
-      "Length": 2.1,
-      "Loud": 6.993,
+      "Length": 2.0,
+      "Loud": 7.38,
       "Voiced": 0.958,
       "Bend": 0.091
     },
     "h": {
       "Count": 72,
-      "Length": 1.764,
-      "Loud": 7.536,
+      "Length": 1.889,
+      "Loud": 7.714,
       "Voiced": 1.0,
       "Bend": 1.168
     },
     "I": {
       "Count": 284,
-      "Length": 3.352,
-      "Loud": 3.363,
+      "Length": 2.31,
+      "Loud": 5.142,
       "Voiced": 0.758,
       "Bend": -0.082
     },
     "ɪ": {
       "Count": 190,
-      "Length": 2.016,
-      "Loud": 5.459,
+      "Length": 2.0,
+      "Loud": 6.054,
       "Voiced": 0.962,
       "Bend": -0.12
     },
     "j": {
       "Count": 58,
-      "Length": 1.897,
-      "Loud": 7.574,
+      "Length": 1.867,
+      "Loud": 7.838,
       "Voiced": 0.991,
       "Bend": 0.926
     },
     "k": {
       "Count": 115,
-      "Length": 2.974,
-      "Loud": 2.015,
+      "Length": 2.0,
+      "Loud": 4.012,
       "Voiced": 0.538,
       "Bend": -0.028
     },
     "l": {
       "Count": 141,
-      "Length": 2.617,
-      "Loud": 3.496,
+      "Length": 2.0,
+      "Loud": 6.407,
       "Voiced": 0.737,
       "Bend": -0.045
     },
     "m": {
       "Count": 90,
-      "Length": 2.589,
-      "Loud": 4.144,
+      "Length": 2.0,
+      "Loud": 7.155,
       "Voiced": 0.766,
       "Bend": 0.067
     },
     "n": {
       "Count": 224,
-      "Length": 3.045,
-      "Loud": 1.829,
+      "Length": 1.777,
+      "Loud": 4.816,
       "Voiced": 0.606,
       "Bend": 0.007
     },
     "ŋ": {
       "Count": 37,
-      "Length": 3.919,
-      "Loud": 0.356,
+      "Length": 2.263,
+      "Loud": 2.022,
       "Voiced": 0.541,
       "Bend": 0.081
     },
     "O": {
       "Count": 77,
-      "Length": 3.805,
-      "Loud": 3.347,
+      "Length": 2.564,
+      "Loud": 5.089,
       "Voiced": 0.768,
       "Bend": 0.367
     },
     "ɔ": {
       "Count": 61,
-      "Length": 2.607,
-      "Loud": 5.782,
+      "Length": 2.419,
+      "Loud": 6.139,
       "Voiced": 0.978,
       "Bend": -0.047
     },
     "p": {
       "Count": 47,
-      "Length": 2.957,
-      "Loud": 2.359,
+      "Length": 2.174,
+      "Loud": 4.258,
       "Voiced": 0.669,
       "Bend": 0.207
     },
     "ɹ": {
       "Count": 225,
-      "Length": 3.12,
-      "Loud": 2.335,
+      "Length": 2.097,
+      "Loud": 4.662,
       "Voiced": 0.66,
       "Bend": -0.104
     },
     "ɾ": {
       "Count": 21,
-      "Length": 2.095,
-      "Loud": 6.518,
+      "Length": 2.0,
+      "Loud": 6.864,
       "Voiced": 0.955,
       "Bend": -0.351
     },
     "s": {
       "Count": 171,
-      "Length": 2.953,
-      "Loud": 2.552,
+      "Length": 2.081,
+      "Loud": 5.208,
       "Voiced": 0.569,
       "Bend": -0.217
     },
     "ʃ": {
       "Count": 30,
-      "Length": 2.133,
-      "Loud": 6.883,
+      "Length": 2.0,
+      "Loud": 7.037,
       "Voiced": 1.0,
       "Bend": 1.874
     },
     "t": {
       "Count": 304,
-      "Length": 3.109,
-      "Loud": -0.447,
+      "Length": 1.507,
+      "Loud": 0.002,
       "Voiced": 0.368,
       "Bend": -0.091
     },
     "ʧ": {
       "Count": 8,
-      "Length": 3.25,
-      "Loud": 2.622,
+      "Length": 2.0,
+      "Loud": 5.373,
       "Voiced": 0.481,
       "Bend": 0.116
     },
     "u": {
       "Count": 82,
-      "Length": 3.707,
-      "Loud": 2.868,
+      "Length": 2.238,
+      "Loud": 4.551,
       "Voiced": 0.707,
       "Bend": -0.096
     },
     "ʊ": {
       "Count": 38,
-      "Length": 1.632,
-      "Loud": 5.672,
+      "Length": 1.684,
+      "Loud": 6.143,
       "Voiced": 1.0,
       "Bend": -0.216
     },
     "v": {
       "Count": 48,
-      "Length": 2.625,
-      "Loud": 2.025,
+      "Length": 2.0,
+      "Loud": 4.372,
       "Voiced": 0.619,
       "Bend": -0.038
     },
     "ʌ": {
       "Count": 72,
-      "Length": 1.806,
-      "Loud": 5.485,
+      "Length": 1.75,
+      "Loud": 6.049,
       "Voiced": 0.992,
       "Bend": 0.355
     },
     "w": {
       "Count": 164,
-      "Length": 1.933,
-      "Loud": 6.058,
+      "Length": 1.683,
+      "Loud": 7.527,
       "Voiced": 0.912,
       "Bend": 0.367
     },
     "Y": {
       "Count": 3,
-      "Length": 2.667,
-      "Loud": 5.591,
+      "Length": 3.0,
+      "Loud": 5.844,
       "Voiced": 1.0,
       "Bend": -0.171
     },
     "z": {
       "Count": 84,
-      "Length": 4.464,
-      "Loud": -0.878,
+      "Length": 2.095,
+      "Loud": -0.962,
       "Voiced": 0.305,
       "Bend": -1.002
     },
     "ʒ": {
       "Count": 1,
       "Length": 2.0,
-      "Loud": 7.629,
+      "Loud": 7.912,
       "Voiced": 1.0,
       "Bend": 0.313
     },
     "θ": {
       "Count": 18,
-      "Length": 1.833,
-      "Loud": 5.704,
+      "Length": 1.9,
+      "Loud": 6.632,
       "Voiced": 0.924,
       "Bend": -0.654
     }

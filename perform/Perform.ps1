@@ -6,7 +6,7 @@
 #   -Mode Compile   : compile class Performance to typed code with PSC (latest main)
 #   -Mode Render    : -Text '...' -Which Perform|Stock|Today -Out x.wav
 #   -Mode Time      : time the synthesis per word on the passages given in -Text (separated by |)
-param([string] $Mode = 'Render', [string] $Text, [string] $Which = 'Perform', [string] $Out, [string] $Voice = 'Heart', [switch] $Script, [double] $Tempo = 0.78)
+param([string] $Mode = 'Render', [string] $Text, [string] $Which = 'Perform', [string] $Out, [string] $Voice = 'Heart', [switch] $Script, [double] $Tempo = 0.95, [double] $BendScale = 0.6)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot; $work = '/home/user/work'
 $kokoroku = '/home/claude/kokoroku'; $assets = '/home/user/kassets'; $psc = '/home/claude/mansfieldplumbing/psc/PSC.ps1'
@@ -77,17 +77,20 @@ class Performance {
             for ($u = [int][Math]::Max(0, $t0); $u -lt [Math]::Min($ticks, $t1 + 8); $u++) { $f = ($u - $t0) / $span; if ($f -gt 1) { $f = 1 }; $semi[$u] = $semi[$u] + $amount[$k] * (0.5 - 0.5 * [Math]::Cos([Math]::PI * $f)) }
         }
         # Each sound bends pitch a little as the mouth moves through it, eased across its edges.
-        for ($i = 0; $i -lt $p; $i++) { for ($u = $start[$i]; $u -lt $start[$i] + $len[$i]; $u++) { $semi[$u] = $semi[$u] + $bend[$i] * [Math]::Sin([Math]::PI * ($u - $start[$i] + 0.5) / $len[$i]) * 1.4 } }
+        for ($i = 0; $i -lt $p; $i++) { for ($u = $start[$i]; $u -lt $start[$i] + $len[$i]; $u++) { $semi[$u] = $semi[$u] + $bend[$i] * [Math]::Sin([Math]::PI * ($u - $start[$i] + 0.5) / $len[$i]) } }
         # The contour stays inside the voice's range however the gestures stack, and is only heard where the sound is voiced.
         $f0 = [float[]]::new($ticks); $loudness = [float[]]::new($ticks)
         for ($u = 0; $u -lt $ticks; $u++) { $s = $range * [Math]::Tanh($semi[$u] / $range); $f0[$u] = [float]($hz * [Math]::Pow(2.0, $s / 12.0)) }
         for ($u = 0; $u -lt $ticks; $u++) { $loudness[$u] = -9.5 }
-        # A sound that stock voices only part of the time is silent of pitch in its middle for that share of its length.
-        for ($i = 0; $i -lt $p; $i++) { $quiet = (1.0 - $voiced[$i]) * $len[$i]; $q0 = $start[$i] + 0.5 * ($len[$i] - $quiet); for ($u = $start[$i]; $u -lt $start[$i] + $len[$i]; $u++) { $loudness[$u] = $loud[$i]; if ($voiced[$i] -lt 0.05 -or ($quiet -ge 1 -and $u -ge $q0 - 0.5 -and $u -lt $q0 + $quiet - 0.5)) { $f0[$u] = 0 } } }
+        # Pitch stops only where the voice stops: at silences (sounds stock never voices). Switching it off inside words is heard
+        # as a wrinkled tape, so voiceless sounds inside a word keep the line and the field step makes them voiceless.
+        for ($i = 0; $i -lt $p; $i++) { for ($u = $start[$i]; $u -lt $start[$i] + $len[$i]; $u++) { $loudness[$u] = $loud[$i]; if ($voiced[$i] -lt 0.05) { $f0[$u] = 0 } } }
         for ($u = 0; $u -lt 2 * $lead; $u++) { $f0[$u] = 0 }; for ($u = $ticks - 2 * $trail; $u -lt $ticks; $u++) { $f0[$u] = 0 }
         for ($k = 0; $k -lt $g; $k++) { if ($kind[$k] -eq 5) { for ($u = $start[$from[$k]]; $u -lt $start[$to[$k]] + $len[$to[$k]]; $u++) { $loudness[$u] = [float]($loudness[$u] + $amount[$k]) } } }
         # Accents carry some loudness, and the phrase line carries a little: a falling line also fades.
         for ($u = 0; $u -lt $ticks; $u++) { if ($loudness[$u] -gt -5) { $loudness[$u] = [float]($loudness[$u] + 0.25 * $lift[$u] + 0.15 * $semi[$u]) } }
+        # A silence is silent: no pitch where the loudness has gone.
+        for ($u = 0; $u -lt $ticks; $u++) { if ($loudness[$u] -lt -6) { $f0[$u] = 0; $loudness[$u] = [float][Math]::Max($loudness[$u], -9.5) } }
         # Loudness moves smoothly between sounds, as a mouth does.
         $smooth = [float[]]::new($ticks)
         for ($u = 0; $u -lt $ticks; $u++) { $sum = 0.0; $n = 0.0; for ($j = -2; $j -le 2; $j++) { $x = $u + $j; if ($x -ge 0 -and $x -lt $ticks) { $w = 3.0 - [Math]::Abs($j); $sum = $sum + $w * $loudness[$x]; $n = $n + $w } }; $smooth[$u] = [float]($sum / $n) }
@@ -129,8 +132,10 @@ if ($Mode -ceq 'Evidence') {
     $sorted = $hzs.ToArray(); [Array]::Sort($sorted)
     $sounds = [ordered]@{}
     foreach ($c in ($lens.Keys | Sort-Object)) {
-        $l = $lens[$c].ToArray(); [Array]::Sort($l)
-        $sounds[$c] = [ordered]@{ Count = $l.Length; Length = [Math]::Round(($l | Measure-Object -Average).Average, 3); Loud = $louds[$c].Count ? [Math]::Round(($louds[$c] | Measure-Object -Average).Average, 3) : -9.5; Voiced = $voices[$c].Count ? [Math]::Round(($voices[$c] | Measure-Object -Average).Average, 3) : 0; Bend = $bends[$c].Count ? [Math]::Round(($bends[$c] | Measure-Object -Average).Average, 3) : 0 }
+        # Middle halves, not means: a sound's pauses and silences belong to the gestures, not to the sound itself.
+        $l = $lens[$c].ToArray(); [Array]::Sort($l); $mid = $l[[int]($l.Length / 4)..[int](3 * ($l.Length - 1) / 4)]
+        $q = $louds[$c].ToArray(); [Array]::Sort($q)
+        $sounds[$c] = [ordered]@{ Count = $l.Length; Length = [Math]::Round(($mid | Measure-Object -Average).Average, 3); Loud = $q.Length ? [Math]::Round($q[[int]($q.Length / 2)], 3) : -9.5; Voiced = $voices[$c].Count ? [Math]::Round(($voices[$c] | Measure-Object -Average).Average, 3) : 0; Bend = $bends[$c].Count ? [Math]::Round(($bends[$c] | Measure-Object -Average).Average, 3) : 0 }
     }
     $evidence = [ordered]@{ From = 'stock Heart readings of refs-train.json'; Lead = [Math]::Round($leads / $rows.Count); Trail = [Math]::Round($trails / $rows.Count); Hz = $sorted[[int]($sorted.Length / 2)]; Low = $sorted[[int]($sorted.Length * 0.1)]; High = $sorted[[int]($sorted.Length * 0.9)]; Sounds = $sounds }
     [IO.File]::WriteAllText((Join-Path $here 'evidence.json'), ($evidence | ConvertTo-Json -Depth 4))
@@ -181,24 +186,27 @@ function Read-Field([string] $text, [string] $phones) {
 
 function Get-Gestures($field) {
     $list = [Collections.Generic.List[object]]::new(); $add = { param($k, $f, $t, $a, $s) $list.Add([pscustomobject]@{ Kind = $k; From = $f; To = $t; Amount = $a; Shape = $s }) }
-    $sentenceTop = 0
+    # Downstep runs across the whole sentence, not phrase by phrase, so a sentence keeps one arc through its commas.
+    $step = 0; $lastSentence = -1
     foreach ($p in $field.Phrases) {
         $first = $p.Words[0]; $last = $p.Words[-1]; $s = $first.Sentence
-        # Cadence: each sentence starts a little lower than the one before; a phrase inside a sentence resets only part way.
-        $top = $p.FirstInSentence ? (3.0 - 0.3 * [Math]::Min($s, 4)) : 1.5; $bottom = $p.Final ? -3.0 : -0.5
+        if ($s -ne $lastSentence) { $step = 0; $lastSentence = $s }
+        # Cadence: each sentence starts a little lower than the one before; a phrase inside a sentence starts where the arc has got to.
+        $top = $p.FirstInSentence ? (3.0 - 0.3 * [Math]::Min($s, 4)) : (1.8 - 0.4 * $step); $bottom = $p.Final ? -3.0 : (0.3 - 0.4 * $step)
         if ($p.Payoff) { $top = 3.5; $bottom = -3.0 }
         & $add 2 $first.From $last.To $top $bottom
-        # Emphasis: content words that bring something new carry accents, each a little lower than the last in its phrase;
-        # the last one (the nucleus) and contrast words carry more; given words carry little.
+        # Emphasis: in each phrase the first new content word opens the arc and the last one is the nucleus; words between them are
+        # lighter, so accents are not evenly spaced bumps. Contrast words carry more, given words little, and each accent in the
+        # sentence sits a little lower than the one before.
         $content = @($p.Words | Where-Object { $_.Content -and $_.Vowel -ge 0 })
-        $n = 0
-        foreach ($w in $content) {
-            $height = 5.5 * [Math]::Pow(0.78, $n); if ($w -eq $content[-1]) { $height = [Math]::Max($height, 4.5) }
+        for ($c = 0; $c -lt $content.Count; $c++) {
+            $w = $content[$c]; $edge = $c -eq 0 -or $c -eq $content.Count - 1
+            $height = 5.5 * [Math]::Pow(0.82, $step) * ($edge ? 1.0 : 0.35)
             if ($w.Contrast) { $height += 1.5 }; if ($w.Given -and !$w.Contrast) { $height *= 0.45 }; if ($p.Payoff) { $height = 5.0 }
-            & $add 3 $w.Vowel $w.To $height ($p.Payoff ? 1.3 : 0.7)
+            & $add 3 $w.Vowel $w.To $height ($p.Payoff ? 1.3 : ($edge ? 0.8 : 0.6))
             & $add 0 $w.Vowel $w.Vowel (0.12 * $height / 3.0) 0
             if ($height -gt 2.5) { & $add 5 $w.From $w.To 0.4 0 }
-            $n++
+            if ($edge) { $step++ }
         }
         # Boundary and the lengthening of the phrase's last rhyme.
         $rhyme = $last.Vowel -ge 0 ? $last.Vowel : $last.From
@@ -209,7 +217,7 @@ function Get-Gestures($field) {
         & $add 0 $rhyme $last.To ($p.Final ? 0.35 : 0.2) 0
         # Anticipation: before a payoff the voice holds back, with a longer silence.
         # Silences between phrases: a breath's worth after a sentence, a short one after a comma, longer still before a payoff.
-        if ($p.End) { & $add 1 $p.End.From $p.End.From ($p.SetsUp ? 26 : ($p.Final ? 14 : 4)) 0 }
+        if ($p.End) { & $add 1 $p.End.From $p.End.From ($p.SetsUp ? 26 : ($p.Final ? 14 : 4)) 0; & $add 5 $p.End.From $p.End.From -14 0 }
         if ($p.Payoff) { & $add 0 $first.From $last.To 0.25 0; & $add 5 $first.From $last.To 0.3 0 }
     }
     if ($field.Phrases.Count) { $l = $field.Phrases[-1].Words[-1]; & $add 5 $l.From $l.To -0.4 0 }
@@ -220,7 +228,7 @@ function Invoke-Performance([string] $phones, $evidence, $gestures, $type) {
     $p = $phones.Length; $length = [float[]]::new($p); $loud = [float[]]::new($p); $bend = [float[]]::new($p); $voiced = [float[]]::new($p)
     for ($i = 0; $i -lt $p; $i++) {
         $e = $evidence.Sounds.([string]$phones[$i]); if (!$e) { $length[$i] = 2; $loud[$i] = 4; $voiced[$i] = 1.0; continue }
-        $length[$i] = $Tempo * $e.Length; $loud[$i] = $e.Loud; $bend[$i] = $e.Bend; $voiced[$i] = $e.Voiced
+        $length[$i] = $Tempo * $e.Length; $loud[$i] = $e.Loud; $bend[$i] = $BendScale * $e.Bend; $voiced[$i] = $e.Voiced
     }
     $type::Play($phones, $length, $loud, $bend, $voiced, [int]$evidence.Lead, [int]$evidence.Trail, [double]$evidence.Hz, [int[]]$gestures.Kind, [int[]]$gestures.From, [int[]]$gestures.To, [double[]]$gestures.Amount, [double[]]$gestures.Shape, 8.0)
 }
