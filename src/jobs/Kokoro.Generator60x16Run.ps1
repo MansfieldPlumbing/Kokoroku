@@ -3386,13 +3386,15 @@ if($LiveState){ $resultLayout.LiveState=[ordered]@{Pool=[long]$poolOffset;List=[
 # The main thread's code is long and mostly straight: 0.4 to 0.6 MB a span, read from main memory the first time a span runs it.
 # This puts a request for the page two pages on, into the second level cache, about every 2 KB of such code. A request stops at the
 # end of a page of 4 KB, so each asks for one whole page; asking again for lines that are there does nothing. It goes only where the
-# next steps, outside any packet, set two registers whole without reading either (lo a, hi a, perhaps add a, lo b, hi b).
+# next steps, outside any packet, set two registers whole without reading either (lo a, hi a, perhaps add a, lo b, hi b). Kernels and the
+# worker threads' code (body_*) are left alone: they are warm. So is the end, since asking for a page that isn't there is a fault.
 function Add-KokoroCodeAhead {
     param([Parameter(Mandatory)][Collections.Generic.List[hashtable]]$Steps,[ValidateRange(4096,28672)][int]$Ahead=8192,[ValidateRange(256,4096)][int]$Every=2048)
-    $isa=Get-InstructionSet; $out=[Collections.Generic.List[hashtable]]::new($Steps.Count+20000); [long]$since=$Every; [int]$asked=0; $own=0,1,2,3,4,5,6,7,8,9,14,15
+    $isa=Get-InstructionSet; $out=[Collections.Generic.List[hashtable]]::new($Steps.Count+20000); [long]$left=0; foreach($x in $Steps){ if($x.Op -cne 'label'){ $left+=& $isa.Length $x } }; [bool]$main=$true; [long]$since=$Every; [int]$asked=0; $own=0,1,2,3,4,5,6,7,8,9,14,15
     for([int]$i=0;$i -lt $Steps.Count;$i++){
         $x=$Steps[$i]
-        if($since -ge $Every -and $x.Op -ceq 'lo' -and $x.x -in $own -and -not $x.CallPart -and $i -and -not $Steps[$i-1].Pack -and $i+5 -lt $Steps.Count){
+        if($x.Op -ceq 'label'){ if($x.Name.StartsWith('body_')){ $main=$false } elseif($x.Name -cmatch '^(in|out|sim)_(start|end)_'){ $main=$true } }
+        if($main -and $since -ge $Every -and $left -gt $Ahead+8192 -and $x.Op -ceq 'lo' -and $x.x -in $own -and -not $x.CallPart -and $i -and -not $Steps[$i-1].Pack -and $i+5 -lt $Steps.Count){
             $a=$x.x; $q=$i+1; $free=$Steps[$q].Op -ceq 'hi' -and $Steps[$q].x -eq $a; $q++
             $middle=if($Steps[$q].Op -ceq 'add' -and $Steps[$q].d -eq $a){ $Steps[$q]; $q++ }; $b=$Steps[$q].x
             $free=$free -and $Steps[$q].Op -ceq 'lo' -and $Steps[$q+1].Op -ceq 'hi' -and $Steps[$q+1].x -eq $b -and $b -ne $a -and $b -in $own -and -not ($middle -and ($middle.s -eq $b -or $middle.t -eq $b))
@@ -3400,7 +3402,7 @@ function Add-KokoroCodeAhead {
             if($free){ $asked++; $since=0
                 $out.Add(@{Op='add-pc';d=$a;i=0}); $out.Add(@{Op='addi';d=$a;s=$a;i=$Ahead}); $out.Add(@{Op='lo';x=$b;i=0xF000}); $out.Add(@{Op='hi';x=$b;i=0xFFFF}); $out.Add(@{Op='and';d=$a;s=$a;t=$b})
                 $out.Add(@{Op='lo';x=$b;i=0x8020}); $out.Add(@{Op='hi';x=$b;i=128}); $out.Add(@{Op='l2fetch';s=$a;t=$b}) } }   # 32 rows of 128 bytes, 128 apart
-        if($x.Op -cne 'label'){ $since+=& $isa.Length $x }; $out.Add($x) }
+        if($x.Op -cne 'label'){ $size=& $isa.Length $x; $since+=$size; $left-=$size }; $out.Add($x) }
     [pscustomobject]@{Steps=$out;Asked=$asked}
 }
 function New-KokoroGenerator60x16StreamSteps {
