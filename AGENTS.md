@@ -17,6 +17,7 @@ This page names the current way to do each job. If a file, a result or your memo
 | Build the pair | `./Restore-KokorokuAssets.ps1`, then `./Build-Kokoroku.ps1 -OutputDirectory <folder>`. |
 | Tests | `./Test-Kokoroku.ps1 -Package <folder>`. For the live files, `tools/Test-LiveInput.ps1` and every part of `tools/Test-LiveSession.ps1`, each with and without `-FollowPitch`. |
 | Repository checks | `./Invoke-KokoroDevelopment.ps1`, whose default is `Verify`. |
+| PSC and Subsystem versions | PSC is pinned in `tools/Kokoro.Evaluator.psm1` (`Get-KokoroPsc`). Subsystem, formerly Pwsh, is pinned in `lib/manifest.json` (`pwshUpstream`, `pwshAdb`). Move a pin on purpose only, after the kernels or the host are checked with the new one. |
 | DSP emitter | `Invoke-HexagonDevelopment.ps1`, with the jobs in `src/jobs` and the kernels in `src/kernels`. |
 
 ## Defaults that are still old
@@ -64,10 +65,11 @@ A script that a page or comment names and you can't find was removed on purpose.
 
 1. Check `git status --short --branch`, `git rev-parse --show-toplevel HEAD` and `git worktree list --porcelain`. Identify the requested branch and any uncommitted work. Never overwrite local work or switch someone else's branch.
 2. Follow the requested operation from its caller to the code and resources it actually uses. If Scott recalls a faster or working path, check history and artifact identity before rebuilding or benchmarking.
-3. For relationships use PSC, with PSC beside the checkout, in a clean PowerShell 7.7 session:
+3. For relationships use the pinned PSC, in a clean PowerShell 7.7 session:
 
 ```powershell
-$psc = & ../PSC/PSC.ps1 -Mode Api
+Import-Module ./tools/Kokoro.Evaluator.psm1
+$psc = & (Get-KokoroPsc) -Mode Api
 try {
     $project = $psc.EnterProject((Resolve-Path ./Kokoroku.ps1).Path)
     $unit = $psc.SelectUnit('ConvertTo-StudentHeartInput')

@@ -3,16 +3,19 @@
 .SYNOPSIS
 Inspect Student through PSC's retained STS runtime and compile its FP32 operations.
 .EXAMPLE
-./student/Build-StudentAcousticField.ps1 -Compiler C:/Dev/PSC/PSC.ps1 -RuntimeDirectory build/sts -OutputPath build/Student.dll
+./student/Build-StudentAcousticField.ps1 -RuntimeDirectory build/sts -OutputPath build/Student.dll
+.PARAMETER Compiler
+A PSC.ps1 other than the pinned one (Get-KokoroPsc in tools/Kokoro.Evaluator.psm1).
 #>
 param(
-    [Parameter(Mandatory)][string] $Compiler,
+    [string] $Compiler,
     [Parameter(Mandatory)][string] $RuntimeDirectory,
     [Parameter(Mandatory)][string] $OutputPath,
     # StudentTiming is the timing candidate's kernel, StudentFieldSplit the baseline voice's field, StudentWordParts the words built from parts, StudentLearner the reading rules, StudentSmallDecoder and StudentTextOperation the small decoder, StudentGeneratorStyle the Hexagon generator's coefficients.
     [ValidateSet('StudentAcousticField', 'StudentTiming', 'StudentFieldSplit', 'StudentWordParts', 'StudentLearner', 'StudentSmallDecoder', 'StudentTextOperation', 'StudentGeneratorStyle', 'StudentMelody', 'StudentCurves', 'StudentSpeller', 'StudentDiscovery')][string] $ClassName = 'StudentAcousticField'
 )
 $ErrorActionPreference = 'Stop'
+if (-not $Compiler) { Import-Module (Join-Path $PSScriptRoot '../tools/Kokoro.Evaluator.psm1'); $Compiler = Get-KokoroPsc }
 $compilerPath = (Resolve-Path -LiteralPath $Compiler).Path
 $source = Join-Path $PSScriptRoot '../Kokoroku.ps1'
 $runtimePath = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($RuntimeDirectory)
