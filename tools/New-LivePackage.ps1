@@ -17,7 +17,7 @@ if(Test-Path -LiteralPath $from){
 elseif($LibraryCommit){ $source=[ordered]@{Commit=$LibraryCommit;Clean=$false} }
 else { throw 'Nothing says which commit made this library. Give -LibraryCommit.' }
 $packed=Get-KokoroSourceState $root
-$files=[ordered]@{ $library=$Emission; 'live-ring.json'=$Emission; 'weights.bin'=$Fixture; 'scales.bin'=$Fixture; 'Kokoroku.ps1'=$Fixture; 'Kokoroku.dll'=$Fixture; 'Kokoro.LiveSession.ps1'=(Join-Path $root 'src/runspace') }
+$files=[ordered]@{ $library=$Emission; 'live-ring.json'=$Emission; 'weights.bin'=$Fixture; 'scales.bin'=$Fixture; 'Kokoroku.ps1'=$Fixture; 'Kokoroku.dll'=$Fixture; 'Kokoro.LiveSession.ps1'=(Join-Path $root 'src/runspace'); 'Native.Binding.psm1'=(Join-Path $root 'src/runspace') }
 foreach($name in $files.Keys){ if(-not (Test-Path -LiteralPath (Join-Path $files[$name] $name))){ throw "No $name in $($files[$name])." } }
 $tables=[IO.File]::ReadAllBytes((Resolve-Path -LiteralPath (Join-Path $Fixture 'tables.bin')).Path); $folds=Join-Path $Emission 'folded-tables.json'
 if(Test-Path -LiteralPath $folds){ $tables=Convert-KokoroFoldedTables $tables @(Get-Content -LiteralPath $folds -Raw | ConvertFrom-Json) }
@@ -25,8 +25,10 @@ $errors=$null; $tokens=$null; $ast=[Management.Automation.Language.Parser]::Pars
 $out=(New-Item -ItemType Directory -Path $OutputDirectory).FullName
 foreach($name in $files.Keys){ Copy-Item -LiteralPath (Join-Path $files[$name] $name) -Destination $out }
 [IO.File]::WriteAllBytes((Join-Path $out 'tables.bin'),$tables)
+# The two scripts as a fresh checkout has them, with the line ends .gitattributes sets, whatever an editor left here: the installer takes its own.
+foreach($name in 'Kokoro.LiveSession.ps1','Native.Binding.psm1'){ $file=Join-Path $out $name; $raw=[Text.Encoding]::Latin1.GetString([IO.File]::ReadAllBytes($file)); [IO.File]::WriteAllBytes($file,[Text.Encoding]::Latin1.GetBytes(($raw -replace "`r?`n","`r`n"))) }
 $null=& $Psc -SourceAst $ast -ClassName KokoroLiveInput -DeclarationsOnly -OutputPath (Join-Path $out 'KokoroLiveInput.dll') -Deterministic
-$hashes=[ordered]@{}; foreach($name in $library,'live-ring.json','tables.bin','weights.bin','scales.bin','Kokoroku.ps1','Kokoroku.dll','KokoroLiveInput.dll','Kokoro.LiveSession.ps1'){ $hashes[$name]=(Get-FileHash -LiteralPath (Join-Path $out $name)).Hash }
+$hashes=[ordered]@{}; foreach($name in $library,'live-ring.json','tables.bin','weights.bin','scales.bin','Kokoroku.ps1','Kokoroku.dll','KokoroLiveInput.dll','Kokoro.LiveSession.ps1','Native.Binding.psm1'){ $hashes[$name]=(Get-FileHash -LiteralPath (Join-Path $out $name)).Hash }
 $after=Get-KokoroSourceState $root; if($after.Commit -cne $packed.Commit -or -not $after.Clean){ $packed.Clean=$false }
 [ordered]@{Format=1;Library=$source;Packed=$packed;Files=$hashes} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $out 'live-package.json')
 Get-Content -LiteralPath (Join-Path $out 'live-package.json')
