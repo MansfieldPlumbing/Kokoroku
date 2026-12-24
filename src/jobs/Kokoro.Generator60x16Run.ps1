@@ -273,6 +273,8 @@ function New-KokoroGenerator60x16RunSteps {
         # Between spans a section's rings move only the tiles its next step still reads. The first span saves the whole state,
         # so its weights, records and tables stand in the slot from then on; later saves leave them there.
         [switch]$LiveState,
+        # Only the kernels, not the job that calls them (tools/Export-LiveGenerator.ps1 -KernelsOnly).
+        [switch]$KernelsOnly,
         # The matrix lock changes hands through compute_resource_hmx_lock and _unlock with the wrapper's context, not raw QuRT
         # traps, which are checked only on V73 and V75. The context is at byte 60 of the pool's words 512 to 575.
         [switch]$MatrixLockApi,
@@ -886,7 +888,7 @@ function New-KokoroGenerator60x16RunSteps {
 
     $s=[Collections.Generic.List[hashtable]]::new()
     $calls=[Collections.Generic.List[object]]::new()
-    $imm={param([int]$r,[long]$v) $u=[long]([uint32]($v -band 0xffffffffL));$s.Add(@{Op='lo';x=$r;i=($u -band 65535)});$s.Add(@{Op='hi';x=$r;i=($u -shr 16)})}
+    $imm={param([int]$r,[long]$v) $u=$v -band 0xffffffffL;$s.Add(@{Op='lo';x=$r;i=($u -band 65535)});$s.Add(@{Op='hi';x=$r;i=($u -shr 16)})}
     $ptr={param([int]$r,[int]$baseReg,[long]$offset) $offsetReg=if($r -eq $baseReg){15}else{$r}; & $imm $offsetReg $offset;$s.Add(@{Op='add';d=$r;s=$baseReg;t=$offsetReg}) }
     $call={param([string]$label) $pc=@{Op='add-pc';d=14;i=0};$lo=@{Op='lo';x=15;i=0};$hi=@{Op='hi';x=15;i=0};$s.Add($pc);$s.Add($lo);$s.Add($hi);$s.Add(@{Op='add';d=14;s=14;t=15});$s.Add(@{Op='callr';s=14});$calls.Add(@{pc=$pc;low=$lo;high=$hi;label=$label})}
     $addr={param([int]$r,[string]$target) $pc=@{Op='add-pc';d=$r;i=0};$lo=@{Op='lo';x=15;i=0};$hi=@{Op='hi';x=15;i=0};$s.Add($pc);$s.Add($lo);$s.Add($hi);$s.Add(@{Op='add';d=$r;s=$r;t=15});$calls.Add(@{pc=$pc;low=$lo;high=$hi;label=$target})}
@@ -1159,7 +1161,7 @@ function New-KokoroGenerator60x16RunSteps {
     # sizes and the VTCM request changed.
     # The admitted config tile count (Kokoro.ResBlockRun.ps1) is the last section's: the harness passes the layout's Tiles.
     $power=@{PowerContext=$PowerContext}; if($PowerVotes){ $power.PowerVotes=$PowerVotes }
-    $wrapperSource=New-KokoroResBlockRunSteps -Frames $sections[-1].Frames -Kernel 11 @power
+    $wrapperSource=New-KokoroResBlockRunSteps -Frames $sections[-1].Frames -Kernel 11 -WrapperOnly @power
     $base=@($wrapperSource.Steps);$start=-1
     for($i=0;$i -lt $base.Count;$i++){if($base[$i].Op -eq 'label' -and $base[$i].Name -eq 'connected_job'){$start=$i;break}}
     if($start -lt 0){throw 'Connected wrapper anchor changed'}
@@ -1519,10 +1521,16 @@ function New-KokoroGenerator60x16RunSteps {
         $null
     }
     # A step that needs any edge treatment, a partial input or output block, or a residual's padded rows is unrolled.
+    $edgeRows=@{}
     $edgeStep={param([int]$block)
         if($batch*$block+$batch -gt $tiles -or $batch*$block -lt 3){ return $true }
+        # As $edgeFix over every branch and stage: the first tile with the most rows back, the last with the fewest.
+        if(-not [object]::ReferenceEquals($edgeRows.Of,$sectionKernels)){
+            $all=for($st=0;$st -lt 6;$st++){ for($branch=0;$branch -lt $branches;$branch++){ & $stageRows $branch $st } }
+            $edgeRows.Most=($all | Measure-Object -Maximum).Maximum; $edgeRows.Fewest=($all | Measure-Object -Minimum).Minimum; $edgeRows.Of=$sectionKernels
+        }
+        if(32*$batch*$block -lt $edgeRows.Most -or 32*($batch*$block+$batch-1)-$edgeRows.Fewest+31 -ge $Frames){ return $true }
         for($w=0;$w -lt $batch;$w++){
-            for($st=0;$st -lt 6;$st++){ for($branch=0;$branch -lt $branches;$branch++){ if($null -ne (& $edgeFix ($batch*$block+$w) (& $stageRows $branch $st))){ return $true } } }
             for($p=0;$p -lt 3;$p++){ $lo=32*($batch*$block+$w-$p-1); if($lo -lt $Frames -and $lo+31 -ge $Frames){ return $true } }
         }
         $false
@@ -2861,7 +2869,7 @@ function New-KokoroGenerator60x16RunSteps {
     # span index; r14 the scratch, free between an immediate and its use).
     $spanRelative={param($A,$B,$C,[int]$first)
         if($A.Count -ne $B.Count -or $A.Count -ne $C.Count){throw 'Uniform spans emit different instruction counts.'}
-        $out=[Collections.Generic.List[hashtable]]::new()
+        $out=[Collections.Generic.List[hashtable]]::new(); $typed=foreach($list in $A,$B,$C){ ,[HexagonStep]::FromTables($script:Hexagon,$list) }
         for($i=0;$i -lt $A.Count;$i++){
             $x=$A[$i]
             if($x.Op -ceq 'lo' -and $i+1 -lt $A.Count -and $A[$i+1].Op -ceq 'hi' -and $A[$i+1].x -eq $x.x){
@@ -2886,10 +2894,7 @@ function New-KokoroGenerator60x16RunSteps {
                 $out.Add(@{Op='mpyi';d=14;s=14;t=16}); $out.Add(@{Op='add';d=$x.x;s=$x.x;t=14})
                 $i++; continue
             }
-            foreach($key in @($x.Keys) + @($B[$i].Keys) | Select-Object -Unique){
-                if($key -in 'Name','Label'){ continue }
-                if("$($x[$key])" -cne "$($B[$i][$key])" -or "$($x[$key])" -cne "$($C[$i][$key])"){throw "Uniform spans differ at step $i ($($x.Op).$key)."}
-            }
+            if(-not (Test-HexagonSameStep $typed[0][$i] $typed[1][$i]) -or -not (Test-HexagonSameStep $typed[0][$i] $typed[2][$i])){throw "Uniform spans differ at step $i ($($x.Op))."}
             $out.Add($x)
         }
         , $out.ToArray()
@@ -2906,17 +2911,20 @@ function New-KokoroGenerator60x16RunSteps {
             $jobSteps=$s; $callsAt=$calls.Count; $bodiesAt=$lockstepBodies.Count; $spanCode=@()
             # The ledger keeps the first uniform span's transfers, counted once per looped span.
             $dmaRepeat=[long]($u1-$u0); $ledgerAt=$dmaLedger.Count
-            $bodyText=@()
+            $spanBodySets=@()
             foreach($spanAt in $u0,($u0+1),($u0+2)){
                 $bodiesFrom=$lockstepBodies.Count
                 $s=[Collections.Generic.List[hashtable]]::new(); . $emitSpan $spans[$spanAt] -Generic; $spanCode+=,$s
-                $bodyText+=,(@($lockstepBodies | Select-Object -Skip $bodiesFrom | ForEach-Object { $_[0] + ':' + (@($_[1] | ForEach-Object { ($_.GetEnumerator() | Where-Object Key -notin 'Name','Label' | Sort-Object Key | ForEach-Object { "$($_.Key)=$($_.Value)" }) -join ',' }) -join ';') }) -join '|')
+                $set=@(for($k=$bodiesFrom;$k -lt $lockstepBodies.Count;$k++){ ,@($lockstepBodies[$k][0],[HexagonStep]::FromTables($script:Hexagon,$lockstepBodies[$k][1])) }); $spanBodySets+=,$set
                 if($spanAt -eq $u0){ $callsAt=$calls.Count; $bodiesAt=$lockstepBodies.Count; $ledgerAt=$dmaLedger.Count }
             }
             # The loop keeps the first span's lockstep bodies for every looped span, so they must be the same in each.
-            if($bodyText[1] -cne $bodyText[0] -or $bodyText[2] -cne $bodyText[0]){
-                if($global:SpanBodyDebug){ $global:SpanBodyDebug.Add($bodyText) }
-                throw 'Uniform spans emit different lockstep bodies.' }
+            foreach($other in 1,2){
+                if($spanBodySets[$other].Count -ne $spanBodySets[0].Count){ throw 'Uniform spans emit different numbers of lockstep bodies.' }
+                for($k=0;$k -lt $spanBodySets[0].Count;$k++){ $name,$one=$spanBodySets[0][$k]; $otherName,$two=$spanBodySets[$other][$k]
+                    if($name -cne $otherName -or $one.Length -ne $two.Length){ throw "Uniform spans emit different lockstep bodies: $name and $otherName." }
+                    for($n=0;$n -lt $one.Length;$n++){ if(-not (Test-HexagonSameStep $one[$n] $two[$n])){ throw "The lockstep body $name differs between uniform spans at step $n." } } }
+            }
             $calls.RemoveRange($callsAt,$calls.Count-$callsAt); $lockstepBodies.RemoveRange($bodiesAt,$lockstepBodies.Count-$bodiesAt)
             $dmaLedger.RemoveRange($ledgerAt,$dmaLedger.Count-$ledgerAt); $dmaRepeat=1L
             $body=[Collections.Generic.List[hashtable]]::new(); $body.Add(@{Op='allocframe';Bytes=16})
@@ -2944,7 +2952,7 @@ function New-KokoroGenerator60x16RunSteps {
         $spanLoop=[pscustomobject]@{First=$u0;End=$u1;ClosingFrom=$(if($SpanEndFromProducer){$closingFrom}else{-1});ClosingTo=$(if($SpanEndFromProducer){$s.Count}else{-1})}
         if($SpanEndFromProducer -and $u0 -ge $spans.Count){ throw 'The run-time end needs a span loop.' }
     }
-    for($section=0;$section -lt $sections.Count;$section++){
+    if(-not $KernelsOnly){ for($section=0;$section -lt $sections.Count;$section++){
     if($section -gt 0){ $chainOffset=$finalOffset; $chainTiles=$tiles; . $bind $section }
     & $mark 'Boundary' "Front$Channels"
     if($sectionSchedule -ne 'Layer'){
@@ -3050,7 +3058,7 @@ function New-KokoroGenerator60x16RunSteps {
     }
     }
     if($Tail){ . $tailSteps }
-    }
+    } }
     if($DocumentStream){$s.Add(@{Op='label';Name='document_tail_end'}); $s.Add(@{Op='load';d=23;s=29;Offset=60})}
     if($ValidPcmSpans){$s.Add(@{Op='label';Name='valid_pcm_exit'})}
     if($DocumentStream){
@@ -3119,7 +3127,7 @@ function New-KokoroGenerator60x16RunSteps {
     $bodies.Add(@("body_combine_residual$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidual$sfx"))))
     if($sectionSchedule -ne 'Layer'){
         # This section's thread programs (body_lockstep_t<k><suffix>_s<run>).
-        if($pull){ $mainSteps=$s; $s=[Collections.Generic.List[hashtable]]::new(); $marksOff=$true; & $matrixProgram; $bodies.Add(@("body_matrix$sfx",$s.ToArray()))
+        if($pull -and -not $KernelsOnly){ $mainSteps=$s; $s=[Collections.Generic.List[hashtable]]::new(); $marksOff=$true; & $matrixProgram; $bodies.Add(@("body_matrix$sfx",$s.ToArray()))
             if($JoinedTail -and $sfx -ceq '_c128'){ $s=[Collections.Generic.List[hashtable]]::new(); $tailJoin=$true; & $matrixProgram; $tailJoin=$false; $bodies.Add(@("body_matrix${sfx}_j",$s.ToArray())) }; $s=$mainSteps; $marksOff=$false }
         if($sectionSchedule -eq 'Backward'){ foreach($pair in $lockstepBodies){ if($pair[0] -cmatch "^body_lockstep_t\d+$([regex]::Escape($sfx))_s"){ $bodies.Add($pair) } } }
         # A computed source's noise_convs convolves both weight planes: its sum is the three-group combine.
@@ -3254,6 +3262,9 @@ function New-KokoroGenerator60x16RunSteps {
         $cp.Add(@{Op='endloop0'});$cp.Add(@{Op='return'})
         $bodies.Add(@('history_copy_croutons',$cp.ToArray()))
     }
+    # The kernels alone: what the files in src/kernels make for this generator, by name. The job's own bodies are not among them.
+    $kernelBodies=@(foreach($pair in $bodies){ if($pair[0] -cnotmatch '^(body_lockstep_|body_matrix_|body_span_|body_padcapacity_|history_)' -and -not $historyWrappers.Contains($pair[0])){ ,$pair } })
+    if($KernelsOnly){ foreach($c in $calls){ $c.pc.CallTo=$c.label; $c.low.CallPart=1; $c.high.CallPart=1 }; return $kernelBodies }
     # The closing spans run on to the end of the job's own code (the bodies follow).
     # Passes after the span loop move steps, so the closing spans are marked by labels and found again at the end.
     if($SpanEndFromProducer){ $s.Add(@{Op='label';Name='stream_closing_to'}) }
@@ -3332,7 +3343,7 @@ function New-KokoroGenerator60x16RunSteps {
     }
     $s=$compact
     $labels=@{};$pcs=[Collections.Generic.Dictionary[object,long]]::new();$pc=0L;$isa=Get-InstructionSet
-    foreach($step in $s){if($step.Op -eq 'label'){if($labels.ContainsKey($step.Name)){throw "Duplicate label $($step.Name)"};$labels[$step.Name]=$pc};$pcs[$step]=$pc;$pc+=& $isa.Length $step}
+    foreach($step in $s){if($step.Op -eq 'label'){if($labels.ContainsKey($step.Name)){throw "Duplicate label $($step.Name)"};$labels[$step.Name]=$pc};$pcs[$step]=$pc;$pc+=$isa.Bytes[$step.Op]}
     foreach($c in $calls){$delta=[long]([uint32](($labels[$c.label]-$pcs[$c.pc]) -band 0xffffffffL));$c.low.i=$delta -band 65535;$c.high.i=$delta -shr 16}
     # The layout describes the last main section (computed sources follow it in $sections).
     . $bind (@(for($i=0;$i -lt $sections.Count;$i++){ if(-not $sections[$i].Source){ $i } })[-1])
@@ -3376,7 +3387,7 @@ if($LiveState){ $resultLayout.LiveState=[ordered]@{Pool=[long]$poolOffset;List=[
         for($q=0;$q -lt $s.Count;$q++){ if($s[$q].Op -ceq 'label'){ if($s[$q].Name -ceq 'stream_closing_from'){ $spanLoop.ClosingFrom=$q }; if($s[$q].Name -ceq 'stream_closing_to'){ $spanLoop.ClosingTo=$q } } }
         if($spanLoop.ClosingFrom -lt 0 -or $spanLoop.ClosingTo -lt $spanLoop.ClosingFrom){ throw 'The closing spans lost their labels.' }
     }
-    [pscustomobject]@{Steps=$s.ToArray();Layout=$resultLayout}
+    [pscustomobject]@{Steps=$s.ToArray();Layout=$resultLayout;Kernels=$kernelBodies}
 }
 
 # One build for any length: the generator with -SpanEndFromProducer at three lengths a span apart, merged. Their steps are
@@ -3391,91 +3402,19 @@ function New-KokoroGenerator60x16StreamSteps {
     $first=$jobs[0].Layout; $u1=$first.SpanLoop.End; $loopSpan=$first.Spans[$first.SpanLoop.First]
     $spanFrames=32L*($loopSpan.T1-$loopSpan.T0)
     foreach($j in 1,2){ $o.Frames=$Options.Frames+$j*$spanFrames; $jobs.Add($(if($Built){$Built[$j]}else{New-KokoroGenerator60x16RunSteps @o})); if($jobs[$j].Layout.Frames -ne $o.Frames){ throw 'The builds are not a span apart.' } }
-    $A,$B,$C=$jobs[0].Steps,$jobs[1].Steps,$jobs[2].Steps
-    if($A.Count -ne $B.Count -or $A.Count -ne $C.Count){throw 'Builds a span apart emit different instruction counts.'}
     foreach($job in $jobs[1],$jobs[2]){ if($job.Layout.SpanLoop.ClosingFrom -ne $first.SpanLoop.ClosingFrom -or $job.Layout.SpanLoop.ClosingTo -ne $first.SpanLoop.ClosingTo){throw 'Builds a span apart close at different steps.'} }
-    $from=$first.SpanLoop.ClosingFrom; $to=$first.SpanLoop.ClosingTo; $at=$first.InputRing.MailboxAt+136
-    $same={param($x,$y) $kx=@($x.Keys | Where-Object { $_ -cnotin 'Name','Label','Ring','i','CallTo' } | Sort-Object); $ky=@($y.Keys | Where-Object { $_ -cnotin 'Name','Label','Ring','i','CallTo' } | Sort-Object)
-        if(($kx -join ',') -cne ($ky -join ',')){ return $false }; foreach($k in $kx){ if("$($x[$k])" -cne "$($y[$k])"){ return $false } }; $true }
-    # -VectorPackets spreads some lo/hi pairs over two packets. One that changes with the length is brought together again, alone
-    # and in front of the packet its hi was in; nothing in between or in that packet may name the register. All three builds have
-    # the same packets, so all three get the same move.
-    $names={param($step,[int]$x) foreach($f in 'd','s','t','x','u'){ if($step.ContainsKey($f) -and [long]$step[$f] -eq $x){ return $true } }; $false }
-    $gathered=0
-    for($h=1;$h -lt $A.Count;$h++){
-        if($A[$h].Op -cne 'hi' -or $A[$h].CallPart){ continue }
-        $x=[int]$A[$h].x; $l=$h-1; while($l -gt 0 -and $l -gt $h-12 -and -not ($A[$l].Op -ceq 'lo' -and $A[$l].x -eq $x)){ $l-- }
-        $changes=$A[$h].i -ne $B[$h].i -or $A[$h].i -ne $C[$h].i
-        if($A[$l].Op -cne 'lo' -or $A[$l].x -ne $x){ if($changes){ throw "The hi at step $h has no lo." }; continue }
-        if(-not $changes -and $A[$l].i -eq $B[$l].i -and $A[$l].i -eq $C[$l].i){ continue }
-        if($l -eq $h-1 -and -not $A[$l].Pack -and -not $A[$h].Pack -and -not $A[$l-1].Pack){ continue }
-        $p=$h; while($A[$p-1].Pack){ $p-- }; $e=$h; while($A[$e].Pack){ $e++ }
-        if($p -le $l){ throw "The pair at step $h is in one packet." }
-        for($q=$l;$q -le $e;$q++){ if($A[$q].Op -ceq 'label' -or [int]$A[$q].Pack -eq 2 -or ($q -ne $l -and $q -ne $h -and (& $names $A[$q] $x))){ throw "The pair at step $h cannot be brought together (step $q)." } }
-        foreach($list in $A,$B,$C){
-            $lo=$list[$l].Clone(); $hi=$list[$h].Clone(); $lo.Remove('Pack'); $hi.Remove('Pack')
-            # Where one of the two ended its packet, the step before it does now.
-            foreach($q in $l,$h){ if(-not $list[$q].Pack -and $list[$q-1].Pack){ $list[$q-1]=$list[$q-1].Clone(); $list[$q-1].Pack=0 } }
-            $order=[Collections.Generic.List[object]]::new(); for($q=$l+1;$q -lt $p;$q++){ $order.Add($list[$q]) }; $order.Add($lo); $order.Add($hi); for($q=$p;$q -lt $h;$q++){ $order.Add($list[$q]) }
-            for($q=0;$q -lt $order.Count;$q++){ $list[$l+$q]=$order[$q] } }
-        $gathered++
-    }
-    $out=[Collections.Generic.List[hashtable]]::new(); $moved=0; $body=''
-    for($i=0;$i -lt $A.Count;$i++){
-        $x=$A[$i]
-        if($i -ge $to -and $x.Op -ceq 'label' -and "$($x.Name)" -clike 'body_*'){ $body=[string]$x.Name }
-        if(-not (& $same $x $B[$i]) -or -not (& $same $x $C[$i])){throw "Builds a span apart differ in kind at step $i."}
-        $isPair=$x.Op -ceq 'lo' -and -not $x.CallPart -and $i+1 -lt $A.Count -and $A[$i+1].Op -ceq 'hi' -and $A[$i+1].x -eq $x.x
-        if($isPair){
-            $v=foreach($list in $A,$B,$C){ ([long]$list[$i].i -band 65535) -bor (([long]$list[$i+1].i -band 65535) -shl 16) }
-            if($v[0] -ne $v[1] -or $v[0] -ne $v[2] -or ($x.Ring -and $i -ge $from -and $i -lt $to)){
-                # Past the job's own code only the closing spans' lockstep bodies may change: their threads get r20 as the
-                # input base too, but r14 may be live there, so it is kept in the frame (bytes 48-51, unused) meanwhile.
-                $inBody=$i -ge $to
-                if($i -lt $from){throw "An immediate before the closing spans changes with the length (step $i)."}
-                if($inBody -and -not ($body -cmatch '^body_lockstep_t\d+.*_s(\d+)$' -and [int]$Matches[1] -ge $u1)){throw "An immediate in $body changes with the length (step $i)."}
-                if($x.x -in 14,16,20,29){throw "A closing immediate cannot use r$($x.x)."}
-                if($inBody){ $out.Add(@{Op='store';s=29;t=14;Offset=48}) }
-                # The kept r16 into the immediate's own register.
-                $out.Add(@{Op='lo';x=$x.x;i=($at -band 65535)}); $out.Add(@{Op='hi';x=$x.x;i=($at -shr 16)}); $out.Add(@{Op='add';d=$x.x;s=20;t=$x.x}); $out.Add(@{Op='load';d=$x.x;s=$x.x;Offset=0})
-                if($x.Ring){
-                    $rg=$x.Ring; $d=-1
-                    for($q=0;$q -lt $rg.Slots;$q++){ $fits=$true; for($j=0;$j -lt 3;$j++){ if($v[$j] -ne (($rg.Base+(($u1+$j+$q)%$rg.Slots)*$rg.SlotBytes) -band 0xffffffffL)){ $fits=$false } }; if($fits){ $d=$q; break } }
-                    if($d -lt 0){throw "Ring immediate at step $i is not its slot."}
-                    if($d){ $out.Add(@{Op='addi';d=$x.x;s=$x.x;i=$d}) }
-                    $out.Add(@{Op='lo';x=14;i=(($rg.Slots-1) -band 65535)}); $out.Add(@{Op='hi';x=14;i=0}); $out.Add(@{Op='and';d=$x.x;s=$x.x;t=14})
-                    $out.Add(@{Op='lo';x=14;i=($rg.SlotBytes -band 65535)}); $out.Add(@{Op='hi';x=14;i=($rg.SlotBytes -shr 16)}); $out.Add(@{Op='mpyi';d=$x.x;s=$x.x;t=14})
-                    $base=[long]$rg.Base
-                } else {
-                    $stride=($v[1]-$v[0]) -band 0xffffffffL
-                    if($stride -ne (($v[2]-$v[1]) -band 0xffffffffL)){throw "Closing immediate at step $i does not advance by one stride."}
-                    $out.Add(@{Op='lo';x=14;i=($stride -band 65535)}); $out.Add(@{Op='hi';x=14;i=($stride -shr 16)}); $out.Add(@{Op='mpyi';d=$x.x;s=$x.x;t=14})
-                    $base=($v[0]-$u1*$stride) -band 0xffffffffL
-                }
-                $out.Add(@{Op='lo';x=14;i=($base -band 65535)}); $out.Add(@{Op='hi';x=14;i=($base -shr 16)}); $out.Add(@{Op='add';d=$x.x;s=$x.x;t=14})
-                if($inBody){ $out.Add(@{Op='load';d=14;s=29;Offset=48}) }
-                $i++; $moved++; continue
-            }
-            $y=$x.Clone(); if($y.ContainsKey('Ring')){ $y.Remove('Ring') }; $out.Add($y); $out.Add($A[$i+1]); $i++; continue
-        }
-        if($x.Op -cne 'label' -and -not $x.ContainsKey('Label') -and -not $x.CallPart -and ("$($x.i)" -cne "$($B[$i].i)" -or "$($x.i)" -cne "$($C[$i].i)")){
-            # The one other: the admitted config tile count, which the producer passes as the first build's Tiles.
-            $admission=$x.Op -ceq 'imm' -and [long]$x.i -eq [long]$first.Tiles -and $i+2 -lt $A.Count -and $A[$i+1].Op -ceq 'eq' -and $A[$i+2].Label -ceq 'admitted'
-            if(-not $admission){throw "Builds a span apart differ at step $i ($($x.Op))."} }
-        $y=$x; if($x.ContainsKey('Ring')){ $y=$x.Clone(); $y.Remove('Ring') }; $out.Add($y)
-    }
-    # The calls again, at their new places; the tags go.
-    $labels=@{}; $pcs=[Collections.Generic.Dictionary[object,long]]::new(); $pc=0L; $isa=Get-InstructionSet
-    for($k=0;$k -lt $out.Count;$k++){ $step=$out[$k]; if($step.Op -eq 'label'){ $labels[$step.Name]=$pc }; $pcs[$k]=$pc; $pc+=& $isa.Length $step }
-    for($k=0;$k -lt $out.Count;$k++){ $step=$out[$k]
-        if($step.ContainsKey('CallTo')){
-            if(-not $out[$k+1].CallPart -or -not $out[$k+2].CallPart){throw "The call at step $k lost its immediates."}
-            $delta=[long]([uint32](($labels[$step.CallTo]-$pcs[$k]) -band 0xffffffffL))
-            $out[$k+1]=@{Op='lo';x=$out[$k+1].x;i=($delta -band 65535)}; $out[$k+2]=@{Op='hi';x=$out[$k+2].x;i=($delta -shr 16)}
-            $y=$step.Clone(); $y.Remove('CallTo'); $out[$k]=$y } }
-    foreach($step in $out){ if($step.ContainsKey('CallPart')){throw 'A call immediate was left unresolved.'} }
+    $typed=[Collections.Generic.List[HexagonStep[]]]::new(); foreach($job in $jobs){ $typed.Add(($job.Steps -is [HexagonStep[]] ? $job.Steps : [HexagonStep]::FromTables($script:Hexagon,$job.Steps))) }
+    # PSC does the merge. Where a lo/hi pair that changes was packed apart it is first brought together, the same way in all three.
+    $series=[HexagonSeries]::new(); $series.From=$first.SpanLoop.ClosingFrom; $series.To=$first.SpanLoop.ClosingTo; $series.FirstCount=$u1; $series.BaseRegister=20; $series.CountAt=$first.InputRing.MailboxAt+136
+    # Past the job's own code only the closing spans' lockstep bodies may change: their threads get r20 as the input base too, but
+    # r14 may be live there, so it is kept in the frame (bytes 48-51, unused) meanwhile.
+    $series.Scratch=14; $series.FrameSlot=48; $series.BodyPrefix='body_'; $series.MayFollow=[Collections.Generic.HashSet[string]]::new()
+    foreach($step in $typed[0]){ if($step.Name -cmatch '^body_lockstep_t\d+.*_s(\d+)$' -and [int]$Matches[1] -ge $u1){ $null=$series.MayFollow.Add($step.Name) } }
+    # The one other: the admitted config tile count, which the producer passes as the first build's Tiles.
+    $series.AdmitValue=$first.Tiles; $series.AdmitLabel='admitted'
+    $steps=[HexagonSeries]::Merge($series,$script:Hexagon,$typed[0],$typed[1],$typed[2]); $moved=$series.Moved; $gathered=$series.Gathered
     $layout=$first; $stream=[pscustomobject]@{SpanFrames=$spanFrames;ClosingSpans=($first.Spans.Count-$u1);MovedImmediates=$moved;GatheredPairs=$gathered
         Layouts=@($jobs | ForEach-Object { $_.Layout })}
     if($layout -is [Collections.IDictionary]){ $layout.Stream=$stream } else { $layout | Add-Member -NotePropertyName Stream -NotePropertyValue $stream }
-    [pscustomobject]@{Steps=$out.ToArray();Layout=$layout}
+    [pscustomobject]@{Steps=$steps;Layout=$layout}
 }
