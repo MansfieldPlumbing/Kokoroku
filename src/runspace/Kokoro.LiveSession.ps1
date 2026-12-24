@@ -23,6 +23,12 @@ function Open-KokoroLive($Session) {
         $null = $shell.AddScript({ param($Script, $Composition, $Jobs, $Ready, $Heights, $Feed, $Scales, $Wake, $Desks, $Most)
             $ErrorActionPreference = 'Stop'
             try { . $Script; $system = Open-Kokoroku $Script '' $Composition; $voices = @{}; if ($Heights) { foreach ($name in $Heights.Keys) { $system.Manifest.VoicePacks.Height[$name] = [double]$Heights[$name] } }; if (Get-Command Start-KokorokuStages -ErrorAction Ignore) { $null = Start-KokorokuStages $system } else { $null = Invoke-KokorokuStages $system 'Yes.' } } finally { $null = $Ready.Signal() }
+            # A text with more sounds than the front end reads at once is said in two, cut at the sentence end nearest its middle, or else
+            # at a comma or a blank; and each of those again if need be. So no words are lost, however long a line somebody gives.
+            $stages = { param($who, [string] $line, $first)
+                try { return Invoke-KokorokuStages $who $line @first } catch { $why = $_; if ($line.Length -lt 40 -or $why.Exception.Message -cne 'FAIL_PHONEMIZER') { throw }
+                    foreach ($mark in '(?<=[.!?\u2026]["\u201D\u2019'')\]]*)\s+(?=\S)', '(?<=[,;:])\s+(?=\S)', '(?<=\S)\s+(?=\S)') { $at = @([regex]::Matches($line, $mark) | Sort-Object { [Math]::Abs(2 * $_.Index - $line.Length) })[0]; if ($at) { break } }
+                    if (!$at) { throw $why }; & $stages $who $line.Substring(0, $at.Index) @{}; & $stages $who $line.Substring($at.Index + $at.Length) @{} } }
             foreach ($job in $Jobs.GetConsumingEnumerable()) {
                 if ($job.Dropped) { if ($job.Seated) { $job.Seated.Set() }; continue }
                 if ($job.After) { $job.After.Wait() }; $Desks.Wait(); $seats = 1
@@ -32,9 +38,9 @@ function Open-KokoroLive($Session) {
                 if ($job.Seated -and (Get-Command Invoke-KokorokuStages).Parameters.ContainsKey('Haste')) { $haste.Haste = @{ Threads = $seats; Lead = $job.Lead
                     Shaped = { param($p, $s) $job.F0 = [float[]]$p.Clone(); $job.Style = $s; $job.Shaped = $true; $null = $Wake.Set() }.GetNewClosure()
                     Early = { param($all, $made) $n = $all.Length / 512; if ($made -lt $n -and !$job.Early) { $some = [float[]]::new(512 * $made); for ($c = 0; $c -lt 512; $c++) { [Array]::Copy($all, $c * $n, $some, $c * $made, $made) }; $job.Early = $Feed::Round($some, $Scales); $null = $Wake.Set() } }.GetNewClosure() } }
-                try { $one = $system; if ($job.Voice) { if (!$voices.ContainsKey($job.Voice)) { $voices[$job.Voice] = Select-Kokoroku $system @{ Voice = $job.Voice } }; $one = $voices[$job.Voice] }; $made = Invoke-KokorokuStages $one $job.Text @haste
+                try { $one = $system; if ($job.Voice) { if (!$voices.ContainsKey($job.Voice)) { $voices[$job.Voice] = Select-Kokoroku $system @{ Voice = $job.Voice } }; $one = $voices[$job.Voice] }; $made, $more = @(& $stages $one $job.Text $haste)
                     $part = $made.Field; if ($job.Early) { $n = $made.F0.Length; $was = $job.Early.Length / 512; $part = [float[]]::new(512 * ($n - $was)); for ($c = 0; $c -lt 512; $c++) { [Array]::Copy($made.Field, $c * $n + $was, $part, $c * ($n - $was), $n - $was) } }
-                    $job.Cells = $Feed::Round($part, $Scales); $job.F0 = $made.F0; $job.Style = $made.Style } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $null = $Desks.Release($seats) }
+                    $job.Cells = $Feed::Round($part, $Scales); $job.F0 = $made.F0; $job.Style = $made.Style; if ($more) { $job.More = [Collections.Generic.Queue[object]]::new(); foreach ($next in $more) { $job.More.Enqueue(@{ Cells = $Feed::Round($next.Field, $Scales); F0 = $next.F0 }) } } } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $null = $Desks.Release($seats) }
                 $job.Seats = $seats; $job.Ms = $watch.Elapsed.TotalMilliseconds; $job.Done = $true; $null = $Wake.Set()
             } }).AddArgument($Session.System).AddArgument($Session.Composition).AddArgument($live.Jobs).AddArgument($ready).AddArgument($Session.Heights).AddArgument($Session.InputType).AddArgument($Session.Scales).AddArgument($live.Wake).AddArgument($live.Desks).AddArgument([int]$Session.Workers)
         [pscustomobject]@{ Shell = $shell; Space = $space; Working = $shell.BeginInvoke() } })
@@ -92,7 +98,7 @@ function Add-KokoroLivePrepared($Live, [object[]] $Prepared) { foreach ($job in 
 # A worker already on it finishes that passage; the others are never begun.
 function Stop-KokoroLiveText([object[]] $Prepared) { foreach ($job in $Prepared) { $job.Dropped = $true } }
 
-# Speech the front end has finished already, in pieces of any size up to 942 ticks that follow each other without a seam: Field, F0 and
+# Speech the front end has finished already, in pieces of any size that follow each other without a seam: Field, F0 and
 # Style, as Step-KokorokuTalk of the front end's moving window gives them. Nothing uses this unless its caller does: text still goes
 # through the workers. Give a new voice's pieces its name.
 function Add-KokoroLivePiece($Live, [object[]] $Piece, [string] $Voice) {
@@ -167,7 +173,10 @@ function Step-KokoroLive($Live, [switch] $Hold, [switch] $Stop) {
     if ($Live.Calling.IsCompleted -and (!$feed.Spans -or $done -lt $feed.Spans)) { throw "The generator returned early: $($Live.Call.EndInvoke($Live.Calling)), done $done, sent $($feed.Next)." }
     if ($feed.Ready()) { if ($feed.Next -lt $done + $r.Slots) { return Send-KokoroLiveSpan $Live }; return $false }
     if ($Live.Waiting.Count) {
-        $job = $Live.Waiting.Peek(); if ($job.Error) { throw $job.Error }; $done = $job.Done; $watch = [Diagnostics.Stopwatch]::StartNew()
+        $job = $Live.Waiting.Peek()
+        # Told once, and out of the way: what comes after a passage that failed is still said.
+        if ($job.Error) { $null = $Live.Waiting.Dequeue(); $feed.Release(); $Live.Asked = [Math]::Min($Live.Asked, $feed.Sets); throw $job.Error }
+        $done = $job.Done; $watch = [Diagnostics.Stopwatch]::StartNew()
         if (!$job.Planned) {
             if (!$done -and !$job.Shaped) { return $false }
             $who = Get-KokoroLiveSpeaker $Live $job; $Live.Voices.Add([pscustomobject]@{ From = $feed.Ticks; Gain = $who.Gain }); $feed.Plan($job.F0, $who.Number); $job.Planned = $true; $job.Laid = 0
@@ -178,9 +187,16 @@ function Step-KokoroLive($Live, [switch] $Hold, [switch] $Stop) {
         $early = $job.Early -and !$job.Laid; if (!$early -and !$done) { return $false }
         # Assigned whole: from an expression the pipeline would hand over its numbers one by one.
         if ($early) { $cells = $job.Early } else { $cells = $job.Cells }
-        if (!$feed.Fits($cells.Length / 512)) { return $false }
+        # A long piece goes in a span at a time: all of it may be more than the feed has room for.
+        $all = $cells.Length / 512; $n = $all -gt 942 ? [Math]::Min(384, $all - [int]$job.Cut) : $all
+        if (!$feed.Fits($n)) { return $false }
+        if ($n -lt $all) { $cells = $Live.Session.InputType::Slice($cells, [int]$job.Cut, $n); $job.Cut += $n }
         $feed.LayPart($cells, $job.F0, $job.Laid); $job.Laid += $cells.Length / 512
-        if ($job.Laid -eq $job.F0.Length) { $null = $Live.Waiting.Dequeue(); $Live.FrontMs += $job.Ms }
+        if ($job.Laid -eq $job.F0.Length) {
+            # The rest of a text that was said in two or more.
+            if ($job.More -and $job.More.Count) { $next = $job.More.Dequeue(); $job.Cells = $next.Cells; $job.F0 = $next.F0; $job.Early = $null; $job.Cut = 0; $job.Laid = 0; $job.Planned = $false }
+            else { $null = $Live.Waiting.Dequeue(); $Live.FrontMs += $job.Ms }
+        }
         $Live.PackMs += $watch.Elapsed.TotalMilliseconds; return $true
     }
     if (!$feed.Flushed) { if (!$Hold) { $feed.Flush(); Request-KokoroLiveLevels $Live; return $true }; return $false }

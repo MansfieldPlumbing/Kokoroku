@@ -74,11 +74,11 @@ function Read-OfflineWeight([string] $Name) {
     return ,$values
 }
 $kokoroku = $Composition ? (& (Resolve-Path "$HeartDirectory/Kokoroku.ps1").Path -Mode Api).With($Composition) : $null
-$voice = $Composition ? $kokoroku.Voices.$Voice : $null
+$speaker = $Composition ? $kokoroku.Voices.$Voice : $null
 $onPhone = $Composition -and !$PreparedOnPc
 $payloads = foreach ($Passage in ($onPhone ? @() : $Text)) {
 if ($Composition) {
-    $said = $voice; $spoken = $Passage
+    $said = $speaker; $spoken = $Passage
     if ($Passage -cmatch '^\[voice:([a-z_]+)\] (.*)$') { $said = $kokoroku.Voices[$Matches[1]]; $spoken = $Matches[2] }
     if ($VoiceHeight) { $said.System.Manifest.VoicePacks.Height[$VoiceHeight.Split('=')[0]] = [double]$VoiceHeight.Split('=')[1] }
     $made = $said.Analyze($spoken)

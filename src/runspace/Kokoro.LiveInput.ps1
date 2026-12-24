@@ -131,6 +131,14 @@ class KokoroLiveInput {
         if ($voice -ne $this.Speaker) { $this.Speaker = $voice; $this.Mark($this.Ticks) }
         $this.Follow($this.Ticks, $speech)
     }
+    # Some of a field as Round leaves it: $n ticks from tick $from on. For a piece too long to be laid down at once.
+    static [uint16[]] Slice([uint16[]] $cells, [int] $from, [int] $n) {
+        [int] $all = $cells.Length -shr 9
+        if ($cells.Length -ne 512 * $all -or $from -lt 0 -or $n -lt 1 -or $from + $n -gt $all) { throw [ArgumentException]::new('Invalid piece of field.') }
+        [uint16[]] $some = [uint16[]]::new(512 * $n)
+        for ([int] $block = 0; $block -lt 16; $block++) { [Array]::Copy($cells, 32 * ($block * $all + $from), $some, 32 * $block * $n, 32 * $n) }
+        return $some
+    }
     [void] LayPart([uint16[]] $cells, [float[]] $speech, [int] $offset) {
         [int] $n = $cells.Length -shr 9; [int] $length = $speech.Length
         if ($this.Spans -ne 0) { throw [InvalidOperationException]::new('The run has ended.') }
@@ -210,6 +218,21 @@ class KokoroLiveInput {
         $this.Silence([Math]::Max([long]416, $this.Ticks + 384))
     }
 
+    # The levels of speech that will not come go: each voice goes back to where it was at the first of them.
+    hidden [void] Unsay() {
+        while ($this.Sets -gt 0) {
+            [int] $s = [int](($this.Sets - 1) % 256); [int] $v = $this.SetVoice[$s]
+            $this.Speaker = $v
+            if ($this.SetFrom[$s] -lt $this.Ticks) { break }
+            $this.Mean[$v] = $this.SetMean[$s]; $this.Variance[$v] = $this.SetSpread[$s] * $this.SetSpread[$s]; $this.Speaker = -1; $this.Sets--
+        }
+    }
+    # The rest of a piece will not come. What was laid down of it stays, and the next piece can follow.
+    [void] Release() {
+        if ($this.Rest -eq 0) { return }
+        $this.Rest = 0; $this.Unsay()
+    }
+
     # Interrupted: forgets the speech not handed over yet. What was handed over is the player's to leave out.
     [void] Drop() {
         if ($this.Spans -ne 0) { return }
@@ -218,13 +241,7 @@ class KokoroLiveInput {
         if ($this.Ticks -gt $keep) {
             $this.Ticks = $keep; $this.Touched = $keep -shr 5
         }
-        # With it the levels of speech that will not come: each voice goes back to where it was at the first of them.
-        while ($this.Sets -gt 0) {
-            [int] $s = [int](($this.Sets - 1) % 256); [int] $v = $this.SetVoice[$s]
-            $this.Speaker = $v
-            if ($this.SetFrom[$s] -lt $this.Ticks) { break }
-            $this.Mean[$v] = $this.SetMean[$s]; $this.Variance[$v] = $this.SetSpread[$s] * $this.SetSpread[$s]; $this.Speaker = -1; $this.Sets--
-        }
+        $this.Unsay()
         $this.Rest = 0
         # The coming spans' sound starts 15.5 ticks before their first tick: none of the old speech is in it.
         [long] $heard = [Math]::Max([long]0, 384 * $this.Next - 16)
