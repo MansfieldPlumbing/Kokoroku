@@ -55,14 +55,26 @@ param(
     [ValidateRange(1, 8)][int] $Workers = 1,
     # A document's front end alone, with the generator call left out (silence stands in for each passage's samples).
     [switch] $FrontOnly,
-    [ValidatePattern('^(Passage|Steady|Trailing[0-9]+)$')][string] $LevelMode = 'Passage',
     # The phone makes each passage's generator coefficients from its text, instead of reading heart-style.bin.
     [switch] $PhoneStyle,
     # An emission with -InputRing -InputRingMailbox: the phone fills the input ring span by span while the DSP runs, from
     # the fixture's whole input, as input-ring.txt in the emission directory lays it out.
-    [switch] $RingFeed
+    [switch] $RingFeed,
+    # Text to sound in one generator call from start to stop (src/runspace/Kokoro.LiveSession.ps1): the fixture's heart.txt -Runs
+    # times over, then pauses, interruptions and a stop. The emission is tools/Export-LiveGenerator.ps1's after
+    # tools/Set-LiveRun.ps1; the fixture folder holds heart.txt, scales.bin, the packed Kokoroku.ps1 and Kokoroku.dll,
+    # weights.bin and tables.bin. Always silent. -LiveOrigin starts the noise that many spans into the stream.
+    [switch] $Live,
+    [string] $LiveInputAssembly,
+    [ValidateRange(0, 9000000000000)][long] $LiveOrigin,
+    # The passes one by one: N as usual, P prepared, S prepared and as short as the generator's speed test, R ten seconds' rest.
+    [ValidatePattern('^[NPSR]+$')][string] $LivePlan,
+    # The voice levels follow the running pitch, in place of one steady set per voice.
+    [switch] $FollowPitch
 )
 $ErrorActionPreference = 'Stop'
+if ($Live -and ($GeneratorAssembly -or $RingFeed -or $Serve -or $Speech -or !$Composition -or !$LiveInputAssembly -or !$Silent)) { throw 'Live needs a composition, the input assembly and Silent, and no other mode.' }
+if ($Live) { $CapturePcm = $true } elseif ($FollowPitch) { throw 'Only the live generator follows the pitch.' }
 if ($HeartStyle -and !$StudentHeart) { throw 'Heart style requires StudentHeart' }
 if ($StreamDocument -and (!$Document -or !$PhoneStyle -or !$SharedWorkspace -or !$Silent)) { throw 'StreamDocument needs a silent phone-style document with shared workspace.' }
 if ($PhoneStyle -and (!$HeartStyle -or !$Composition)) { throw 'Phone style needs HeartStyle and a composition' }
@@ -87,7 +99,8 @@ if ($null -ne $EmissionArtifact) {
     $layout = $EmissionArtifact.Layout
 } elseif (!$GeneratorAssembly) {
     # Preserved reference artifacts retain their original metadata contract.
-    $layout = Get-Content (Join-Path $emission 'runner-layout.json') -Raw | ConvertFrom-Json
+    $file = Join-Path $emission 'runner-layout.clixml'
+    $layout = (Test-Path -LiteralPath $file) ? (Import-Clixml -LiteralPath $file) : (Get-Content (Join-Path $emission 'runner-layout.json') -Raw | ConvertFrom-Json)
 }
 if (!$GeneratorAssembly -and !$RingFeed -and ([long]$layout.Tiles -lt 1 -or [long]$layout.Tiles -gt 32768 -or
     [long]$layout.InputBytes -lt 1 -or [long]$layout.Samples -lt 1 -or
@@ -127,7 +140,7 @@ if ($GeneratorAssembly) {
     if ($StudentHeart) { [IO.File]::AppendAllText($spec, "StudentHeart=True`n") }
     if ($HeartStyle) { [IO.File]::AppendAllText($spec, "HeartStyle=True`n") }
     if ($PhoneStyle) { [IO.File]::AppendAllText($spec, "PhoneStyle=True`n") }
-    if ($Document) { [IO.File]::AppendAllText($spec, "Document=$Document`nWorkers=$Workers`nLevels=$LevelMode`n") }
+    if ($Document) { [IO.File]::AppendAllText($spec, "Document=$Document`nWorkers=$Workers`n") }
     if ($FrontOnly) { [IO.File]::AppendAllText($spec, "FrontOnly=True`n") }
     if ($StreamDocument) { [IO.File]::AppendAllText($spec, "StreamDocument=True`n") }
     if ($VoicePacks) { [IO.File]::AppendAllText($spec, "VoiceTags=True`n") }
@@ -140,12 +153,13 @@ if ($CapturePcm) {
 }
 if ($ExpectedPcmSHA256) { [IO.File]::AppendAllText($spec, "ExpectedPcmSHA256=$ExpectedPcmSHA256`n") }
 if ($Silent) { [IO.File]::AppendAllText($spec, "Silent=1`n") }
+if ($Live) { [IO.File]::AppendAllText($spec, "Live=True`nWorkers=$Workers`nComposition=$Composition`nLiveOrigin=$LiveOrigin`n$(if ($LivePlan) { "LivePlan=$LivePlan`n" })$(if ($FollowPitch) { "FollowPitch=True`n" })") }
 if ($RingFeed) {
     $ringLines = [IO.File]::ReadAllLines((Join-Path $emission 'input-ring.txt')); $h = $ringLines[0].Split(' ')
     $ring = @{}; for ($i = 0; $i -lt $h.Count; $i += 2) { $ring[$h[$i]] = [long]$h[$i + 1] }
     if ($ring.MailboxAt -lt 0) { throw 'The emission has no ring mailbox.' }
     [IO.File]::AppendAllLines($spec, [string[]]@('RingFeed=True', "RingSlots=$($ring.Slots)", "RingAt=$($ring.At)", "RingSlotBytes=$($ring.SlotBytes)", "RingXBytes=$($ring.XBytes)",
-        "RingSource=$($ring.SourceInputOffset)", "RingMailbox=$($ring.MailboxAt)", "RingPcmAt=$(if ($ring.ContainsKey('PcmAt')) { $ring.PcmAt } else { -1 })", "RingPcmSlotBytes=$([long]$ring.PcmSlotBytes)", "RingFieldSeeds=$(if ($ring.ContainsKey('FieldSeeds')) { $ring.FieldSeeds } else { -1 })", "RingEnd=$(if ($ring.ContainsKey('EndMark')) { $ring.EndMark } else { 0 })", "RingSpans=$((@($ringLines | Select-Object -Skip 1 | Where-Object { $_ }) | ForEach-Object { $_ -replace ' ', ':' }) -join ',')"))
+        "RingSource=$($ring.SourceInputOffset)", "RingMailbox=$($ring.MailboxAt)", "RingPcmAt=$(if ($ring.ContainsKey('PcmAt')) { $ring.PcmAt } else { -1 })", "RingPcmSlotBytes=$([long]$ring.PcmSlotBytes)", "RingFieldSeeds=$(if ($ring.ContainsKey('FieldSeeds')) { $ring.FieldSeeds } else { -1 })", "RingSeedsAt=$([long]$ring.SeedsAt)", "RingLevelsAt=$([long]$ring.LevelsAt)", "RingLevelSlotBytes=$([long]$ring.LevelSlotBytes)", "RingEnd=$(if ($ring.ContainsKey('EndMark')) { $ring.EndMark } else { 0 })", "RingSpans=$((@($ringLines | Select-Object -Skip 1 | Where-Object { $_ }) | ForEach-Object { $_ -replace ' ', ':' }) -join ',')"))
 }
 if ($Serve) { [IO.File]::AppendAllText($spec, "Serve=True`n") }
 if ($Speech) { [IO.File]::AppendAllText($spec, "Speech=True`n") }
@@ -206,7 +220,12 @@ try {
     } else {
         $files += , @($library, 'files/kokoro/dsp/libkokoro_generator_tail_skel.so')
         . (Join-Path $PSScriptRoot '../src/jobs/Kokoro.FoldedTables.ps1')
-        $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin")
+        if ($Live) {
+            foreach ($n in 'Kokoroku.ps1', 'Kokoroku.dll') { $files += , @((Join-Path $fixture $n), "$target/system/$n") }
+            foreach ($n in 'heart.txt', 'scales.bin') { $files += , @((Join-Path $fixture $n), "$target/$n") }
+            $files += , @((Join-Path $emission 'live-ring.clixml'), "$target/live-ring.clixml"); $files += , @($LiveInputAssembly, "$target/KokoroLiveInput.dll")
+            $files += , @("$PSScriptRoot/../src/runspace/Kokoro.LiveSession.ps1", "$target/Kokoro.LiveSession.ps1")
+        } else { $files += , @((Join-Path $fixture 'activations.bin'), "$target/activations.bin") }
         $files += , @((Get-KokoroBuildTables $emission $fixture), "$target/tables.bin")
         if ($null -ne $WeightAssembly) {
             $files += , @($WeightAssembly.AssemblyPath, "$target/Kokoro.Generator.Weights.dll")

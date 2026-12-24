@@ -14,7 +14,7 @@ param(
     [Alias('Mode')][ValidateSet('Library', 'Api', 'Speak', 'Qualify')][string] $KokorokuMode = 'Library',
     [Alias('Text')][string] $KokorokuText,
     [Alias('Out')][string] $KokorokuOut,
-    [Alias('Composition')][string] $KokorokuComposition = 'Shipping',
+    [Alias('Composition')][string] $KokorokuComposition = 'Preferred',
     # The folder that holds the resources Kokoroku.psd1 names.
     [Alias('Assets')][string] $KokorokuAssets
 )
@@ -770,18 +770,15 @@ function Read-StudentTimingTable([byte[]] $Bytes) {
 }
 
 # Durations of a padded phone string, and the silence of each symbol. A symbol that the evidence never held is refused.
-function Get-StudentTiming([type] $Kernel, $Table, [string] $Phones) {
-    $count = $Phones.Length + 2; $text = [char[]]::new($count); $text[0] = [char]'^'; $Phones.CopyTo(0, $text, 1, $Phones.Length); $text[$count - 1] = [char]'$'
-    $symbols = [int[]]::new($count); $found = 0
-    for ($i = 0; $i -lt $count; $i++) {
-        if (!$Table.Symbols.TryGetValue($text[$i], [ref]$found)) {
-            throw "FAIL_INSUFFICIENT_DATA at token $i (symbol $($text[$i])): no acquired timing"
-        }
-        $symbols[$i] = $found
-    }
+# Place is where these phones stand in the talk. With it the tables aren't told how long the string is, and only the talk's own first
+# phrase is a first phrase, so the same words keep their time wherever the text was cut.
+function Get-StudentTiming([type] $Kernel, $Table, [string] $Phones, $Place = $null, [type] $Curves = [StudentCurves]) {
+    $symbols = $Curves::Symbols($Phones, $Table.Symbols); $count = $symbols.Length; $i = [Array]::IndexOf($symbols, -1)
+    if ($i -ge 0) { throw "FAIL_INSUFFICIENT_DATA at token $i (symbol $("^$Phones$"[$i])): no acquired timing" }
     $places = [int[]]::new(30 * $count); $frames = [float[]]::new(2 * $count)
     $durations = [int[]]::new($count); $silent = [int[]]::new($count); $from = [int[]]::new($count)
     $Kernel::Locate($symbols, 0, $count, $Table.Kinds, $places)
+    if ($Place) { $Curves::Within($places, $Place.Mark -ne 6, [bool]$Place.Open) }
     $Kernel::Sum($places, 30, $Table.Extents, $Table.Program, $Table.Keys, $Table.Effects, $Table.Bias, $frames)
     $Kernel::Clock($places, $frames, $durations, $silent, $from)
     [pscustomobject]@{ Frames = $frames; Durations = $durations; SilentTicks = $silent; SilentFrom = $from }
@@ -2315,6 +2312,77 @@ class StudentSmallDecoder {
         return $field
     }
 
+    # What the generator takes in: the field's channels in steps of their scales as halfwords in tiles of 32 channels by 32 ticks, and
+    # the pitch in 1/65536 Hz. The same bytes as StudentAcousticField.PackHeart, which does one number at a time. start is even.
+    static [void] Tile([float[]] $field, [float[]] $pitch, [double[]] $scales, [byte[]] $target, [int] $start) {
+        [int] $n = $pitch.Length
+        if ($n -lt 1 -or $n -gt 942 -or $start -lt 0 -or $start -gt 942 - $n -or ($start -band 1) -ne 0 -or $field.Length -ne 512 * $n -or $scales.Length -ne 512 -or $target.Length -ne 1552128) { throw [ArgumentException]::new('Invalid generator frame range.') }
+        for ([int] $c = 0; $c -lt 512; $c++) { if (-not ($scales[$c] -gt 0.0)) { throw [ArgumentException]::new('Invalid channel scale.') } }
+        for ([int] $c = 0; $c -lt 512; $c += 4) { [StudentSmallDecoder]::TileFour($field, $n, $c, $scales, $target, $start) }
+        for ([int] $i = $n - ($n -band 3); $i -lt $n; $i++) {
+            [int] $t = $start + $i
+            for ([int] $c = 0; $c -lt 512; $c++) {
+                [int] $at = ($t -shr 5) * 32768 + ($c -shr 5) * 2048 + 4 * ($c -band 31) + 64 * ($t -band 30) + 2 * ($t -band 1)
+                [int] $q = 32768 + [Math]::Clamp([int][Math]::Round([double]$field[$c * $n + $i] / $scales[$c]), -32767, 32767)
+                $target[$at] = [byte]($q -band 255)
+                $target[$at + 1] = [byte]($q -shr 8)
+            }
+        }
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            [int] $hz = [int][Math]::Round([double]$pitch[$i] * 65536.0)
+            [int] $offset = 983040 + 4 * ($start + $i)
+            for ([int] $k = 0; $k -lt 4; $k++) { $target[$offset + $k] = [byte](($hz -shr (8 * $k)) -band 255) }
+        }
+    }
+
+    # Four channels from $c on, four ticks at a time as far as fours go. Two ticks of four channels lie side by side in a tile.
+    static [void] TileFour([float[]] $field, [int] $n, [int] $c, [double[]] $scales, [byte[]] $target, [int] $start) {
+        [System.Runtime.Intrinsics.Vector128[double]] $top = [System.Runtime.Intrinsics.Vector128]::Create([double]32767)
+        [System.Runtime.Intrinsics.Vector128[double]] $bottom = [System.Runtime.Intrinsics.Vector128]::Create([double]-32767)
+        [System.Runtime.Intrinsics.Vector128[int]] $middle = [System.Runtime.Intrinsics.Vector128]::Create(32768)
+        [System.Runtime.Intrinsics.Vector128[int]] $pairs = [System.Runtime.Intrinsics.Vector128]::Create(0, 2, 1, 3)
+        [System.Runtime.Intrinsics.Vector128[double]] $s0 = [System.Runtime.Intrinsics.Vector128]::Create($scales[$c])
+        [System.Runtime.Intrinsics.Vector128[double]] $s1 = [System.Runtime.Intrinsics.Vector128]::Create($scales[$c + 1])
+        [System.Runtime.Intrinsics.Vector128[double]] $s2 = [System.Runtime.Intrinsics.Vector128]::Create($scales[$c + 2])
+        [System.Runtime.Intrinsics.Vector128[double]] $s3 = [System.Runtime.Intrinsics.Vector128]::Create($scales[$c + 3])
+        [int] $column = ($c -shr 5) * 2048 + 4 * ($c -band 31)
+        [int] $end = $n - ($n -band 3)
+        [System.Runtime.Intrinsics.Vector128[float]] $most = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+        for ([int] $i = 0; $i -lt $end; $i += 4) {
+            [int] $from = $c * $n + $i
+            [System.Runtime.Intrinsics.Vector128[float]] $x0 = [System.Runtime.Intrinsics.Vector128]::Create($field, $from)
+            $most = [System.Runtime.Intrinsics.Vector128]::Max($most, [System.Runtime.Intrinsics.Vector128]::Abs($x0))
+            [System.Runtime.Intrinsics.Vector128[float]] $x1 = [System.Runtime.Intrinsics.Vector128]::Create($field, $from + $n)
+            $most = [System.Runtime.Intrinsics.Vector128]::Max($most, [System.Runtime.Intrinsics.Vector128]::Abs($x1))
+            [System.Runtime.Intrinsics.Vector128[float]] $x2 = [System.Runtime.Intrinsics.Vector128]::Create($field, $from + 2 * $n)
+            $most = [System.Runtime.Intrinsics.Vector128]::Max($most, [System.Runtime.Intrinsics.Vector128]::Abs($x2))
+            [System.Runtime.Intrinsics.Vector128[float]] $x3 = [System.Runtime.Intrinsics.Vector128]::Create($field, $from + 3 * $n)
+            $most = [System.Runtime.Intrinsics.Vector128]::Max($most, [System.Runtime.Intrinsics.Vector128]::Abs($x3))
+            [System.Runtime.Intrinsics.Vector128[int]] $a = [System.Runtime.Intrinsics.Vector128]::Add([StudentSmallDecoder]::Nearest($x0, $s0, $top, $bottom), $middle)
+            [System.Runtime.Intrinsics.Vector128[int]] $b = [System.Runtime.Intrinsics.Vector128]::Add([StudentSmallDecoder]::Nearest($x1, $s1, $top, $bottom), $middle)
+            [System.Runtime.Intrinsics.Vector128[int]] $d = [System.Runtime.Intrinsics.Vector128]::Add([StudentSmallDecoder]::Nearest($x2, $s2, $top, $bottom), $middle)
+            [System.Runtime.Intrinsics.Vector128[int]] $e = [System.Runtime.Intrinsics.Vector128]::Add([StudentSmallDecoder]::Nearest($x3, $s3, $top, $bottom), $middle)
+            [System.Runtime.Intrinsics.Vector128[int]] $u = [System.Runtime.Intrinsics.Vector128]::Shuffle([System.Runtime.Intrinsics.Vector128]::AsInt32([System.Runtime.Intrinsics.Vector128]::Narrow($a, $b)), $pairs)
+            [System.Runtime.Intrinsics.Vector128[int]] $v = [System.Runtime.Intrinsics.Vector128]::Shuffle([System.Runtime.Intrinsics.Vector128]::AsInt32([System.Runtime.Intrinsics.Vector128]::Narrow($d, $e)), $pairs)
+            [int] $t = $start + $i
+            [int] $at = ($t -shr 5) * 32768 + $column + 64 * ($t -band 30)
+            [System.Runtime.Intrinsics.Vector128]::CopyTo([System.Runtime.Intrinsics.Vector128]::AsByte([System.Runtime.Intrinsics.Vector128]::Create([System.Runtime.Intrinsics.Vector128]::GetLower($u), [System.Runtime.Intrinsics.Vector128]::GetLower($v))), $target, $at)
+            $t += 2
+            $at = ($t -shr 5) * 32768 + $column + 64 * ($t -band 30)
+            [System.Runtime.Intrinsics.Vector128]::CopyTo([System.Runtime.Intrinsics.Vector128]::AsByte([System.Runtime.Intrinsics.Vector128]::Create([System.Runtime.Intrinsics.Vector128]::GetUpper($u), [System.Runtime.Intrinsics.Vector128]::GetUpper($v))), $target, $at)
+        }
+        # A field that is broken, or not a number, is refused. It is never cut down to fit.
+        [double] $least = [Math]::Min([Math]::Min($scales[$c], $scales[$c + 1]), [Math]::Min($scales[$c + 2], $scales[$c + 3]))
+        for ([int] $j = 0; $j -lt 4; $j++) { if (-not ([double][System.Runtime.Intrinsics.Vector128]::GetElement($most, $j) / $least -lt 2147483000.0)) { throw [ArgumentException]::new('Invalid field.') } }
+    }
+    static [System.Runtime.Intrinsics.Vector128[int]] Nearest([System.Runtime.Intrinsics.Vector128[float]] $x, [System.Runtime.Intrinsics.Vector128[double]] $scale, [System.Runtime.Intrinsics.Vector128[double]] $top, [System.Runtime.Intrinsics.Vector128[double]] $bottom) {
+        [System.Runtime.Intrinsics.Vector128[double]] $low = [System.Runtime.Intrinsics.Vector128]::Round([System.Runtime.Intrinsics.Vector128]::Divide([System.Runtime.Intrinsics.Vector128]::WidenLower($x), $scale))
+        [System.Runtime.Intrinsics.Vector128[double]] $high = [System.Runtime.Intrinsics.Vector128]::Round([System.Runtime.Intrinsics.Vector128]::Divide([System.Runtime.Intrinsics.Vector128]::WidenUpper($x), $scale))
+        $low = [System.Runtime.Intrinsics.Vector128]::Max($bottom, [System.Runtime.Intrinsics.Vector128]::Min($top, $low))
+        $high = [System.Runtime.Intrinsics.Vector128]::Max($bottom, [System.Runtime.Intrinsics.Vector128]::Min($top, $high))
+        return [System.Runtime.Intrinsics.Vector128]::ConvertToInt32([System.Runtime.Intrinsics.Vector128]::Narrow($low, $high))
+    }
+
     # A voice's level for one layer: its average, and a few directions taken as far as this sentence's length asks.
     static [float[]] Settle([float[][]] $levels, [int] $at, [int] $directions, [float[]] $shares, [int] $from) {
         [float[]] $sum = [float[]]$levels[$at].Clone()
@@ -2834,7 +2902,12 @@ class StudentPlayPart {
     [int] $From
     [int] $To
     [int] $Margin
+    # A Field that holds only some of the frames: Width of them, from Skip on. Without Width it holds them all.
+    [int] $Width
+    [int] $Skip
     [void] Go() {
+        [int] $wide = $this.Frames
+        if ($this.Width -gt 0) { $wide = $this.Width }
         [int] $low = [Math]::Max(0, $this.From - $this.Margin)
         [int] $high = [Math]::Min($this.Frames, $this.To + $this.Margin)
         [int] $first = -1
@@ -2858,7 +2931,7 @@ class StudentPlayPart {
         [float[]] $breath = [float[]]::new($n)
         [Array]::Copy($this.Noise, 2 * $low, $breath, 0, $n)
         [float[]] $made = [StudentSmallDecoder]::Play($this.Parts, $this.Shape, $numbers, $lengths, $curve, $breath, $this.Work, $this.Steady)
-        for ([int] $c = 0; $c -lt 512; $c++) { [Array]::Copy($made, $c * $n + 2 * ($this.From - $low), $this.Field, 2 * ($c * $this.Frames + $this.From), 2 * ($this.To - $this.From)) }
+        for ([int] $c = 0; $c -lt 512; $c++) { [Array]::Copy($made, $c * $n + 2 * ($this.From - $low), $this.Field, 2 * ($c * $wide + $this.From - $this.Skip), 2 * ($this.To - $this.From)) }
     }
 }
 # Runs shares side by side, on the pool's threads and this one, and returns when all are done.
@@ -2905,8 +2978,9 @@ function New-StudentTextStream($Text) {
 }
 
 # Takes the next tokens and gives 512 numbers for each token that is now finished, which may be none. End says no more will come.
-function Step-StudentTextStream($Stream, [int[]] $Tokens, [switch] $End) {
-    if ($Stream.Ended) { throw 'The text has ended.' }
+# -Flush gives the numbers of all that is here, as if it ended, and more may still follow.
+function Step-StudentTextStream($Stream, [int[]] $Tokens, [switch] $End, [switch] $Flush) {
+    if ($Stream.Ended) { throw 'The text has ended.' }; $last = [bool]$End; $End = $End -or $Flush
     $text = $Stream.Text; $make = $text.Kernel; $none = [float[]]::new(0); foreach ($token in $Tokens) { $Stream.Held.Add($token) }
     # Windows, for every token whose six to the right are here. Seen counts them, and Windows keeps those not finished yet.
     $here = $Stream.From + $Stream.Held.Count; $sure = $End ? $here : $here - 6
@@ -2924,7 +2998,7 @@ function Step-StudentTextStream($Stream, [int[]] $Tokens, [switch] $End) {
         $make::Recur($part, $own, $text.Weights[2], $text.Ranks[2], $text.Bias[2], 0, $made, $none, $none, $Stream.Carry)
         [Array]::Copy($made, 0, $numbers, 512 * $from, 512 * $own)
     }
-    $Stream.Windows.RemoveRange(0, $done); $Stream.Made += $done; $Stream.Ended = [bool]$End
+    $Stream.Windows.RemoveRange(0, $done); $Stream.Made += $done; $Stream.Ended = $last
     , $numbers
 }
 
@@ -3460,9 +3534,9 @@ function Open-StudentPassage($Readings, $Table, [string] $Clues, [double] $Least
 }
 
 # The Hexagon generator's host coefficients for one passage, made where the passage is read. Each AdaIN channel's Ka and Mb
-# come from the voice row, its levels from the passage's length, voicing and pitch, and then K, M and S with the integer
-# arithmetic of src/kernels/Kokoro.AdaInTurnsCoefficients.ps1. The same steps as Set-OfflineGeneratorStyle,
-# Set-OfflineGeneratorLevels and ConvertTo-KokoroGeneratorStageCoefficients, without writing the generator's tables.
+# come from the voice row, its levels from the voice's table (Get-KokorokuVoiceLevels), and then K, M and S with the integer
+# arithmetic of src/kernels/Kokoro.AdaInTurnsCoefficients.ps1. The same steps as Set-OfflineGeneratorStyle and
+# ConvertTo-KokoroGeneratorStageCoefficients, without writing the generator's tables.
 class StudentGeneratorStyle {
     # A site's weights with four channels side by side: for each four, the four gains' weights for one style number, then the four
     # offsets', then the next style number.
@@ -4057,8 +4131,11 @@ function Set-StudentClimbs([object[]] $Asked, [int[]] $Durations, [float[]] $Pit
 
 # Words from their parts: a known word, pieces put before or after it, and words joined to words.
 # A piece says how it is spelled, what spelling it replaced, what sound it removes, what it adds, and what it does to stress.
-# Every result keeps its parts as objects, so a longer word is built on the shorter one's result rather than on its letters.
-# The class holds no dictionary. It asks the phonemizer's: where a word is, what kinds it is, and its reading as one of them.
+# A reading being tried is a number, and its parts are other numbers: which piece, which shorter word, where its letters are.
+# Its sound is worked out from them only when two readings tie, when a piece needs a sound to remove, and for the winner,
+# which alone becomes a StudentWord, with its parts as objects. No strings are made on the way.
+# The class holds no dictionary. It reads the phonemizer's own tables where they lie: Forms, sixteen letters to a word and in
+# order; Flags, the kinds each word is; and where in Sequences its reading is, as one kind or another.
 class StudentWordPiece {
     StudentWordPiece() {}
     [string] $Name
@@ -4084,64 +4161,177 @@ class StudentWord {
 }
 class StudentWordParts {
     [StudentWordPiece[]] $List
-    [System.Func[string, int]] $Place
-    [System.Func[int, int]] $Kinds
-    [System.Func[int, int, string]] $Reading
-    [System.Collections.Generic.Dictionary[string, StudentWord]] $Held
+    [string] $Forms
+    [string] $Flags
+    [string] $Offsets
+    [string] $Roles
+    [string] $Alternates
+    [string] $Sequences
+    [int[]] $Begins        # where the words begin that start with each letter, and after them where z's end
+    [int] $Hidden          # a word to pass over as if it were not known, for tests; none is -1
+    [int] $Longest         # no longer word can be built: two known words, and a piece at each of five depths
+    # the pieces, numbered as in the list
+    [int[]] $PieceOf       # kinds in the order wanted
+    [int[]] $PieceGives    # kinds as bits
+    [int[]] $PieceStress   # 0 keeps, 1 takes, 2 pulls
+    [int[]] $PieceNext     # the next piece on the same side with the same outer letter
+    [int[]] $Firsts        # by letter, the first piece that begins with it, and the first ending that ends with it
+    [int[]] $Lasts
+    # the word's letters, and after them each stem spelled anew, which nothing writes over until the next word
+    [char[]] $Spelt
+    [int] $SpeltEnd
+    # the readings being tried
+    [int] $Count
+    [int[]] $PieceAt       # the piece put on last, or -1
+    [int[]] $InnerAt       # the shorter reading, or the first of two joined
+    [int[]] $SecondAt      # the second of two joined, or -1
+    [int[]] $PiecesAt
+    [int[]] $KnownAt
+    [int[]] $RivalsAt
+    [int[]] $StartAt       # its letters in Spelt
+    [int[]] $LengthAt
+    [int[]] $SoundAt       # a known word's reading in Sequences
+    [int[]] $SoundSpan
+    # what has been answered for this word: these letters, as these kinds, at this depth
+    [int[]] $Bucket
+    [int] $Answers
+    [int[]] $AnswerNext
+    [int[]] $AnswerKey
+    [int[]] $AnswerStart
+    [int[]] $AnswerLength
+    [int[]] $Answer
+    # sounds: a reading, the one it ties with, the second of two joined, and stress being moved
+    [char[]] $Mine
+    [char[]] $Against
+    [char[]] $Side
+    [char[]] $Moved
 
-    StudentWordParts([string] $rows, [System.Func[string, int]] $place, [System.Func[int, int]] $kinds, [System.Func[int, int, string]] $reading) {
-        $this.Place = $place
-        $this.Kinds = $kinds
-        $this.Reading = $reading
-        $this.Held = [System.Collections.Generic.Dictionary[string, StudentWord]]::new([System.StringComparer]::Ordinal)
-        [System.Collections.Generic.List[StudentWordPiece]] $made = [System.Collections.Generic.List[StudentWordPiece]]::new()
-        foreach ($row in $rows.Split(';')) {
-            [string[]] $f = $row.Split(',')
+    StudentWordParts([string] $rows, [string] $spelled, [string] $kinds, [string] $places, [string] $which, [string] $others, [string] $said) {
+        $this.Forms = $spelled; $this.Flags = $kinds; $this.Offsets = $places; $this.Roles = $which; $this.Alternates = $others; $this.Sequences = $said
+        $this.Hidden = -1
+        [string[]] $lines = $rows.Split(';')
+        [int] $n = $lines.Length
+        $this.List = [StudentWordPiece[]]::new($n)
+        $this.PieceOf = [int[]]::new($n); $this.PieceGives = [int[]]::new($n); $this.PieceStress = [int[]]::new($n); $this.PieceNext = [int[]]::new($n)
+        $this.Firsts = [int[]]::new(26); $this.Lasts = [int[]]::new(26)
+        for ([int] $i = 0; $i -lt 26; $i++) { $this.Firsts[$i] = -1; $this.Lasts[$i] = -1 }
+        [int] $long = 0
+        for ([int] $i = $n - 1; $i -ge 0; $i--) {
+            [string[]] $f = $lines[$i].Split(',')
             if ($f.Length -ne 9) { throw [System.ArgumentException]::new('A piece needs nine fields.') }
             [StudentWordPiece] $p = [StudentWordPiece]::new()
             $p.Name = $f[0]; $p.Spelling = $f[1]; $p.Before = $f[2] -ceq 'Before'; $p.Was = $f[3]; $p.Cut = $f[4]; $p.Sound = $f[5]; $p.Stress = $f[6]; $p.Of = $f[7]; $p.Gives = $f[8]
-            $made.Add($p)
+            $this.List[$i] = $p
+            $this.PieceOf[$i] = [StudentWordParts]::Order($p.Of); $this.PieceGives[$i] = [StudentWordParts]::Mask($p.Gives)
+            if ($p.Stress -ceq 'Take') { $this.PieceStress[$i] = 1 } elseif ($p.Stress -ceq 'Pull') { $this.PieceStress[$i] = 2 }
+            if ($p.Spelling.Length -gt $long) { $long = $p.Spelling.Length }
+            [int] $c = 0
+            if ($p.Before) { $c = [int]$p.Spelling[0] - 97 } else { $c = [int]$p.Spelling[$p.Spelling.Length - 1] - 97 }
+            if ($c -lt 0 -or $c -gt 25) { throw [System.ArgumentException]::new('A piece is spelled with the letters a to z.') }
+            if ($p.Before) { $this.PieceNext[$i] = $this.Firsts[$c]; $this.Firsts[$c] = $i } else { $this.PieceNext[$i] = $this.Lasts[$c]; $this.Lasts[$c] = $i }
         }
-        $this.List = $made.ToArray()
+        $this.Longest = 32 + 5 * ($long + 1)
+        # Where each letter's words begin.
+        $this.Begins = [int[]]::new(27)
+        [int] $words = $spelled.Length -shr 4
+        for ([int] $c = 0; $c -lt 27; $c++) {
+            [int] $low = 0
+            [int] $high = $words
+            while ($low -lt $high) { [int] $mid = ($low + $high) -shr 1; if ([int]$spelled[$mid * 16] -lt 97 + $c) { $low = $mid + 1 } else { $high = $mid } }
+            $this.Begins[$c] = $low
+        }
+        $this.Spelt = [char[]]::new(4096)
+        $this.Room(256)
+        $this.Bucket = [int[]]::new(512)
+        $this.AnswerRoom(512)
+        $this.Mine = [char[]]::new(512); $this.Against = [char[]]::new(512); $this.Side = [char[]]::new(512); $this.Moved = [char[]]::new(512)
+    }
+
+    # Kinds as bits, and as they are written: the order says which reading is wanted first. Three bits a kind, the first lowest.
+    static [int] Mask([string] $kinds) {
+        [int] $m = 0
+        for ([int] $i = 0; $i -lt $kinds.Length; $i++) { $m = $m -bor (1 -shl ([int]$kinds[$i] - 48)) }
+        return $m
+    }
+    static [int] Order([string] $kinds) {
+        [int] $o = 0
+        for ([int] $i = $kinds.Length - 1; $i -ge 0; $i--) { $o = $o * 8 + [int]$kinds[$i] - 47 }
+        return $o
+    }
+    static [int] Hex([char] $c) { [int] $v = [int]$c - 48; if ($v -gt 9) { $v = ([int]$c -band 7) + 9 }; return $v }
+
+    static [int[]] Wider([int[]] $old, [int] $n) {
+        [int[]] $new = [int[]]::new($n)
+        if (![object]::ReferenceEquals($null, $old)) { [Array]::Copy($old, $new, $old.Length) }
+        return $new
+    }
+    [void] Room([int] $n) {
+        $this.PieceAt = [StudentWordParts]::Wider($this.PieceAt, $n); $this.InnerAt = [StudentWordParts]::Wider($this.InnerAt, $n); $this.SecondAt = [StudentWordParts]::Wider($this.SecondAt, $n)
+        $this.PiecesAt = [StudentWordParts]::Wider($this.PiecesAt, $n); $this.KnownAt = [StudentWordParts]::Wider($this.KnownAt, $n); $this.RivalsAt = [StudentWordParts]::Wider($this.RivalsAt, $n)
+        $this.StartAt = [StudentWordParts]::Wider($this.StartAt, $n); $this.LengthAt = [StudentWordParts]::Wider($this.LengthAt, $n)
+        $this.SoundAt = [StudentWordParts]::Wider($this.SoundAt, $n); $this.SoundSpan = [StudentWordParts]::Wider($this.SoundSpan, $n)
+    }
+    [void] AnswerRoom([int] $n) {
+        $this.AnswerNext = [StudentWordParts]::Wider($this.AnswerNext, $n); $this.AnswerKey = [StudentWordParts]::Wider($this.AnswerKey, $n)
+        $this.AnswerStart = [StudentWordParts]::Wider($this.AnswerStart, $n); $this.AnswerLength = [StudentWordParts]::Wider($this.AnswerLength, $n); $this.Answer = [StudentWordParts]::Wider($this.Answer, $n)
     }
 
     static [bool] IsVowel([char] $c) { return 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($c) -ge 0 }
 
     # A reading with one vowel and no stress is stressed on it; a stressed schwa is the full vowel.
     static [string] Lone([string] $s) {
-        if ($s.IndexOf([char]712) -ge 0) { return $s }
+        [char[]] $b = [char[]]::new($s.Length + 1)
+        for ([int] $i = 0; $i -lt $s.Length; $i++) { $b[$i] = $s[$i] }
+        [int] $n = [StudentWordParts]::Alone($b, $s.Length)
+        return [string]::new($b, 0, $n)
+    }
+    static [int] Alone([char[]] $b, [int] $n) {
         [int] $at = -1
-        [int] $n = 0
-        for ([int] $i = 0; $i -lt $s.Length; $i++) { if ([StudentWordParts]::IsVowel($s[$i])) { if ($at -lt 0) { $at = $i }; $n++ } }
-        if ($n -ne 1) { return $s }
-        [string] $v = $s.Substring($at, 1)
-        if ($v -ceq 'ə') { $v = 'ʌ'; if ($at + 1 -lt $s.Length -and $s[$at + 1] -ceq [char]633) { $v = 'ɜ' } }
-        return $s.Substring(0, $at).Replace('ˌ', '') + 'ˈ' + $v + $s.Substring($at + 1)
-    }
-
-    static [string] Ending([string] $s, [string] $kind) {
-        [string] $last = ''
-        if ($s.Length -gt 0) { $last = $s.Substring($s.Length - 1) }
-        if ($kind -ceq 'S') {
-            if ('szʃʒʧʤ'.Contains($last)) { return $s + 'ɪz' }
-            if ('ptkfθ'.Contains($last)) { return $s + 's' }
-            return $s + 'z'
+        [int] $vowels = 0
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            if ([int]$b[$i] -eq 712) { return $n }
+            if ([StudentWordParts]::IsVowel($b[$i])) { if ($at -lt 0) { $at = $i }; $vowels++ }
         }
-        if ('td'.Contains($last)) { return $s + 'ɪd' }
-        if ('pkfθsʃʧ'.Contains($last)) { return $s + 't' }
-        return $s + 'd'
+        if ($vowels -ne 1) { return $n }
+        if ([int]$b[$at] -eq 601) { if ($at + 1 -lt $n -and [int]$b[$at + 1] -eq 633) { $b[$at] = [char]604 } else { $b[$at] = [char]652 } }
+        # A lighter stress before the vowel goes.
+        [int] $to = 0
+        for ([int] $i = 0; $i -lt $at; $i++) { if ([int]$b[$i] -ne 716) { $b[$to] = $b[$i]; $to++ } }
+        [int] $gone = $at - $to
+        if ($gone -eq 0) { for ([int] $i = $n; $i -gt $at; $i--) { $b[$i] = $b[$i - 1] } }
+        elseif ($gone -gt 1) { for ([int] $i = $at; $i -lt $n; $i++) { $b[$i - $gone + 1] = $b[$i] } }
+        $b[$to] = [char]712
+        return $n - $gone + 1
     }
 
-    static [bool] Shares([string] $a, [string] $b) {
-        for ([int] $i = 0; $i -lt $a.Length; $i++) { if ($b.IndexOf($a[$i]) -ge 0) { return $true } }
-        return $false
+    # S and D, the plural and past endings, follow the last sound.
+    static [string] Ending([string] $s, [string] $kind) {
+        [char[]] $b = [char[]]::new($s.Length + 2)
+        for ([int] $i = 0; $i -lt $s.Length; $i++) { $b[$i] = $s[$i] }
+        [int] $n = [StudentWordParts]::Finish($b, $s.Length, $kind -ceq 'S')
+        return [string]::new($b, 0, $n)
     }
+    static [int] Finish([char[]] $b, [int] $n, [bool] $plural) {
+        [bool] $long = $true
+        [bool] $hard = $false
+        if ($n -gt 0) {
+            [char] $last = $b[$n - 1]
+            if ($plural) { $long = 'szʃʒʧʤ'.IndexOf($last) -ge 0; $hard = 'ptkfθ'.IndexOf($last) -ge 0 } else { $long = 'td'.IndexOf($last) -ge 0; $hard = 'pkfθsʃʧ'.IndexOf($last) -ge 0 }
+        }
+        if ($long) { $b[$n] = [char]618; $n++ }
+        [int] $end = 100
+        if ($plural) { $end = 122; if ($hard -and !$long) { $end = 115 } } elseif ($hard -and !$long) { $end = 116 }
+        $b[$n] = [char]$end
+        return $n + 1
+    }
+
+    static [bool] IsOpen([char] $c) { return 'aeiouy'.IndexOf($c) -ge 0 }
+    static [bool] Doubles([char] $c) { return 'bdfgklmnprstvz'.IndexOf($c) -ge 0 }
 
     # One vowel letter and one consonant at the end of a short word: it would have doubled before a vowel.
-    static [bool] WouldDouble([string] $stem) {
-        [int] $n = $stem.Length
-        if ($n -lt 3 -or 'bdfgklmnprstvz'.IndexOf($stem[$n - 1]) -lt 0 -or 'aeiou'.IndexOf($stem[$n - 2]) -lt 0) { return $false }
-        for ([int] $i = 0; $i -lt $n - 2; $i++) { if ('aeiouy'.IndexOf($stem[$i]) -ge 0) { return $false } }
+    [bool] WouldDouble([int] $start, [int] $n) {
+        if ($n -lt 3 -or ![StudentWordParts]::Doubles($this.Spelt[$start + $n - 1]) -or 'aeiou'.IndexOf($this.Spelt[$start + $n - 2]) -lt 0) { return $false }
+        for ([int] $i = 0; $i -lt $n - 2; $i++) { if ([StudentWordParts]::IsOpen($this.Spelt[$start + $i])) { return $false } }
         return $true
     }
 
@@ -4149,170 +4339,315 @@ class StudentWordParts {
     # been worn down to a schwa, and only its letter still says which it was. The vowel that loses the stress keeps a
     # lighter one, or wears down itself when it stands right beside the new one.
     # Before -ian and -ial the vowel is long unless it is an i: Canadian, editorial, but Brazilian.
-    static [string] Pull([string] $s, [string] $letters, [bool] $long) {
+    [int] Pull([char[]] $b, [int] $n, [int] $start, [int] $letters, [bool] $long) {
         # A last m with a beat of its own loses it: algorithm, algorithmic.
-        if ($letters.EndsWith('thm', [System.StringComparison]::Ordinal) -and $s.EndsWith('əm', [System.StringComparison]::Ordinal)) { $s = $s.Substring(0, $s.Length - 2) + 'm' }
+        if ($letters -ge 3 -and $n -ge 2 -and [int]$b[$n - 1] -eq 109 -and [int]$b[$n - 2] -eq 601 -and [int]$this.Spelt[$start + $letters - 1] -eq 109 -and [int]$this.Spelt[$start + $letters - 2] -eq 104 -and [int]$this.Spelt[$start + $letters - 3] -eq 116) { $b[$n - 2] = [char]109; $n-- }
         [int] $old = -1
         [int] $new = -1
         [int] $between = 0
-        for ([int] $i = 0; $i -lt $s.Length; $i++) {
-            if (![StudentWordParts]::IsVowel($s[$i])) { continue }
-            if ($i -gt 0 -and $s[$i - 1] -ceq [char]712) { $old = $i; $between = 0 } else { $between++ }
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            if (![StudentWordParts]::IsVowel($b[$i])) { continue }
+            if ($i -gt 0 -and [int]$b[$i - 1] -eq 712) { $old = $i; $between = 0 } else { $between++ }
             $new = $i
         }
-        if ($new -lt 0) { return $s }
-        [string] $v = $s.Substring($new, 1)
-        [string] $tail = $s.Substring($new + 1)
-        if ('əɪᵻʌ'.Contains($v)) {
-            [int] $at = $letters.Length - 1
-            while ($at -ge 0 -and 'aeiouy'.IndexOf($letters[$at]) -lt 0) { $at-- }
+        if ($new -lt 0) { return $n }
+        [int] $v = [int]$b[$new]
+        if ($v -eq 601 -or $v -eq 618 -or $v -eq 7547 -or $v -eq 652) {
+            [int] $at = $letters - 1
+            while ($at -ge 0 -and ![StudentWordParts]::IsOpen($this.Spelt[$start + $at])) { $at-- }
             if ($at -ge 0) {
-                [char] $c = $letters[$at]
-                [bool] $r = $tail.StartsWith('ɹ', [System.StringComparison]::Ordinal)
-                if ($c -ceq [char]97) { $v = 'æ'; if ($long) { $v = 'A'; if ($r) { $v = 'ɛ' } } }
-                elseif ($c -ceq [char]101) { $v = 'ɛ'; if ($long) { $v = 'i'; if ($r) { $v = 'ɪ' } } }
-                elseif ($c -ceq [char]111) { $v = 'ɑ'; if ($r) { $v = 'ɔ' }; if ($long) { $v = 'O' } }
-                elseif ($c -ceq [char]117) { $v = 'ʌ'; if ($long) { $v = 'u' } }
-                else { $v = 'ɪ' }
+                [int] $c = [int]$this.Spelt[$start + $at]
+                [bool] $r = $new + 1 -lt $n -and [int]$b[$new + 1] -eq 633
+                if ($c -eq 97) { $v = 230; if ($long) { $v = 65; if ($r) { $v = 603 } } }
+                elseif ($c -eq 101) { $v = 603; if ($long) { $v = 105; if ($r) { $v = 618 } } }
+                elseif ($c -eq 111) { $v = 593; if ($r) { $v = 596 }; if ($long) { $v = 79 } }
+                elseif ($c -eq 117) { $v = 652; if ($long) { $v = 117 } }
+                else { $v = 618 }
             }
         }
-        elseif ($tail.Length -gt 0 -and !$long) {
+        elseif ($new + 1 -lt $n -and !$long) {
             # A long vowel goes short: divine, divinity; cone, conic.
-            if ($v -ceq 'I') { $v = 'ɪ' } elseif ($v -ceq 'A') { $v = 'æ' } elseif ($v -ceq 'O') { $v = 'ɑ' } elseif ($v -ceq 'i') { $v = 'ɛ' }
+            if ($v -eq 73) { $v = 618 } elseif ($v -eq 65) { $v = 230 } elseif ($v -eq 79) { $v = 593 } elseif ($v -eq 105) { $v = 603 }
         }
-        [string] $head = $s.Substring(0, $new)
-        if ($head.EndsWith('ˌ', [System.StringComparison]::Ordinal) -or $head.EndsWith('ˈ', [System.StringComparison]::Ordinal)) { $head = $head.Substring(0, $head.Length - 1) }
-        if ($old -ge 0 -and $old -lt $new) {
-            if ($between -gt 1) { $head = $head.Replace('ˈ', 'ˌ') }
-            else {
-                [string] $was = $s.Substring($old, 1)
-                if ('æɑʌɛ'.Contains($was)) { $was = 'ə' }
-                $head = $s.Substring(0, $old - 1) + $was + $head.Substring($old + 1)
+        [bool] $loses = $old -ge 0 -and $old -lt $new
+        [int] $to = 0
+        for ([int] $i = 0; $i -lt $new; $i++) {
+            [int] $c = [int]$b[$i]
+            if ($i -eq $new - 1 -and ($c -eq 712 -or $c -eq 716)) { continue }
+            if ($loses -and $between -gt 1 -and $c -eq 712) { $c = 716 }
+            if ($loses -and $between -le 1) {
+                if ($i -eq $old - 1) { continue }
+                if ($i -eq $old -and ($c -eq 230 -or $c -eq 593 -or $c -eq 652 -or $c -eq 603)) { $c = 601 }
             }
+            $this.Moved[$to] = [char]$c; $to++
         }
-        return $head + 'ˈ' + $v + $tail
+        $this.Moved[$to] = [char]712; $this.Moved[$to + 1] = [char]$v; $to += 2
+        for ([int] $i = $new + 1; $i -lt $n; $i++) { $this.Moved[$to] = $b[$i]; $to++ }
+        [Array]::Copy($this.Moved, $b, $to)
+        return $to
     }
 
-    static [StudentWord] Put([StudentWordPiece] $p, [string] $text, [StudentWord] $inner) {
-        [string] $s = $inner.Sound
-        # A little l between consonants loses its own beat before a vowel: wrestle, wrestling.
-        if (!$p.Before -and $p.Was.Length -eq 0 -and $p.Sound.Length -gt 0 -and $inner.Text.EndsWith('le', [System.StringComparison]::Ordinal) -and $s.Length -gt 3 -and $s.EndsWith('əl', [System.StringComparison]::Ordinal) -and [StudentWordParts]::IsVowel($p.Sound[0])) { $s = $s.Substring(0, $s.Length - 2) + 'l' }
-        if ($p.Cut.Length -gt 0) {
-            if (!$s.EndsWith($p.Cut, [System.StringComparison]::Ordinal)) { return $null }
-            $s = $s.Substring(0, $s.Length - $p.Cut.Length)
+    # The sound of a reading, written at the start of a buffer. Returns its length, or -1 when the sound its piece removes is not there.
+    [int] Say([int] $w, [char[]] $b) {
+        [int] $piece = $this.PieceAt[$w]
+        if ($piece -lt 0 -and $this.SecondAt[$w] -lt 0) {
+            $this.Sequences.CopyTo($this.SoundAt[$w], $b, 0, $this.SoundSpan[$w])
+            return [StudentWordParts]::Alone($b, $this.SoundSpan[$w])
         }
-        if ($p.Stress -ceq 'Take') { $s = $s.Replace('ˈ', 'ˌ') }
-        if ($p.Stress -ceq 'Pull') { $s = [StudentWordParts]::Pull($s, $text.Substring(0, $text.Length - $p.Spelling.Length), $p.Sound.StartsWith('iə', [System.StringComparison]::Ordinal)) }
-        if ($p.Sound -ceq 'S' -or $p.Sound -ceq 'D') { $s = [StudentWordParts]::Ending($s, $p.Sound) }
-        elseif ($p.Before) { $s = $p.Sound + $s }
-        else { $s = $s + $p.Sound }
-        [StudentWord] $w = [StudentWord]::new()
-        $w.Text = $text; $w.Sound = $s; $w.Piece = $p; $w.Inner = $inner; $w.Pieces = $inner.Pieces + 1; $w.Known = [Math]::Min($inner.Known, $text.Length - $p.Spelling.Length)
-        return $w
+        [int] $inner = $this.InnerAt[$w]
+        [int] $n = $this.Say($inner, $b)
+        if ($piece -lt 0) {
+            # Joined: the first keeps the main stress.
+            [int] $more = $this.Say($this.SecondAt[$w], $this.Side)
+            for ([int] $i = 0; $i -lt $more; $i++) { [int] $c = [int]$this.Side[$i]; if ($c -eq 716) { continue }; if ($c -eq 712) { $c = 716 }; $b[$n] = [char]$c; $n++ }
+            return $n
+        }
+        [StudentWordPiece] $p = $this.List[$piece]
+        [string] $sound = $p.Sound
+        # A little l between consonants loses its own beat before a vowel: wrestle, wrestling.
+        if (!$p.Before -and $p.Was.Length -eq 0 -and $sound.Length -gt 0 -and $n -gt 3 -and [int]$b[$n - 1] -eq 108 -and [int]$b[$n - 2] -eq 601 -and [StudentWordParts]::IsVowel($sound[0])) {
+            [int] $end = $this.StartAt[$inner] + $this.LengthAt[$inner]
+            if ($this.LengthAt[$inner] -ge 2 -and [int]$this.Spelt[$end - 1] -eq 101 -and [int]$this.Spelt[$end - 2] -eq 108) { $b[$n - 2] = [char]108; $n-- }
+        }
+        [int] $cut = $p.Cut.Length
+        if ($cut -gt 0) {
+            if ($n -lt $cut) { return -1 }
+            for ([int] $i = 0; $i -lt $cut; $i++) { if ([int]$b[$n - $cut + $i] -ne [int]$p.Cut[$i]) { return -1 } }
+            $n -= $cut
+        }
+        if ($this.PieceStress[$piece] -eq 1) { for ([int] $i = 0; $i -lt $n; $i++) { if ([int]$b[$i] -eq 712) { $b[$i] = [char]716 } } }
+        elseif ($this.PieceStress[$piece] -eq 2) { $n = $this.Pull($b, $n, $this.StartAt[$w], $this.LengthAt[$w] - $p.Spelling.Length, $sound.Length -ge 2 -and [int]$sound[0] -eq 105 -and [int]$sound[1] -eq 601) }
+        if ($sound -ceq 'S') { return [StudentWordParts]::Finish($b, $n, $true) }
+        if ($sound -ceq 'D') { return [StudentWordParts]::Finish($b, $n, $false) }
+        [int] $add = $sound.Length
+        if ($p.Before) { for ([int] $i = $n - 1; $i -ge 0; $i--) { $b[$i + $add] = $b[$i] }; $sound.CopyTo(0, $b, 0, $add) }
+        else { $sound.CopyTo(0, $b, $n, $add) }
+        return $n + $add
+    }
+
+    [bool] Same([int] $a, [int] $b, [int] $n) {
+        if ($a -eq $b) { return $true }
+        for ([int] $i = 0; $i -lt $n; $i++) { if ([int]$this.Spelt[$a + $i] -ne [int]$this.Spelt[$b + $i]) { return $false } }
+        return $true
     }
 
     # The best of two: fewer pieces, then more letters from known words. An equal one with another sound is a rival.
-    static [StudentWord] Better([StudentWord] $a, [StudentWord] $b) {
-        if ([object]::ReferenceEquals($null, $a)) { return $b }
-        if ([object]::ReferenceEquals($null, $b)) { return $a }
-        if ($a.Pieces -ne $b.Pieces) { if ($a.Pieces -lt $b.Pieces) { return $a }; return $b }
+    [int] Better([int] $a, [int] $b) {
+        if ($a -lt 0) { return $b }
+        if ($b -lt 0) { return $a }
+        if ($this.PiecesAt[$a] -ne $this.PiecesAt[$b]) { if ($this.PiecesAt[$a] -lt $this.PiecesAt[$b]) { return $a }; return $b }
         # Two endings on the same word: the longer one is meant. Create, creation is -ation, not -ion.
-        if (![object]::ReferenceEquals($null, $a.Piece) -and ![object]::ReferenceEquals($null, $b.Piece) -and !$a.Piece.Before -and !$b.Piece.Before -and $a.Inner.Text -ceq $b.Inner.Text -and $a.Piece.Spelling.Length -ne $b.Piece.Spelling.Length) {
-            if ($a.Piece.Spelling.Length -gt $b.Piece.Spelling.Length) { return $a }
-            return $b
+        [int] $x = $this.PieceAt[$a]
+        [int] $y = $this.PieceAt[$b]
+        if ($x -ge 0 -and $y -ge 0 -and !$this.List[$x].Before -and !$this.List[$y].Before -and $this.List[$x].Spelling.Length -ne $this.List[$y].Spelling.Length) {
+            [int] $i = $this.InnerAt[$a]
+            [int] $j = $this.InnerAt[$b]
+            if ($this.LengthAt[$i] -eq $this.LengthAt[$j] -and $this.Same($this.StartAt[$i], $this.StartAt[$j], $this.LengthAt[$i])) { if ($this.List[$x].Spelling.Length -gt $this.List[$y].Spelling.Length) { return $a }; return $b }
         }
-        if ($a.Known -ne $b.Known) { if ($a.Known -gt $b.Known) { return $a }; return $b }
-        if ($a.Sound -cne $b.Sound) { $a.Rivals++ }
+        if ($this.KnownAt[$a] -ne $this.KnownAt[$b]) { if ($this.KnownAt[$a] -gt $this.KnownAt[$b]) { return $a }; return $b }
+        [int] $n = $this.Say($a, $this.Mine)
+        [int] $m = $this.Say($b, $this.Against)
+        [bool] $same = $n -eq $m
+        for ([int] $i = 0; $same -and $i -lt $n; $i++) { $same = [int]$this.Mine[$i] -eq [int]$this.Against[$i] }
+        if (!$same) { $this.RivalsAt[$a] += 1 }
         return $a
     }
 
+    # Where letters stand in the dictionary, or -1.
+    [int] Place([int] $start, [int] $n) {
+        if ($n -lt 3 -or $n -gt 16) { return -1 }
+        [int] $low = 0
+        [int] $high = $this.Begins[26]
+        [int] $c = [int]$this.Spelt[$start] - 97
+        if ($c -ge 0 -and $c -lt 26) { $low = $this.Begins[$c]; $high = $this.Begins[$c + 1] } else { $high = $this.Forms.Length -shr 4 }
+        while ($low -lt $high) {
+            [int] $mid = ($low + $high) -shr 1
+            [int] $at = $mid * 16
+            [int] $i = 0
+            while ($i -lt $n -and [int]$this.Spelt[$start + $i] -eq [int]$this.Forms[$at + $i]) { $i++ }
+            [int] $gap = 0
+            if ($i -lt $n) { $gap = [int]$this.Spelt[$start + $i] - [int]$this.Forms[$at + $i] } elseif ($n -lt 16) { $gap = 32 - [int]$this.Forms[$at + $n] }
+            if ($gap -eq 0) { if ($mid -eq $this.Hidden) { return -1 }; return $mid }
+            if ($gap -gt 0) { $low = $mid + 1 } else { $high = $mid }
+        }
+        return -1
+    }
+
     # A known word's reading as the first of the kinds wanted that it has. A word of no known kind answers from five letters.
-    [string] Find([string] $text, [string] $wanted) {
-        if ($text.Length -lt 3) { return '' }
-        [int] $id = $this.Place.Invoke($text)
-        if ($id -lt 0) { return '' }
-        [int] $flags = $this.Kinds.Invoke($id) -band 31
-        for ([int] $i = 0; $i -lt $wanted.Length; $i++) {
-            [int] $kind = [int]$wanted[$i] - 48
-            if (($flags -band (1 -shl $kind)) -eq 0) { continue }
-            [string] $found = $this.Reading.Invoke($id, $kind)
-            if ($found.Length -gt 0) { return $found.Split('|')[0] }
+    # A new reading, or -1.
+    [int] Find([int] $start, [int] $n, [int] $wanted) {
+        [int] $id = $this.Place($start, $n)
+        if ($id -lt 0) { return -1 }
+        # Four hexadecimal digits a word. The kinds are the last five bits.
+        [int] $has = [StudentWordParts]::Hex($this.Flags[$id * 4 + 3]) + 16 * ([StudentWordParts]::Hex($this.Flags[$id * 4 + 2]) -band 1)
+        [int] $other = [int]$this.Roles[$id] - 4096
+        for ([int] $rest = $wanted; $rest -gt 0; $rest = $rest -shr 3) {
+            [int] $kind = ($rest -band 7) - 1
+            if (($has -band (1 -shl $kind)) -eq 0) { continue }
+            [int] $length = $this.Reading($id, $other, $kind)
+            if ($length -ge 0) { return $this.Leaf($start, $n, $length) }
         }
-        if ($flags -eq 0 -and $text.Length -ge 5) { return $this.Reading.Invoke($id, 0).Split('|')[0] }
-        return ''
+        if ($has -eq 0 -and $n -ge 5) { return $this.Leaf($start, $n, $this.Reading($id, $other, 0)) }
+        return -1
+    }
+    # The length of a word's first reading as a kind, left ready for Leaf with its place; -1 when it has none as that kind.
+    [int] $ReadingAt
+    [int] Reading([int] $id, [int] $other, [int] $kind) {
+        [string] $table = $this.Offsets
+        [int] $at = $id * 3
+        if ($other -ne 0) { $table = $this.Alternates; $at = (($other - 1) * 5 + $kind) * 3 }
+        $this.ReadingAt = [int]$table[$at] - 4096 + ([int]$table[$at + 1] - 4096) * 4096
+        [int] $length = [int]$table[$at + 2] - 4096
+        if ($length -eq 0) { return -1 }
+        for ([int] $i = 0; $i -lt $length; $i++) { if ([int]$this.Sequences[$this.ReadingAt + $i] -eq 124) { return $i } }
+        return $length
+    }
+    [int] Leaf([int] $start, [int] $n, [int] $length) {
+        if ($length -le 0) { return -1 }
+        [int] $w = $this.Add($start, $n, -1, -1, -1, 0, $n)
+        $this.SoundAt[$w] = $this.ReadingAt; $this.SoundSpan[$w] = $length
+        return $w
     }
 
-    # A known word as it is, otherwise the best way to build it. Nothing when there is none.
-    [StudentWord] Build([string] $text, [string] $kinds, [int] $depth) {
-        [StudentWord] $best = $null
-        if ($this.Held.TryGetValue($text + $kinds, [ref] $best)) { return $best }
-        [string] $sound = $this.Find($text, $kinds)
-        if ($sound.Length -gt 0) {
-            $best = [StudentWord]::new()
-            $best.Text = $text; $best.Sound = [StudentWordParts]::Lone($sound); $best.Known = $text.Length
-            $this.Held.set_Item($text + $kinds, $best)
-            return $best
-        }
-        if ($depth -ge 5) { return $null }
-        return $this.Compose($text, $kinds, $depth)
+    [int] Add([int] $start, [int] $n, [int] $piece, [int] $inner, [int] $second, [int] $pieces, [int] $known) {
+        if ($this.Count -eq $this.PieceAt.Length) { $this.Room(2 * $this.Count) }
+        [int] $w = $this.Count
+        $this.Count = $w + 1
+        $this.StartAt[$w] = $start; $this.LengthAt[$w] = $n; $this.PieceAt[$w] = $piece; $this.InnerAt[$w] = $inner; $this.SecondAt[$w] = $second; $this.PiecesAt[$w] = $pieces; $this.KnownAt[$w] = $known; $this.RivalsAt[$w] = 0
+        return $w
     }
 
-    # The best way to build a word without looking the whole word up.
-    [StudentWord] Compose([string] $text, [string] $kinds, [int] $depth) {
-        [StudentWord] $best = $null
-        for ([int] $i = 0; $i -lt $this.List.Length; $i++) {
+    # A known word as it is, otherwise the best way to build it, or -1. Depth is part of the question: a word asked for deeper
+    # down has fewer ways to be built.
+    [int] Build([int] $start, [int] $n, [int] $kinds, [int] $depth) {
+        if ($n -lt 2) { return -1 }
+        [int] $key = $kinds * 8 + $depth
+        [int] $hash = $key
+        for ([int] $i = 0; $i -lt $n; $i++) { $hash = ($hash * 31 + [int]$this.Spelt[$start + $i]) -band 0xFFFFFF }
+        $hash = ($hash -bxor ($hash -shr 9)) -band 511
+        [int] $a = $this.Bucket[$hash]
+        while ($a -gt 0) {
+            if ($this.AnswerKey[$a] -eq $key -and $this.AnswerLength[$a] -eq $n -and $this.Same($this.AnswerStart[$a], $start, $n)) { return $this.Answer[$a] }
+            $a = $this.AnswerNext[$a]
+        }
+        [int] $w = $this.Find($start, $n, $kinds)
+        if ($w -lt 0 -and $depth -lt 5) { $w = $this.Assemble($start, $n, $kinds, $depth) }
+        if ($this.Answers + 1 -eq $this.Answer.Length) { $this.AnswerRoom(2 * $this.Answer.Length) }
+        $this.Answers += 1
+        $a = $this.Answers
+        $this.AnswerKey[$a] = $key; $this.AnswerStart[$a] = $start; $this.AnswerLength[$a] = $n; $this.Answer[$a] = $w; $this.AnswerNext[$a] = $this.Bucket[$hash]; $this.Bucket[$hash] = $a
+        return $w
+    }
+
+    # A stem spelled anew: its letters, and the ones the piece took the place of. Returns where it begins.
+    [int] Respell([int] $start, [int] $n, [string] $more) {
+        [int] $at = $this.SpeltEnd
+        if ($at + $n + $more.Length -gt $this.Spelt.Length) { [char[]] $wide = [char[]]::new(2 * $this.Spelt.Length); [Array]::Copy($this.Spelt, $wide, $at); $this.Spelt = $wide }
+        [Array]::Copy($this.Spelt, $start, $this.Spelt, $at, $n)
+        $more.CopyTo(0, $this.Spelt, $at + $n, $more.Length)
+        $this.SpeltEnd = $at + $n + $more.Length
+        return $at
+    }
+
+    [bool] Fits([string] $spelling, [int] $at) {
+        for ([int] $i = 0; $i -lt $spelling.Length; $i++) { if ([int]$this.Spelt[$at + $i] -ne [int]$spelling[$i]) { return $false } }
+        return $true
+    }
+
+    # The best way to build letters without looking them all up as one word, or -1.
+    [int] Assemble([int] $start, [int] $length, [int] $kinds, [int] $depth) {
+        [int] $best = -1
+        [int] $bits = 0
+        for ([int] $rest = $kinds; $rest -gt 0; $rest = $rest -shr 3) { $bits = $bits -bor (1 -shl (($rest -band 7) - 1)) }
+        [int] $before = -1
+        [int] $after = -1
+        [int] $c = [int]$this.Spelt[$start] - 97
+        if ($c -ge 0 -and $c -lt 26) { $before = $this.Firsts[$c] }
+        $c = [int]$this.Spelt[$start + $length - 1] - 97
+        if ($c -ge 0 -and $c -lt 26) { $after = $this.Lasts[$c] }
+        # Pieces are tried in the order of the list, whichever side they go on, because the first of two equals stays.
+        while ($before -ge 0 -or $after -ge 0) {
+            [int] $i = $after
+            if ($after -lt 0 -or ($before -ge 0 -and $before -lt $after)) { $i = $before; $before = $this.PieceNext[$before] } else { $after = $this.PieceNext[$after] }
+            if (($bits -band $this.PieceGives[$i]) -eq 0) { continue }
             [StudentWordPiece] $p = $this.List[$i]
-            [int] $n = $text.Length - $p.Spelling.Length
-            if ($n -lt 2 -or ![StudentWordParts]::Shares($kinds, $p.Gives)) { continue }
+            [int] $n = $length - $p.Spelling.Length
+            if ($n -lt 2) { continue }
             if ($p.Before) {
-                if ($n -ge 3 -and $text.StartsWith($p.Spelling, [System.StringComparison]::Ordinal)) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $text.Substring($p.Spelling.Length), $depth)) }
+                if ($n -ge 3 -and $this.Fits($p.Spelling, $start)) { $best = $this.Better($best, $this.With($i, $start, $length, $start + $p.Spelling.Length, $n, $depth)) }
                 continue
             }
-            if (!$text.EndsWith($p.Spelling, [System.StringComparison]::Ordinal)) { continue }
-            [string] $stem = $text.Substring(0, $n)
-            if ($p.Was.Length -gt 0) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem + $p.Was, $depth)); continue }
-            [char] $last = $stem[$n - 1]
-            [bool] $open = 'aeiouy'.IndexOf($p.Spelling[0]) -ge 0
-            [StudentWord] $silent = $null
-            if ($open -and $last -cne [char]101 -and ($n -lt 3 -or $last -cne $stem[$n - 2])) { $silent = $this.With($p, $text, $stem + 'e', $depth) }
+            if (!$this.Fits($p.Spelling, $start + $n)) { continue }
+            if ($p.Was.Length -gt 0) { [int] $was = $this.Respell($start, $n, $p.Was); $best = $this.Better($best, $this.With($i, $start, $length, $was, $n + $p.Was.Length, $depth)); continue }
+            [char] $last = $this.Spelt[$start + $n - 1]
+            [bool] $twice = $n -ge 3 -and [int]$last -eq [int]$this.Spelt[$start + $n - 2]
+            [bool] $open = [StudentWordParts]::IsOpen($p.Spelling[0])
+            [int] $silent = -1
+            if ($open -and [int]$last -ne 101 -and !$twice) { [int] $e = $this.Respell($start, $n, 'e'); $silent = $this.With($i, $start, $length, $e, $n + 1, $depth) }
             # Hoping is hope; hop would have been hopping. Otherwise the word as it stands comes first.
-            if ([object]::ReferenceEquals($null, $silent) -or ![StudentWordParts]::WouldDouble($stem)) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem, $depth)) }
-            $best = [StudentWordParts]::Better($best, $silent)
-            if ($open) {
-                if ($n -ge 3 -and $last -ceq $stem[$n - 2] -and 'bdfgklmnprstvz'.IndexOf($last) -ge 0) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem.Substring(0, $n - 1), $depth)) }
-            }
-            if ($n -ge 3 -and $last -ceq [char]105 -and $p.Spelling -cne 'ing') { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem.Substring(0, $n - 1) + 'y', $depth)) }
+            if ($silent -lt 0 -or !$this.WouldDouble($start, $n)) { $best = $this.Better($best, $this.With($i, $start, $length, $start, $n, $depth)) }
+            $best = $this.Better($best, $silent)
+            if ($open -and $twice -and [StudentWordParts]::Doubles($last)) { $best = $this.Better($best, $this.With($i, $start, $length, $start, $n - 1, $depth)) }
+            if ($n -ge 3 -and [int]$last -eq 105 -and $p.Spelling -cne 'ing') { [int] $y = $this.Respell($start, $n - 1, 'y'); $best = $this.Better($best, $this.With($i, $start, $length, $y, $n, $depth)) }
         }
-        # Two known words joined. The first keeps the main stress.
+        # Two known words joined: 0, 1 or 2 and then 0 or 1, in that order, as Order writes them.
         if ($depth -lt 3) {
-            for ([int] $at = 3; $at -le $text.Length - 3; $at++) {
-                if ($this.IsPiece($text.Substring(0, $at), $true) -or $this.IsPiece($text.Substring($at), $false)) { continue }
-                if ($this.Find($text.Substring(0, $at), '012').Length -eq 0 -or $this.Find($text.Substring($at), '01').Length -eq 0) { continue }
-                [StudentWord] $w = [StudentWord]::new()
-                $w.Text = $text
-                $w.Inner = $this.Build($text.Substring(0, $at), '012', $depth + 1)
-                $w.Second = $this.Build($text.Substring($at), '01', $depth + 1)
-                $w.Sound = $w.Inner.Sound + $w.Second.Sound.Replace('ˌ', '').Replace('ˈ', 'ˌ')
-                $w.Pieces = 2
-                $w.Known = $text.Length
-                $best = [StudentWordParts]::Better($best, $w)
+            for ([int] $at = 3; $at -le $length - 3; $at++) {
+                if ($at -gt 16 -or $length - $at -gt 16) { continue }
+                [int] $one = $this.Find($start, $at, 209)
+                if ($one -lt 0) { continue }
+                [int] $two = $this.Find($start + $at, $length - $at, 17)
+                if ($two -lt 0 -or $this.IsPiece($start, $at, $true) -or $this.IsPiece($start + $at, $length - $at, $false)) { continue }
+                $best = $this.Better($best, $this.Add($start, $length, -1, $one, $two, 2, $length))
             }
         }
         return $best
     }
 
     # -ability and -less are also words, but not ones to join.
-    [bool] IsPiece([string] $text, [bool] $before) {
-        for ([int] $i = 0; $i -lt $this.List.Length; $i++) { if ($this.List[$i].Before -eq $before -and $this.List[$i].Spelling -ceq $text) { return $true } }
+    [bool] IsPiece([int] $start, [int] $n, [bool] $before) {
+        [int] $i = -1
+        [int] $c = 0
+        if ($before) { $c = [int]$this.Spelt[$start] - 97; if ($c -ge 0 -and $c -lt 26) { $i = $this.Firsts[$c] } }
+        else { $c = [int]$this.Spelt[$start + $n - 1] - 97; if ($c -ge 0 -and $c -lt 26) { $i = $this.Lasts[$c] } }
+        while ($i -ge 0) { if ($this.List[$i].Spelling.Length -eq $n -and $this.Fits($this.List[$i].Spelling, $start)) { return $true }; $i = $this.PieceNext[$i] }
         return $false
     }
 
-    [StudentWord] With([StudentWordPiece] $p, [string] $text, [string] $stem, [int] $depth) {
-        if ($stem.Length -lt 2) { return $null }
-        [StudentWord] $inner = $this.Build($stem, $p.Of, $depth + 1)
-        if ([object]::ReferenceEquals($null, $inner)) { return $null }
-        if (![object]::ReferenceEquals($null, $inner.Piece) -and $inner.Piece.Spelling -ceq $p.Spelling) { return $null }
-        return [StudentWordParts]::Put($p, $text, $inner)
+    # A piece on the best way to build its stem, or -1.
+    [int] With([int] $piece, [int] $start, [int] $length, [int] $stem, [int] $n, [int] $depth) {
+        [int] $inner = $this.Build($stem, $n, $this.PieceOf[$piece], $depth + 1)
+        if ($inner -lt 0) { return -1 }
+        [StudentWordPiece] $p = $this.List[$piece]
+        if ($this.PieceAt[$inner] -ge 0 -and $this.List[$this.PieceAt[$inner]].Spelling -ceq $p.Spelling) { return -1 }
+        [int] $w = $this.Add($start, $length, $piece, $inner, -1, $this.PiecesAt[$inner] + 1, [Math]::Min($this.KnownAt[$inner], $length - $p.Spelling.Length))
+        if ($p.Cut.Length -gt 0 -and $this.Say($w, $this.Mine) -lt 0) { return -1 }
+        return $w
+    }
+
+    # The best way to build a word, given in lower case, without looking the whole word up, with its parts as objects. Nothing
+    # when there is none.
+    [StudentWord] Compose([string] $text, [string] $kinds) {
+        [int] $n = $text.Length
+        if ($n -lt 1 -or $n -gt $this.Longest) { return $null }
+        [Array]::Clear($this.Bucket)
+        $this.Answers = 0; $this.Count = 0; $this.SpeltEnd = $n
+        $text.CopyTo(0, $this.Spelt, 0, $n)
+        [int] $w = $this.Assemble(0, $n, [StudentWordParts]::Order($kinds), 0)
+        if ($w -lt 0) { return $null }
+        return $this.Made($w)
+    }
+
+    [StudentWord] Made([int] $w) {
+        [StudentWord] $made = [StudentWord]::new()
+        $made.Text = [string]::new($this.Spelt, $this.StartAt[$w], $this.LengthAt[$w])
+        [int] $n = $this.Say($w, $this.Mine)
+        $made.Sound = [string]::new($this.Mine, 0, $n)
+        $made.Pieces = $this.PiecesAt[$w]; $made.Known = $this.KnownAt[$w]; $made.Rivals = $this.RivalsAt[$w]
+        if ($this.PieceAt[$w] -ge 0) { $made.Piece = $this.List[$this.PieceAt[$w]] }
+        if ($this.InnerAt[$w] -ge 0) { $made.Inner = $this.Made($this.InnerAt[$w]) }
+        if ($this.SecondAt[$w] -ge 0) { $made.Second = $this.Made($this.SecondAt[$w]) }
+        return $made
     }
 }
 
@@ -4343,7 +4678,7 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
     foreach ($row in $ShortForms) { if ($row -and $row[0] -cne '#') { $f = $row.Split(','); $short.Add($f[0], $f[1]) } }
     $spell = $Lexicon.Assembly.GetType('CorePolish', $true).GetMethod('Spell').CreateDelegate([Func[string, string]])
     $inner = $Frontend.Pronounce; $same = { param($x) ([string]$x).Replace('ˈ', '').Replace('ˌ', '') }; $endings = [regex]"^(?:[A-Za-z]{2,})['\u2019][sS]$|^(?:[B-DF-HJ-NP-TV-Z]{2,5})s$"
-    $made = $Kernel::new((@($Pieces | Where-Object { $_ -and $_[0] -cne '#' }) -join ';'), $Lexicon.GetMethod('Find').CreateDelegate([Func[string, int]]), $Lexicon.GetMethod('Capabilities').CreateDelegate([Func[int, int]]), $Lexicon.GetMethod('Phones').CreateDelegate([Func[int, int, string]]))
+    $made = $Kernel::new((@($Pieces | Where-Object { $_ -and $_[0] -cne '#' }) -join ';'), $Lexicon::Forms(), $Lexicon::Flags(), $Lexicon::Offsets(), $Lexicon::RoleIndexes(), $Lexicon::Alternates(), $Lexicon::Sequences())
     $pronounce = {
         param([string] $Sentence)
         $result = $inner.Invoke($Sentence); $built = [Collections.Generic.List[object]]::new(); $edits = [Collections.Generic.List[object]]::new()
@@ -4392,7 +4727,7 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
                 $spoken = switch ($listed ? $way : 'Letters') { 'Letters' { $spell.Invoke($lower.ToUpperInvariant()) } 'Plural' { $Kernel::Ending($spell.Invoke($lower.Substring(0, $lower.Length - 1).ToUpperInvariant()), 'S') } default { $way } }
             } else {
                 if (!$guessed) { continue }
-                $word = $made.Compose($lower, '01234', 0); $book = ''; $known = $stress.TryGetValue($lower, [ref]$book)
+                $word = $made.Compose($lower, '01234'); $book = ''; $known = $stress.TryGetValue($lower, [ref]$book)
                 $law = 0; if (!$known) { foreach ($n in 5..2) { if ($lower.Length -ge $n + 2 -and ($law = [int]$laws[$lower.Substring($lower.Length - $n)])) { break } } }
                 # With no parts to go by, the learned rules speak in place of the phonemizer's guess, their own stress included. A reading
                 # without a vowel, as of hm, is no reading, and the guess stays.
@@ -5175,11 +5510,16 @@ function Open-StudentPhrases($Frontend, [type] $Lexicon) {
         }
         # "That" is weak when it leads into something (I know that he left) and has its weight when it is the thing itself: with nothing
         # after it, or only the particle of its verb (sort that out). In LibriTTS-R readers stress it 42 % of the time before a mark, 4 % before a subject.
+        # The numbers are listed already, so each change goes in at its place: Edit-StudentPhones takes them in order.
+        # An emphasis mark is a space by now, so spaces alone do not end the reach of that. With such a space before it as well, that is
+        # the word leaned on, and keeps its weight: not that _somebody_, but _that_ somebody.
+        $leads = { param($a, $b) (& $beside $a $b) -or $Sentence.Substring($a.SourceEnd, [Math]::Max(0, $b.SourceStart - $a.SourceEnd)) -cmatch '^ +$' }
         for ($i = 0; $i -lt $tokens.Count; $i++) {
             $t = $tokens[$i]; if ([string]$t.Word -cne 'that' -or [string]$t.Pron -cne 'ðæt') { continue }
-            $j = $i + 1; if ($j -lt $tokens.Count -and (& $beside $t $tokens[$j]) -and ([string]$tokens[$j].Word) -cin 'out', 'up', 'down', 'off', 'away', 'back', 'over', 'aside', 'together') { $j++ }
-            if ($j -lt $tokens.Count -and (& $beside $tokens[$j - 1] $tokens[$j])) { continue }
-            if (([string]$result.KokoroPhones).Substring($t.EmissionStart, 3) -ceq 'ðæt') { $edits.Add(@([int]$t.EmissionStart, 3, 'ðˈæt')); $t.Resolve('ðˈæt'); $t.PronunciationSource = 'Phrase that stands for a thing' }
+            $at = [int]$t.SourceStart; $near = $at -and $Sentence[$at - 1] -ceq [char]32 -and ($at -eq 1 -or $Sentence[$at - 2] -ceq [char]32) ? $beside : $leads
+            $j = $i + 1; if ($j -lt $tokens.Count -and (& $near $t $tokens[$j]) -and ([string]$tokens[$j].Word) -cin 'out', 'up', 'down', 'off', 'away', 'back', 'over', 'aside', 'together') { $j++ }
+            if ($j -lt $tokens.Count -and (& $near $tokens[$j - 1] $tokens[$j])) { continue }
+            if (([string]$result.KokoroPhones).Substring($t.EmissionStart, 3) -ceq 'ðæt') { $n = $edits.Count; while ($n -and $edits[$n - 1][0] -gt $t.EmissionStart) { $n-- }; $edits.Insert($n, @([int]$t.EmissionStart, 3, 'ðˈæt')); $t.Resolve('ðˈæt'); $t.PronunciationSource = 'Phrase that stands for a thing' }
         }
         if ($edits.Count) { Edit-StudentPhones $result $edits }
         $result
@@ -5225,12 +5565,15 @@ class StudentContexts {
     }
     # Gaps[i] is what is written between word i - 1 and word i, with the marks before the first and after the last. A word is final once
     # the marks after the next one, or the end of the phrase that may name a speaker, have been read: six words at most.
-    [int[]] Find([string[]] $words, [string[]] $gaps) {
+    [int[]] Find([string[]] $words, [string[]] $gaps) { return $this.Find($words, $gaps, $false, [string[]]::new(0)) }
+    # Open is whether a quotation was already open before the first word, and before is what was said until then, forty words at most.
+    [int[]] Find([string[]] $words, [string[]] $gaps, [bool] $open, [string[]] $before) {
         [int] $count = $words.Length
         [int[]] $found = [int[]]::new($count)
-        [bool] $inside = $false
+        [bool] $inside = $open
         [bool] $closed = $false
         [System.Collections.Generic.Dictionary[string, int]] $said = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal)
+        for ([int] $b = 0; $b -lt $before.Length; $b++) { if (!$this.Small.Contains($before[$b].Replace([char]0x2019, [char]39).ToLowerInvariant())) { $said[[StudentContexts]::Plain($before[$b])] = $b - $before.Length } }
         for ([int] $i = 0; $i -le $count; $i++) {
             [string] $gap = $gaps[$i]
             [bool] $was = $inside
@@ -5286,14 +5629,14 @@ class StudentContexts {
 }
 
 # The words that need a list: small ones and those that name a speaker. Each line is a kind and its words.
-function Open-StudentContexts([string] $Text) {
+function Open-StudentContexts([string] $Text, [type] $Kind = [StudentContexts]) {
     $lists = @{}; foreach ($line in $Text.Split("`n")) { $line = $line.Trim(); if ($line -and !$line.StartsWith('#')) { $at = $line.IndexOf(':'); $lists[$line.Substring(0, $at)] = $line.Substring($at + 1).Trim().Split(' ') } }
-    [StudentContexts]::new($lists.Small, $lists.Reports)
+    $Kind::new($lists.Small, $lists.Reports)
 }
 # The contexts of what the front end read: its words as they were written, where each one's sounds are, and its types.
-function Find-StudentContexts([StudentContexts] $Contexts, $Read) {
+function Find-StudentContexts($Contexts, $Read, [bool] $Open = $false, [string[]] $Before = [string[]]::new(0)) {
     $spoken = Get-StudentWords $Read
-    [pscustomobject]@{ Words = $spoken.Words; From = $spoken.From; To = $spoken.To; Types = $Contexts.Find($spoken.Words, $spoken.Gaps) }
+    [pscustomobject]@{ Words = $spoken.Words; From = $spoken.From; To = $spoken.To; Types = $Contexts.Find($spoken.Words, $spoken.Gaps, $Open, $Before) }
 }
 # The words of one passage, made once and asked by every rule: what is said between them, and where each lies in the phones. An edit of
 # the phones moves the words but never makes or drops one, so after it only the places are read again.
@@ -5364,6 +5707,77 @@ class StudentSpoken {
         $this.Phones = $now
     }
 }
+# The motion of StudentProsody without how far through the passage a tick is: always as in the middle of a long one, so that the pitch does
+# not know where the text was cut.
+class StudentMotion {
+    static [float[]] Motion([int[]] $durations, [double[]] $factors, [int[]] $rows, [float[]] $weights) {
+        [int] $count = $durations.Length
+        if ($count -lt 2 -or $count -gt 512 -or $factors.Length -ne 23 * $count -or
+            $rows.Length -ne 8 + 85 * $count -or $weights.Length -lt 2 -or $weights.Length % 2 -ne 0) {
+            throw [ArgumentException]::new('Invalid motion coordinates.')
+        }
+        [int[]] $starts = [int[]]::new($count + 1)
+        for ($i = 0; $i -lt $count; $i++) {
+            if ($durations[$i] -lt 1 -or $durations[$i] -gt 50) { throw [ArgumentException]::new('Invalid duration.') }
+            $starts[$i + 1] = $starts[$i] + 2 * $durations[$i]
+        }
+        [int] $ticks = $starts[$count]
+        [int[]] $owner = [int[]]::new($ticks)
+        for ($i = 0; $i -lt $count; $i++) {
+            for ($t = $starts[$i]; $t -lt $starts[$i + 1]; $t++) { $owner[$t] = $i }
+        }
+        [int[]] $lags = @(-16,-8,-4,-2,-1,0,1,2,4,8,16)
+        [float[]] $result = [float[]]::new(2 * $ticks)
+        [double[]] $values = [double[]]::new(8)
+        $values[0] = 1
+        for ($t = 0; $t -lt $ticks; $t++) {
+            $i = $owner[$t]
+            [int] $block = 8 + 85 * $i
+            [double] $phase = 2.0 * (($t - $starts[$i] + 0.5) / (2 * $durations[$i])) - 1.0
+            $values[1] = $phase
+            $values[2] = $phase * $phase
+            $values[3] = [Math]::Log(1.0 + $durations[$i])
+            $values[4] = 0.5
+            $values[5] = 0.0
+            $values[6] = 0.0
+            $values[7] = $t % 2
+            for ($channel = 0; $channel -lt 2; $channel++) {
+                [double] $sum = $weights[$channel]
+                for ($j = 0; $j -lt 8; $j++) {
+                    if ($rows[$j] -ge 0) { $sum += [double]$weights[2 * $rows[$j] + $channel] * $values[$j] }
+                }
+                for ($j = 0; $j -lt 23; $j++) {
+                    [double] $factor = $factors[23 * $i + $j]
+                    [int] $key = $block + 3 * $j
+                    if ($rows[$key] -ge 0) { $sum += [double]$weights[2 * $rows[$key] + $channel] * $factor }
+                    if ($rows[$key + 1] -ge 0) {
+                        $sum += [double]$weights[2 * $rows[$key + 1] + $channel] * ($factor * $phase)
+                    }
+                    if ($rows[$key + 2] -ge 0) {
+                        $sum += [double]$weights[2 * $rows[$key + 2] + $channel] * ($factor * (1.5 * $phase * $phase - 0.5))
+                    }
+                }
+                for ($j = 0; $j -lt 11; $j++) {
+                    [int] $neighbor = $owner[[Math]::Clamp($t + $lags[$j], 0, $ticks - 1)]
+                    [int] $row = $rows[8 + 85 * $neighbor + 69 + $j]
+                    if ($row -ge 0) { $sum += $weights[2 * $row + $channel] }
+                }
+                for ($j = -1; $j -le 1; $j++) {
+                    $neighbor = $i + $j
+                    if ($neighbor -lt 0 -or $neighbor -ge $count) { continue }
+                    $row = $rows[8 + 85 * $neighbor + 81 + $j]
+                    if ($row -ge 0) { $sum += [double]$weights[2 * $row + $channel] * [Math]::Log(1.0 + $durations[$neighbor]) }
+                }
+                $row = $rows[$block + 83]
+                if ($row -ge 0) { $sum += [double]$weights[2 * $row + $channel] * [Math]::Log(1.0 + $t - $starts[$i]) }
+                $row = $rows[$block + 84]
+                if ($row -ge 0) { $sum += [double]$weights[2 * $row + $channel] * [Math]::Log([double]($starts[$i + 1] - $t)) }
+                $result[$channel * $ticks + $t] = [float]$sum
+            }
+        }
+        return $result
+    }
+}
 function Get-StudentWords($Read, [type] $Kind = [StudentSpoken]) {
     $spoken = $Read.Spoken; if (!$spoken) { $spoken = $Kind::new($Read.Tokens, [string]$Read.Written); $Read.PSObject.Properties.Add([psnoteproperty]::new('Spoken', $spoken)) }
     $spoken.Place([string]$Read.KokoroPhones); [pscustomobject]@{ Words = $spoken.Words; Gaps = $spoken.Gaps; From = $spoken.From; To = $spoken.To }
@@ -5401,15 +5815,89 @@ class StudentCommaChoice {
     [int] $Hold           # the word before, in % of its length at a comma; 0 as the choice has it
     [string] ToString() { return "$($this.Choice) after word $($this.Word): $($this.Rule), over $($this.Second) by $($this.Margin)%" }
 }
+# Finds the rule for each comma of a phrase. StudentCommas reads the rules and says what they mean.
+class StudentCommaFinder {
+    [int[]] $Least       # three for each rule: words before, after and so far
+    [int[]] $Most
+    [bool[]] $How
+    [bool[]] $Tail
+    [int[]] $Next        # 0 any word, 1 only and, or, but and their kind, 2 only others
+    [System.Collections.Generic.HashSet[string]] $Joins
+    [System.Collections.Generic.HashSet[string]] $Persons
+    [System.Collections.Generic.HashSet[string]] $Degrees
+    [System.Collections.Generic.HashSet[string]] $Tails
+    [System.Collections.Generic.HashSet[string]] $Verbs
+    [bool] Marked([string] $gap) {
+        for ([int] $i = 0; $i -lt $gap.Length; $i++) {
+            [int] $c = [int]$gap[$i]
+            if ($c -eq 44 -or $c -eq 46 -or $c -eq 59 -or $c -eq 58 -or $c -eq 33 -or $c -eq 63 -or $c -eq 0x2014 -or $c -eq 0x2026) { return $true }
+        }
+        return $false
+    }
+    [bool] Stops([string] $gap) { return $gap.IndexOf([char]46) -ge 0 -or $gap.IndexOf([char]63) -ge 0 -or $gap.IndexOf([char]33) -ge 0 }
+    # A comma with nothing but white space beside it.
+    [bool] Alone([string] $gap) {
+        [int] $seen = 0
+        for ([int] $i = 0; $i -lt $gap.Length; $i++) {
+            if ($gap[$i] -eq [char]44) { $seen++ } elseif (-not [char]::IsWhiteSpace($gap[$i])) { return $false }
+        }
+        return $seen -eq 1
+    }
+    # Whether the words from here up to the next mark say how something was said: irritably; more composedly.
+    [bool] SaysHow([string[]] $words, [int] $from, [int] $comma, [int] $to) {
+        if ($comma - $from -gt 5) { return $false }
+        [bool] $said = $false
+        [bool] $opens = $false
+        for ([int] $k = $from; $k -lt $comma; $k++) {
+            [string] $w = $words[$k].ToLowerInvariant()
+            [bool] $verb = $this.Verbs.Contains($w)
+            if ($verb) { $said = $true }
+            if ($k -lt $from + 2 -and ($verb -or $this.Persons.Contains($w))) { $opens = $true }
+        }
+        if (-not $said -or -not $opens) { return $false }
+        [string] $first = $words[$comma].ToLowerInvariant()
+        if ($first.Length -gt 4 -and $first.EndsWith('ly', [System.StringComparison]::Ordinal)) { return $true }
+        return $this.Degrees.Contains($first) -and $comma + 1 -lt $to -and $words[$comma + 1].Length -gt 4 -and $words[$comma + 1].ToLowerInvariant().EndsWith('ly', [System.StringComparison]::Ordinal)
+    }
+    # By word: the rule for the comma before it, or -1. Gaps[i] is what stands between word i - 1 and word i. Only a comma alone is asked
+    # about: one beside a quotation mark is not.
+    [int[]] Find([string[]] $words, [string[]] $gaps) {
+        [int[]] $found = [int[]]::new($words.Length)
+        [Array]::Fill[int]($found, -1)
+        [int] $phrase = 0
+        [int] $sentence = 0
+        for ([int] $i = 1; $i -lt $words.Length; $i++) {
+            if (-not $this.Marked($gaps[$i])) { continue }
+            if ($this.Alone($gaps[$i])) {
+                [int] $to = $i + 1
+                while ($to -lt $words.Length -and -not $this.Marked($gaps[$to])) { $to++ }
+                [string] $word = $words[$i].ToLowerInvariant()
+                [int] $links = 2
+                if ($this.Joins.Contains($word)) { $links = 1 }
+                [bool] $manner = $this.SaysHow($words, $phrase, $i, $to)
+                [bool] $adds = ($to -eq $words.Length -or $this.Stops($gaps[$to])) -and $this.Tails.Contains($word)
+                for ([int] $r = 0; $r -lt $this.Next.Length; $r++) {
+                    if (($this.How[$r] -and -not $manner) -or ($this.Tail[$r] -and -not $adds) -or ($this.Next[$r] -ne 0 -and $this.Next[$r] -ne $links)) { continue }
+                    if ($i - $phrase -lt $this.Least[3 * $r] -or $i - $phrase -gt $this.Most[3 * $r]) { continue }
+                    if ($to - $i -lt $this.Least[3 * $r + 1] -or $to - $i -gt $this.Most[3 * $r + 1]) { continue }
+                    if ($i - $sentence -lt $this.Least[3 * $r + 2] -or $i - $sentence -gt $this.Most[3 * $r + 2]) { continue }
+                    $found[$i] = $r
+                    break
+                }
+            }
+            $phrase = $i
+            if ($this.Stops($gaps[$i])) { $sentence = $i }
+        }
+        return $found
+    }
+}
 class StudentCommas {
     [StudentCommaRule[]] $Rules
     [string] $Digest
-    [StudentContexts] $Words
+    [object] $Words           # a StudentContexts
     static [System.Collections.Generic.HashSet[string]] Set([string] $words) { return [System.Collections.Generic.HashSet[string]]::new([string[]]$words.Split(' '), [System.StringComparer]::Ordinal) }
-    [System.Collections.Generic.HashSet[string]] $Joins = [StudentCommas]::Set('and or nor but yet so')
-    [System.Collections.Generic.HashSet[string]] $Persons = [StudentCommas]::Set('he she i they we you it')
-    [System.Collections.Generic.HashSet[string]] $Degrees = [StudentCommas]::Set('more most very rather quite so too somewhat almost half')
-    StudentCommas([string] $text, [string] $digest, [StudentContexts] $words) {
+    [object] $Finder          # a StudentCommaFinder, by Settle
+    StudentCommas([string] $text, [string] $digest, [object] $words) {
         $this.Digest = $digest; $this.Words = $words; $found = [System.Collections.Generic.List[StudentCommaRule]]::new()
         foreach ($line in $text.Split([char]10)) {
             $part = $line.Trim().Split(' | '); if ($part.Length -lt 7 -or $line.StartsWith('#')) { continue }
@@ -5423,34 +5911,18 @@ class StudentCommas {
         }
         $this.Rules = $found.ToArray()
     }
-    static [string[]] $Tails = 'where when one two three four five six seven eight nine ten eleven twelve fifteen twenty thirty forty fifty hundred'.Split(' ')
-    static [bool] Marked([string] $gap) { return $gap.IndexOfAny([char[]]',.;:!?') -ge 0 -or $gap.IndexOf([char]0x2014) -ge 0 -or $gap.IndexOf([char]0x2026) -ge 0 }
-    # Whether the words from here up to the next mark say how something was said: irritably; more composedly.
-    [bool] SaysHow([string[]] $words, [int] $from, [int] $comma, [int] $to) {
-        if ($comma - $from -gt 5) { return $false }; $said = $false; $opens = $false
-        for ($k = $from; $k -lt $comma; $k++) { $w = $words[$k].ToLowerInvariant(); $verb = $this.Words.Verbs.Contains($w); if ($verb) { $said = $true }; if ($k -lt $from + 2 -and ($verb -or $this.Persons.Contains($w))) { $opens = $true } }
-        if (!$said -or !$opens) { return $false }
-        $first = $words[$comma].ToLowerInvariant(); if ($first.Length -gt 4 -and $first.EndsWith('ly')) { return $true }
-        return $this.Degrees.Contains($first) -and $comma + 1 -lt $to -and $words[$comma + 1].Length -gt 4 -and $words[$comma + 1].ToLowerInvariant().EndsWith('ly')
+    [void] Settle([type] $type) {
+        $f = $type::new(); $f.Joins = [StudentCommas]::Set('and or nor but yet so'); $f.Persons = [StudentCommas]::Set('he she i they we you it'); $f.Degrees = [StudentCommas]::Set('more most very rather quite so too somewhat almost half')
+        $f.Tails = [StudentCommas]::Set('where when one two three four five six seven eight nine ten eleven twelve fifteen twenty thirty forty fifty hundred'); $f.Verbs = $this.Words.Verbs
+        $f.Least = [int[]]$this.Rules.ForEach({ $_.Least }); $f.Most = [int[]]$this.Rules.ForEach({ $_.Most }); $f.How = [bool[]]$this.Rules.ForEach({ $_.How }); $f.Tail = [bool[]]$this.Rules.ForEach({ $_.Tail }); $f.Next = [int[]]$this.Rules.ForEach({ !$_.Next ? 0 : $_.Not ? 2 : 1 }); $this.Finder = $f
     }
-    # Gaps[i] is what stands between word i - 1 and word i. Only a comma alone is asked about: one beside a quotation mark is not.
     [StudentCommaChoice[]] Decide([string[]] $words, [string[]] $gaps) {
-        $made = [System.Collections.Generic.List[StudentCommaChoice]]::new(); $phrase = 0; $sentence = 0
-        for ($i = 1; $i -lt $words.Length; $i++) {
-            if (![StudentCommas]::Marked($gaps[$i])) { continue }
-            if ($gaps[$i].Trim() -ceq ',') {
-                $to = $i + 1; while ($to -lt $words.Length -and ![StudentCommas]::Marked($gaps[$to])) { $to++ }
-                $facts = [int[]](($i - $phrase), ($to - $i), ($i - $sentence)); $links = $this.Joins.Contains($words[$i].ToLowerInvariant()); $how = $this.SaysHow($words, $phrase, $i, $to); $tail = ($to -eq $words.Length -or $gaps[$to].IndexOfAny([char[]]'.?!') -ge 0) -and [Array]::IndexOf([StudentCommas]::Tails, $words[$i].ToLowerInvariant()) -ge 0
-                foreach ($rule in $this.Rules) {
-                    $fits = (!$rule.How -or $how) -and (!$rule.Tail -or $tail) -and (!$rule.Next -or $links -ne $rule.Not)
-                    for ($f = 0; $f -lt 3 -and $fits; $f++) { $fits = $facts[$f] -ge $rule.Least[$f] -and $facts[$f] -le $rule.Most[$f] }
-                    if (!$fits) { continue }
-                    $c = [StudentCommaChoice]::new(); $c.Word = $i - 1; $c.Rest = $rule.Rest; $c.Rule = $rule.Id; $c.Rules = $this.Digest; $names = [string[]](($rule.Join ? 'Ignore' : 'Lean'), 'Touch', 'Breathe'); $took = $rule.Rest -le 40 ? 0 : $rule.Rest -lt 150 ? 1 : 2
-                    $c.Choice = $names[$took]; $other = -1; for ($n = 0; $n -lt 3; $n++) { if ($n -ne $took -and ($other -lt 0 -or $rule.Shares[$n] -gt $rule.Shares[$other])) { $other = $n } }
-                    $c.Second = $names[$other]; $c.Margin = $rule.Shares[$took] - $rule.Shares[$other]; $made.Add($c); break
-                }
-            }
-            $phrase = $i; if ($gaps[$i].IndexOfAny([char[]]'.!?') -ge 0) { $sentence = $i }
+        $made = [System.Collections.Generic.List[StudentCommaChoice]]::new(); $found = $this.Finder.Find($words, $gaps)
+        for ($i = 1; $i -lt $found.Length; $i++) {
+            if ($found[$i] -lt 0) { continue }; $rule = $this.Rules[$found[$i]]
+            $c = [StudentCommaChoice]::new(); $c.Word = $i - 1; $c.Rest = $rule.Rest; $c.Rule = $rule.Id; $c.Rules = $this.Digest; $names = [string[]](($rule.Join ? 'Ignore' : 'Lean'), 'Touch', 'Breathe'); $took = $rule.Rest -le 40 ? 0 : $rule.Rest -lt 150 ? 1 : 2
+            $c.Choice = $names[$took]; $other = -1; for ($n = 0; $n -lt 3; $n++) { if ($n -ne $took -and ($other -lt 0 -or $rule.Shares[$n] -gt $rule.Shares[$other])) { $other = $n } }
+            $c.Second = $names[$other]; $c.Margin = $rule.Shares[$took] - $rule.Shares[$other]; $made.Add($c)
         }
         return $made.ToArray()
     }
@@ -5464,9 +5936,7 @@ class StudentTurn {
     [string] $Slot            # the word that governs it: to, about, saw
     [string] $Verb
     [string] $Who
-    [string] ToString() { return "$($this.Verb) $($this.Slot) $($this.Who)" }
 }
-# A verb, who does it and to whom, as last said.
 class StudentFrame {
     [int] $At
     [string] $Verb
@@ -5475,122 +5945,283 @@ class StudentFrame {
     [string] $Before          # who did it the time before
 }
 class StudentTurns {
-    static [string[]] $Joining = 'or but so when about after again against although around because before behind beside between during into like near over since than then though through too toward towards under until upon while without'.Split(' ')
-    static [string[]] $People = @('me', 'him', 'her', 'you', 'us', 'them')
     [System.Collections.Generic.HashSet[string]] $Small
-    [System.Collections.Generic.List[StudentTurn]] $Said = [System.Collections.Generic.List[StudentTurn]]::new()
-    [int] $Count
-    # Forms of one verb: gave and given are give.
-    static [string[]] $Forms = 'be is am are was were been being|give gives gave given|say says said|tell tells told|go goes went gone|take takes took taken|see sees saw seen|know knows knew known|think thinks thought|come comes came|make makes made|get gets got gotten|find finds found|leave leaves left|bring brings brought|buy buys bought|write writes wrote written|speak speaks spoke spoken|hear hears heard|hold holds held|keep keeps kept|lose loses lost|meet meets met|pay pays paid|send sends sent|sell sells sold|show shows showed shown|teach teaches taught|win wins won|break breaks broke broken|choose chooses chose chosen|drive drives drove driven|eat eats ate eaten|fall falls fell fallen|feel feels felt|fight fights fought|forget forgets forgot forgotten|forgive forgives forgave forgiven|grow grows grew grown|hide hides hid hidden|lead leads led|lend lends lent|mean means meant|ride rides rode ridden|run runs ran|sing sings sang sung|sit sits sat|sleep sleeps slept|spend spends spent|stand stands stood|steal steals stole stolen|strike strikes struck|swear swears swore sworn|throw throws threw thrown|understand understands understood|wear wears wore worn|catch catches caught|draw draws drew drawn|build builds built|begin begins began begun|drink drinks drank drunk'.Split('|')
-    static [string[]] $Doers = 'i me|he him|she her|we us|they them|you you'.Split('|')
-    static [string[]] $Helping = "is was were are be been being am had has have having do does did will would shall should can could may might must not never always just really don't didn't won't can't couldn't wouldn't haven't hadn't doesn't isn't wasn't".Split(' ')
-    [System.Collections.Generic.Dictionary[string, string]] $Base = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
-    [System.Collections.Generic.Dictionary[string, string]] $Person = [System.Collections.Generic.Dictionary[string, string]]::new([System.StringComparer]::Ordinal)
-    [System.Collections.Generic.Dictionary[string, int]] $Heard = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal)
-    [System.Collections.Generic.List[StudentFrame]] $Frames = [System.Collections.Generic.List[StudentFrame]]::new()
-    [System.Collections.Generic.List[StudentTurn]] $Things = [System.Collections.Generic.List[StudentTurn]]::new()
-    [int] $Place
+    [System.Collections.Generic.Dictionary[string, string]] $Base      # give for gave and given
+    [System.Collections.Generic.Dictionary[string, string]] $Person    # i for me
+    [string[]] $Joining
+    [string[]] $People
+    [string[]] $Helping
+    [string[]] $Which
     [System.Func[string, int]] $Kind    # what a word can be: 1 a thing, 2 a doing. Without it only persons are seen.
-    [object] $Reading                   # draws which of the fair choices is taken. Without it the most usual one.
-    StudentTurns([StudentContexts] $words) {
-        $this.Small = $words.Small; foreach ($line in [StudentTurns]::Forms) { $all = $line.Split(' '); foreach ($w in $all) { $this.Base[$w] = $all[0] } }
-        foreach ($line in [StudentTurns]::Doers) { $two = $line.Split(' '); $this.Person[$two[0]] = $two[0]; $this.Person[$two[1]] = $two[0] }
+    [bool] $Drawn                       # whether a reading draws which of the fair choices is taken, by Seed and Sentence. Without it the most usual one.
+    [long] $Seed
+    [int] $Sentence
+    [System.Collections.Generic.List[StudentTurn]] $Said = [System.Collections.Generic.List[StudentTurn]]::new()
+    [System.Collections.Generic.List[StudentTurn]] $Things = [System.Collections.Generic.List[StudentTurn]]::new()
+    [System.Collections.Generic.List[StudentFrame]] $Frames = [System.Collections.Generic.List[StudentFrame]]::new()
+    [System.Collections.Generic.Dictionary[string, int]] $Heard = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal)
+    [int] $Count
+    [int] $Place
+    # Why Contrast leaned on each word, for Get-StudentTurnReason: 1 changed places with First, 2 asked under a condition, 3 First, Second and
+    # Third were there before, 4 First did Second before.
+    [int[]] $Cause
+    [string[]] $First
+    [string[]] $Second
+    [string[]] $Third
+    StudentTurns([System.Collections.Generic.HashSet[string]] $small, [System.Collections.Generic.Dictionary[string, string]] $base, [System.Collections.Generic.Dictionary[string, string]] $person,
+        [string[]] $joining, [string[]] $people, [string[]] $helping, [string[]] $which, [System.Func[string, int]] $kind) {
+        $this.Small = $small; $this.Base = $base; $this.Person = $person
+        $this.Joining = $joining; $this.People = $people; $this.Helping = $helping; $this.Which = $which; $this.Kind = $kind
     }
-    [string] Root([string] $w) { [string] $root = $null; if ($this.Base.TryGetValue($w, [ref]$root)) { return $root }; return [StudentTurns]::Stem($w) }
-    [bool] CanBe([string] $w) { if ($this.Small.Contains($w) -or $this.Person.ContainsKey($w) -or $w.Length -lt 2) { return $false }; $can = $this.Kind.Invoke($w); return ($can -band 1) -ne 0 -or $can -eq 0 }
+    [bool] Among([string[]] $list, [string] $w) {
+        for ([int] $i = 0; $i -lt $list.Length; $i++) { if ([string]::Equals($list[$i], $w, [System.StringComparison]::Ordinal)) { return $true } }
+        return $false
+    }
+    [bool] Same([string] $a, [string] $b) { return [string]::Equals($a, $b, [System.StringComparison]::Ordinal) }
+    [bool] Blank([string] $gap) {
+        for ([int] $i = 0; $i -lt $gap.Length; $i++) { if (-not [char]::IsWhiteSpace($gap[$i])) { return $false } }
+        return $true
+    }
+    [bool] Stops([string] $gap) { return $gap.IndexOf([char]46) -ge 0 -or $gap.IndexOf([char]63) -ge 0 -or $gap.IndexOf([char]33) -ge 0 }
+    [string] Stem([string] $w) {
+        if ($w.Length -gt 5 -and $w.EndsWith('ing', [System.StringComparison]::Ordinal)) { return $w.Substring(0, $w.Length - 3) }
+        if ($w.Length -gt 4 -and $w.EndsWith('ed', [System.StringComparison]::Ordinal)) { return $w.Substring(0, $w.Length - 2) }
+        if ($w.Length -gt 3 -and $w.EndsWith('s', [System.StringComparison]::Ordinal)) { return $w.Substring(0, $w.Length - 1) }
+        return $w
+    }
+    [string] Root([string] $w) {
+        [string] $root = ''
+        if ($this.Base.TryGetValue($w, [ref] $root)) { return $root }
+        return $this.Stem($w)
+    }
+    [bool] CanBe([string] $w) {
+        if ($w.Length -lt 2 -or $this.Small.Contains($w) -or $this.Person.ContainsKey($w)) { return $false }
+        [int] $can = $this.Kind.Invoke($w)
+        return ($can -band 1) -ne 0 -or $can -eq 0
+    }
+    [bool] Ends([string] $x) {
+        return $this.Among($this.Which, $x) -or $this.Small.Contains($x) -or $this.Among($this.Joining, $x) -or $this.Base.ContainsKey($x) -or $this.Kind.Invoke($x) -eq 2
+    }
+    [string[]] Plain([string[]] $words) {
+        [string[]] $plain = [string[]]::new($words.Length)
+        for ([int] $i = 0; $i -lt $words.Length; $i++) { $plain[$i] = $words[$i].Replace([char]0x2019, [char]39).ToLowerInvariant() }
+        return $plain
+    }
+    # Who does what is said at i, or nothing.
+    [string] Doer([string] $word, [string] $w, [bool] $begins) {
+        [string] $doer = $w
+        [int] $cut = $w.IndexOf([char]39)
+        if ($cut -ge 0) { $doer = $w.Substring(0, $cut) }
+        if ($this.Among($this.People, $doer) -and -not $this.Same($doer, 'you')) { return '' }
+        [string] $named = ''
+        if ($this.Person.TryGetValue($doer, [ref] $named)) { return $named }
+        if (-not $begins -and [char]::IsUpper($word[0]) -and $this.CanBe($w)) { return $w }
+        return ''
+    }
+    [string] Whom([string[]] $words, [string[]] $plain, [string[]] $gaps, [int] $to) {
+        if ($to -ge $words.Length -or -not $this.Blank($gaps[$to])) { return '' }
+        if ($this.Among($this.People, $plain[$to])) {
+            if (-not $this.Same($plain[$to], 'her') -or $to + 1 -eq $words.Length -or -not $this.Blank($gaps[$to + 1]) -or $this.Small.Contains($plain[$to + 1])) { return $this.Person[$plain[$to]] }
+        }
+        if ([char]::IsUpper($words[$to][0]) -and $this.CanBe($plain[$to])) { return $plain[$to] }
+        return ''
+    }
     # What else is leaned on: a name, a thing, a number or a day that is new where the same verb just had another, and two persons who
-    # changed places. By word: how far over the sentence the pitch goes, or 0. Why says what it was.
-    [double[]] Contrast([string[]] $words, [string[]] $gaps, [string[]] $why) {
-        $over = [double[]]::new($words.Length); if (!$this.Kind) { return $over }
-        $first = 0; $plain = [string[]]::new($words.Length); for ($i = 0; $i -lt $words.Length; $i++) { $plain[$i] = $words[$i].Replace([char]0x2019, [char]39).ToLowerInvariant() }
-        for ($i = 0; $i -lt $words.Length; $i++) {
-            $now = $this.Place + $i; if ($gaps[$i].IndexOfAny([char[]]'.?!') -ge 0) { $first = $i }; $w = $plain[$i]
-            # Who does it to whom.
-            $doer = $w.Contains([char]39) ? $w.Substring(0, $w.IndexOf([char]39)) : $w; $who = [StudentTurns]::People -ccontains $doer -and $doer -cne 'you' ? '' : $this.Person.ContainsKey($doer) ? $this.Person[$doer] : [char]::IsUpper($words[$i][0]) -and $i -gt $first -and $this.CanBe($w) ? $w : ''
-            if ($who) {
-                $j = $i + 1; while ($j -lt $words.Length -and $j -lt $i + 4 -and !$gaps[$j].Trim() -and [Array]::IndexOf([StudentTurns]::Helping, $plain[$j]) -ge 0) { $j++ }
-                if ($j -lt $words.Length -and !$gaps[$j].Trim() -and !$this.Small.Contains($plain[$j]) -and $plain[$j].Length -gt 2 -and (($this.Kind.Invoke($plain[$j]) -bor $this.Kind.Invoke($this.Root($plain[$j]))) -band 2 -or $this.Base.ContainsKey($plain[$j]))) {
-                    $frame = [StudentFrame]::new(); $frame.At = $now; $frame.Verb = $this.Root($plain[$j]); $frame.Who = $who; $to = $j + 1
-                    if ($to -lt $words.Length -and !$gaps[$to].Trim()) { if ([StudentTurns]::People -ccontains $plain[$to] -and ($plain[$to] -cne 'her' -or $to + 1 -eq $words.Length -or $gaps[$to + 1].Trim() -or $this.Small.Contains($plain[$to + 1]))) { $frame.Whom = $this.Person[$plain[$to]] } elseif ([char]::IsUpper($words[$to][0]) -and $this.CanBe($plain[$to])) { $frame.Whom = $plain[$to] } }
-                    [StudentFrame] $last = $null; foreach ($old in $this.Frames) { if ($now - $old.At -le 30 -and $old.Verb -ceq $frame.Verb) { $last = $old } }
-                    if ($last) {
-                        $frame.Before = $last.Who
-                        if ($frame.Whom -and $last.Who -ceq $frame.Whom -and $last.Whom -ceq $frame.Who) {
-                            # Readers who lean: on who 20, on whom 18, on both 14.
-                            $draw = $this.Reading ? $this.Reading.Draw($i, 11) : 0.0; if ($draw -lt 0.38 -or $draw -ge 0.73) { $over[$i] = 1.3; $why[$i] = "changed places with $($frame.Whom)" }; if ($draw -ge 0.38) { $over[$to] = 1.3; $why[$to] = "changed places with $($frame.Who)" }
-                        }
-                    }
-                    $this.Frames.Add($frame); if ($this.Frames.Count -gt 40) { $this.Frames.RemoveAt(0) }
-                }
-            }
+    # changed places. By word: how far over the sentence the pitch goes, or 0. Cause says what it was.
+    [double[]] Contrast([string[]] $words, [string[]] $gaps) {
+        [int] $many = $words.Length
+        [double[]] $over = [double[]]::new($many)
+        $this.Cause = [int[]]::new($many)
+        $this.First = [string[]]::new($many)
+        $this.Second = [string[]]::new($many)
+        $this.Third = [string[]]::new($many)
+        if ($null -eq $this.Kind) { return $over }
+        [string[]] $plain = $this.Plain($words)
+        [int] $begin = 0
+        for ([int] $i = 0; $i -lt $many; $i++) {
+            [int] $now = $this.Place + $i
+            if ($this.Stops($gaps[$i])) { $begin = $i }
+            [string] $w = $plain[$i]
+            [string] $who = $this.Doer($words[$i], $w, $i -le $begin)
+            if ($who.Length -gt 0) { $this.Do($words, $plain, $gaps, $i, $now, $who, $over) }
             # A question after its condition: if it is late, HOW do I get home?
-            if ($i -gt $first + 2 -and $gaps[$i].Trim() -and $plain[$first] -cin 'if', 'when', 'unless', 'since' -and $i + 1 -lt $words.Length -and $plain[$i] -cin 'how', 'what', 'why', 'where', 'who' -and [Array]::IndexOf([StudentTurns]::Helping, $plain[$i + 1]) -ge 0) {
-                $z = $i + 1; while ($z -lt $words.Length -and $gaps[$z].IndexOfAny([char[]]'.?!') -lt 0) { $z++ }; if ($gaps[$z].Contains('?')) { $over[$i] = 1.3; $why[$i] = 'asked under a condition' }
+            if ($i -gt $begin + 2 -and $i + 1 -lt $many -and -not $this.Blank($gaps[$i])) {
+                [string] $if = $plain[$begin]
+                if (($this.Same($if, 'if') -or $this.Same($if, 'when') -or $this.Same($if, 'unless') -or $this.Same($if, 'since')) -and
+                    ($this.Same($w, 'how') -or $this.Same($w, 'what') -or $this.Same($w, 'why') -or $this.Same($w, 'where') -or $this.Same($w, 'who')) -and $this.Among($this.Helping, $plain[$i + 1])) {
+                    [int] $z = $i + 1
+                    while ($z -lt $many -and -not $this.Stops($gaps[$z])) { $z++ }
+                    if ($gaps[$z].IndexOf([char]63) -ge 0) { $over[$i] = 1.3; $this.Cause[$i] = 2 }
+                }
             }
             # What it is done to, at the end of a phrase.
-            if (($i + 1 -eq $words.Length -or $gaps[$i + 1].Trim()) -and $i -gt $first -and $this.CanBe($w)) {
-                $j = $i - 1; $which = [StudentBreaths]::Which; $stop = { param($x) [Array]::IndexOf($which, $x) -ge 0 -or $this.Small.Contains($x) -or [Array]::IndexOf([StudentTurns]::Joining, $x) -ge 0 -or $this.Base.ContainsKey($x) -or $this.Kind.Invoke($x) -eq 2 }
-                while ($j -ge $first -and $j -gt $i - 4 -and !$gaps[$j + 1].Trim() -and !(& $stop $plain[$j])) { $j-- }
-                if ($j -ge $first -and !$gaps[$j + 1].Trim() -and [Array]::IndexOf([StudentBreaths]::Which, $plain[$j]) -ge 0) { $j-- }
-                if ($j -ge $first -and $j -gt $i - 5 -and !$gaps[$j + 1].Trim() -and $plain[$j] -cnotin 'and', 'or', 'but') {
-                    $new = [StudentTurn]::new(); $new.At = $now; $new.Who = $w; $new.Slot = $this.Root($plain[$j]); $new.Verb = $new.Slot
-                    if ($this.Small.Contains($plain[$j])) { $new.Verb = ''; for ($k = $j - 1; $k -ge $first; $k--) { if ($plain[$k].Length -gt 3 -and !$this.Small.Contains($plain[$k]) -and [Array]::IndexOf([StudentTurns]::Joining, $plain[$k]) -lt 0) { $new.Verb = $this.Root($plain[$k]); break } } }
-                    [StudentTurn] $was = $null; foreach ($old in $this.Things) { if ($now - $old.At -le 30 -and $old.Slot -ceq $new.Slot) { $was = $old } }
-                    $lately = $this.Heard.ContainsKey($w) -and $now - $this.Heard[$w] -le 30
-                    if ($was -and $was.Who -cne $w -and $new.Verb -and $was.Verb -ceq $new.Verb -and !$lately) {
-                        # When who does it changed too, readers who lean do so on the last word 47, on who 7, on both 8.
-                        $doing = $this.Frames.Count ? $this.Frames[$this.Frames.Count - 1] : $null; $also = $doing -and $doing.At -ge $this.Place + $first -and $doing.Verb -ceq $new.Verb -and $doing.Before -and $doing.Before -cne $doing.Who
-                        $draw = $also -and $this.Reading ? $this.Reading.Draw($i, 12) : 0.0; $at = $also ? $doing.At - $this.Place : -1
-                        if ($draw -lt 0.76 -or $draw -ge 0.87) { $over[$i] = 1.25; $why[$i] = $was.ToString() }; if ($draw -ge 0.76 -and $at -ge 0) { $over[$at] = 1.3; $why[$at] = "$($doing.Before) $($doing.Verb)" }
-                    }
-                    $this.Things.Add($new); if ($this.Things.Count -gt 60) { $this.Things.RemoveAt(0) }
-                }
-            }
+            if ($i -gt $begin -and ($i + 1 -eq $many -or -not $this.Blank($gaps[$i + 1])) -and $this.CanBe($w)) { $this.Close($plain, $gaps, $i, $begin, $now, $over) }
             $this.Heard[$w] = $now
         }
-        $this.Place += $words.Length
+        $this.Place = $this.Place + $many
         # How hard is free to vary: a tenth of the way either side.
-        if ($this.Reading) { for ($i = 0; $i -lt $over.Length; $i++) { if ($over[$i]) { $over[$i] = $this.Reading.Between($over[$i] - 0.08, $over[$i] + 0.08, $i, 13, 'leaned on') } } }
+        if ($this.Drawn) {
+            for ([int] $i = 0; $i -lt $many; $i++) {
+                if ($over[$i] -ne 0.0) {
+                    [double] $low = $over[$i] - 0.08
+                    [double] $high = $over[$i] + 0.08
+                    $over[$i] = $low * [Math]::Pow($high / $low, [StudentCurves]::Draw($this.Seed, $this.Sentence, $i, 13))
+                }
+            }
+        }
         return $over
     }
-    static [string] Stem([string] $w) {
-        if ($w.Length -gt 5 -and $w.EndsWith('ing')) { return $w.Substring(0, $w.Length - 3) }; if ($w.Length -gt 4 -and $w.EndsWith('ed')) { return $w.Substring(0, $w.Length - 2) }
-        if ($w.Length -gt 3 -and $w.EndsWith('s')) { return $w.Substring(0, $w.Length - 1) }; return $w
+    # Who does it to whom.
+    [void] Do([string[]] $words, [string[]] $plain, [string[]] $gaps, [int] $i, [int] $now, [string] $who, [double[]] $over) {
+        [int] $j = $i + 1
+        while ($j -lt $words.Length -and $j -lt $i + 4 -and $this.Blank($gaps[$j]) -and $this.Among($this.Helping, $plain[$j])) { $j++ }
+        if ($j -ge $words.Length -or $plain[$j].Length -le 2 -or -not $this.Blank($gaps[$j]) -or $this.Small.Contains($plain[$j])) { return }
+        [string] $root = $this.Root($plain[$j])
+        if (-not $this.Base.ContainsKey($plain[$j]) -and (($this.Kind.Invoke($plain[$j]) -bor $this.Kind.Invoke($root)) -band 2) -eq 0) { return }
+        [int] $to = $j + 1
+        [StudentFrame] $frame = [StudentFrame]::new()
+        $frame.At = $now
+        $frame.Verb = $root
+        $frame.Who = $who
+        $frame.Whom = $this.Whom($words, $plain, $gaps, $to)
+        $frame.Before = ''
+        for ([int] $k = $this.Frames.Count - 1; $k -ge 0; $k--) {
+            [StudentFrame] $last = $this.Frames[$k]
+            if ($now - $last.At -gt 30 -or -not $this.Same($last.Verb, $root)) { continue }
+            $frame.Before = $last.Who
+            if ($frame.Whom.Length -gt 0 -and $this.Same($last.Who, $frame.Whom) -and $this.Same($last.Whom, $who)) {
+                # Readers who lean: on who 20, on whom 18, on both 14.
+                [double] $draw = 0.0
+                if ($this.Drawn) { $draw = [StudentCurves]::Draw($this.Seed, $this.Sentence, $i, 11) }
+                if ($draw -lt 0.38 -or $draw -ge 0.73) { $over[$i] = 1.3; $this.Cause[$i] = 1; $this.First[$i] = $frame.Whom }
+                if ($draw -ge 0.38) { $over[$to] = 1.3; $this.Cause[$to] = 1; $this.First[$to] = $who }
+            }
+            break
+        }
+        $this.Frames.Add($frame)
+        if ($this.Frames.Count -gt 40) { $this.Frames.RemoveAt(0) }
+    }
+    [void] Close([string[]] $plain, [string[]] $gaps, [int] $i, [int] $begin, [int] $now, [double[]] $over) {
+        [int] $j = $i - 1
+        while ($j -ge $begin -and $j -gt $i - 4 -and $this.Blank($gaps[$j + 1]) -and -not $this.Ends($plain[$j])) { $j-- }
+        if ($j -ge $begin -and $this.Blank($gaps[$j + 1]) -and $this.Among($this.Which, $plain[$j])) { $j-- }
+        if ($j -lt $begin -or $j -le $i - 5 -or -not $this.Blank($gaps[$j + 1])) { return }
+        [string] $slot = $plain[$j]
+        if ($this.Same($slot, 'and') -or $this.Same($slot, 'or') -or $this.Same($slot, 'but')) { return }
+        [string] $w = $plain[$i]
+        [StudentTurn] $new = [StudentTurn]::new()
+        $new.At = $now
+        $new.Who = $w
+        $new.Slot = $this.Root($slot)
+        $new.Verb = $new.Slot
+        if ($this.Small.Contains($slot)) {
+            [int] $verb = $this.Governs($plain, $j - 1, $begin)
+            $new.Verb = ''
+            if ($verb -ge 0) { $new.Verb = $this.Root($plain[$verb]) }
+        }
+        [int] $since = 0
+        [bool] $lately = $false
+        if ($this.Heard.TryGetValue($w, [ref] $since)) { $lately = $now - $since -le 30 }
+        for ([int] $k = $this.Things.Count - 1; $k -ge 0; $k--) {
+            [StudentTurn] $was = $this.Things[$k]
+            if ($now - $was.At -gt 30 -or -not $this.Same($was.Slot, $new.Slot)) { continue }
+            if (-not $lately -and $new.Verb.Length -gt 0 -and -not $this.Same($was.Who, $w) -and $this.Same($was.Verb, $new.Verb)) {
+                # When who does it changed too, readers who lean do so on the last word 47, on who 7, on both 8.
+                [int] $at = -1
+                [double] $draw = 0.0
+                if ($this.Frames.Count -gt 0) {
+                    [StudentFrame] $doing = $this.Frames[$this.Frames.Count - 1]
+                    if ($doing.At -ge $this.Place + $begin -and $doing.Before.Length -gt 0 -and $this.Same($doing.Verb, $new.Verb) -and -not $this.Same($doing.Before, $doing.Who)) {
+                        $at = $doing.At - $this.Place
+                        if ($this.Drawn) { $draw = [StudentCurves]::Draw($this.Seed, $this.Sentence, $i, 12) }
+                    }
+                }
+                if ($draw -lt 0.76 -or $draw -ge 0.87) { $over[$i] = 1.25; $this.Cause[$i] = 3; $this.First[$i] = $was.Verb; $this.Second[$i] = $was.Slot; $this.Third[$i] = $was.Who }
+                if ($draw -ge 0.76 -and $at -ge 0) {
+                    [StudentFrame] $one = $this.Frames[$this.Frames.Count - 1]
+                    $over[$at] = 1.3; $this.Cause[$at] = 4; $this.First[$at] = $one.Before; $this.Second[$at] = $one.Verb
+                }
+            }
+            break
+        }
+        $this.Things.Add($new)
+        if ($this.Things.Count -gt 60) { $this.Things.RemoveAt(0) }
+    }
+    # The nearest word before that can say what happens, or -1.
+    [int] Governs([string[]] $plain, [int] $from, [int] $begin) {
+        for ([int] $k = $from; $k -ge $begin; $k--) { if ($plain[$k].Length -gt 3 -and -not $this.Small.Contains($plain[$k]) -and -not $this.Among($this.Joining, $plain[$k])) { return $k } }
+        return -1
     }
     # The words that name someone new where another was. Null for the others, or what the place held before. It remembers 30 words.
     [StudentTurn[]] Find([string[]] $words, [string[]] $gaps) {
-        $found = [StudentTurn[]]::new($words.Length); $first = 0
-        $plain = [string[]]::new($words.Length); for ($i = 0; $i -lt $words.Length; $i++) { $plain[$i] = $words[$i].Replace([char]0x2019, [char]39).ToLowerInvariant() }
-        for ($i = 0; $i -lt $words.Length; $i++) {
-            $this.Count++; if ($gaps[$i].IndexOfAny([char[]]'.?!') -ge 0) { $first = $i }
-            if ($i -eq $first -or $gaps[$i].Trim() -or [Array]::IndexOf([StudentTurns]::People, $plain[$i]) -lt 0) { continue }
-            $marked = $gaps[$i + 1].Trim().Length -gt 0 -or $i + 1 -eq $words.Length
+        [int] $many = $words.Length
+        [StudentTurn[]] $found = [StudentTurn[]]::new($many)
+        [string[]] $plain = $this.Plain($words)
+        [int] $begin = 0
+        for ([int] $i = 0; $i -lt $many; $i++) {
+            $this.Count = $this.Count + 1
+            if ($this.Stops($gaps[$i])) { $begin = $i }
+            if ($i -eq $begin -or -not $this.Among($this.People, $plain[$i]) -or -not $this.Blank($gaps[$i])) { continue }
+            [bool] $marked = $i + 1 -eq $many -or -not $this.Blank($gaps[$i + 1])
             # Her with a word it owns after it is not a person in that place.
-            if ($plain[$i] -ceq 'her' -and !$marked -and !$this.Small.Contains($plain[$i + 1]) -and [Array]::IndexOf([StudentTurns]::Joining, $plain[$i + 1]) -lt 0) { continue }
-            $now = [StudentTurn]::new(); $now.At = $this.Count; $now.Who = $plain[$i]; $now.Slot = [StudentTurns]::Stem($plain[$i - 1]); $now.Verb = $now.Slot
-            if ($now.Slot.Length -lt 5 -or $this.Small.Contains($now.Slot)) { $now.Verb = ''; for ($k = $i - 2; $k -ge $first; $k--) { if ($plain[$k].Length -gt 3 -and !$this.Small.Contains($plain[$k]) -and [Array]::IndexOf([StudentTurns]::Joining, $plain[$k]) -lt 0) { $now.Verb = [StudentTurns]::Stem($plain[$k]); break } } }
-            [StudentTurn] $last = $null; $elsewhere = $false
-            foreach ($old in $this.Said) { if ($now.At - $old.At -gt 30) { continue }; if ($old.Slot -ceq $now.Slot) { $last = $old } elseif ($old.Who -ceq $now.Who) { $elsewhere = $true } }
-            if ($marked -and $last -and $last.Who -cne $now.Who -and ($elsewhere -or ($now.Verb -and $last.Verb -ceq $now.Verb))) { $found[$i] = $last }
-            $this.Said.Add($now); if ($this.Said.Count -gt 60) { $this.Said.RemoveAt(0) }
+            if (-not $marked -and $this.Same($plain[$i], 'her') -and -not $this.Small.Contains($plain[$i + 1]) -and -not $this.Among($this.Joining, $plain[$i + 1])) { continue }
+            [StudentTurn] $now = [StudentTurn]::new()
+            $now.At = $this.Count
+            $now.Who = $plain[$i]
+            $now.Slot = $this.Stem($plain[$i - 1])
+            $now.Verb = $now.Slot
+            if ($now.Slot.Length -lt 5 -or $this.Small.Contains($now.Slot)) {
+                [int] $verb = $this.Governs($plain, $i - 2, $begin)
+                $now.Verb = ''
+                if ($verb -ge 0) { $now.Verb = $this.Stem($plain[$verb]) }
+            }
+            [int] $last = -1
+            [bool] $elsewhere = $false
+            for ([int] $k = 0; $k -lt $this.Said.Count; $k++) {
+                [StudentTurn] $old = $this.Said[$k]
+                if ($now.At - $old.At -gt 30) { continue }
+                if ($this.Same($old.Slot, $now.Slot)) { $last = $k } elseif ($this.Same($old.Who, $now.Who)) { $elsewhere = $true }
+            }
+            if ($marked -and $last -ge 0) {
+                [StudentTurn] $was = $this.Said[$last]
+                if (-not $this.Same($was.Who, $now.Who) -and ($elsewhere -or ($now.Verb.Length -gt 0 -and $this.Same($was.Verb, $now.Verb)))) { $found[$i] = $was }
+            }
+            $this.Said.Add($now)
+            if ($this.Said.Count -gt 60) { $this.Said.RemoveAt(0) }
         }
         return $found
     }
 }
 # A word without a stress, said as one that has it.
 function Get-StudentFullSound([string] $Sound, [string] $Word) { @{ them = 'ðˈɛm'; us = 'ˈʌs' }[$Word.ToLowerInvariant()] ?? ([regex]::new('[AIOWYaeiouæɑɔəɛɜɪʊʌ]').Replace($Sound.Replace([string][char]0x2CC, ''), { param($m) 'ˈ' + $m.Value }, 1)) }
+
+# The word lists StudentTurns asks, made once.
+function Open-StudentTurnLists {
+    # Forms of one verb: gave and given are give.
+    $base = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal); $person = [Collections.Generic.Dictionary[string, string]]::new([StringComparer]::Ordinal)
+    foreach ($line in 'be is am are was were been being|give gives gave given|say says said|tell tells told|go goes went gone|take takes took taken|see sees saw seen|know knows knew known|think thinks thought|come comes came|make makes made|get gets got gotten|find finds found|leave leaves left|bring brings brought|buy buys bought|write writes wrote written|speak speaks spoke spoken|hear hears heard|hold holds held|keep keeps kept|lose loses lost|meet meets met|pay pays paid|send sends sent|sell sells sold|show shows showed shown|teach teaches taught|win wins won|break breaks broke broken|choose chooses chose chosen|drive drives drove driven|eat eats ate eaten|fall falls fell fallen|feel feels felt|fight fights fought|forget forgets forgot forgotten|forgive forgives forgave forgiven|grow grows grew grown|hide hides hid hidden|lead leads led|lend lends lent|mean means meant|ride rides rode ridden|run runs ran|sing sings sang sung|sit sits sat|sleep sleeps slept|spend spends spent|stand stands stood|steal steals stole stolen|strike strikes struck|swear swears swore sworn|throw throws threw thrown|understand understands understood|wear wears wore worn|catch catches caught|draw draws drew drawn|build builds built|begin begins began begun|drink drinks drank drunk'.Split('|')) { $all = $line.Split(' '); foreach ($w in $all) { $base[$w] = $all[0] } }
+    foreach ($line in 'i me|he him|she her|we us|they them|you you'.Split('|')) { $two = $line.Split(' '); $person[$two[0]] = $two[0]; $person[$two[1]] = $two[0] }
+    @{ Base = $base; Person = $person; People = [string[]]@('me', 'him', 'her', 'you', 'us', 'them')
+        Joining = 'or but so when about after again against although around because before behind beside between during into like near over since than then though through too toward towards under until upon while without'.Split(' ')
+        Helping = "is was were are be been being am had has have having do does did will would shall should can could may might must not never always just really don't didn't won't can't couldn't wouldn't haven't hadn't doesn't isn't wasn't".Split(' ') }
+}
+# What StudentTurns.Contrast leaned on word i for, in words.
+function Get-StudentTurnReason($Turns, [int] $At) {
+    switch ($Turns.Cause[$At]) { 1 { "changed places with $($Turns.First[$At])" } 2 { 'asked under a condition' } 3 { "$($Turns.First[$At]) $($Turns.Second[$At]) $($Turns.Third[$At])" } 4 { "$($Turns.First[$At]) $($Turns.Second[$At])" } }
+}
 # The person leaned on gets the stress of a full word. Returns the words it was given to.
-function Read-StudentTurns([StudentTurns] $Turns, $Read) {
+function Read-StudentTurns($Turns, $Read, $Reading = $null) {
     $spoken = Get-StudentWords $Read; if (!$spoken.Words.Length) { return }; $found = $Turns.Find($spoken.Words, $spoken.Gaps); $edits = [Collections.Generic.List[object]]::new(); $phones = [string]$Read.KokoroPhones
-    $why = [string[]]::new($spoken.Words.Length); $over = $Turns.Contrast($spoken.Words, $spoken.Gaps, $why)
+    if ($Reading) { $Turns.Drawn = $true; $Turns.Seed = $Reading.Seed; $Turns.Sentence = $Reading.Sentence }; $over = $Turns.Contrast($spoken.Words, $spoken.Gaps)
+    if ($Reading) { for ($i = 0; $i -lt $over.Length; $i++) { if ($over[$i]) { $Reading.Notes.Add(('{0}.{1} {2} x{3:n2}' -f $Reading.Sentence, $i, 'leaned on', $over[$i])) } } }
     for ($i = 0; $i -lt $found.Length; $i++) {
-        if (!$found[$i] -and !$over[$i]) { continue }; [pscustomobject]@{ Word = $i; Over = $found[$i] ? 1.32 : $over[$i]; Least = $why[$i] -ceq 'asked under a condition' ? 10 : 7 }; $was = $phones.Substring($spoken.From[$i], $spoken.To[$i] - $spoken.From[$i] + 1)
+        if (!$found[$i] -and !$over[$i]) { continue }; [pscustomobject]@{ Word = $i; Over = $found[$i] ? 1.32 : $over[$i]; Least = $Turns.Cause[$i] -eq 2 ? 10 : 7 }; $was = $phones.Substring($spoken.From[$i], $spoken.To[$i] - $spoken.From[$i] + 1)
         $full = $was.Contains([char]0x2C8) ? $was : (Get-StudentFullSound $was $spoken.Words[$i])
         # The word before a person gives way: to ME, not TO me.
         $slot = $i -and $found[$i] ? $phones.Substring($spoken.From[$i - 1], $spoken.To[$i - 1] - $spoken.From[$i - 1] + 1) : ''; $weak = $slot.Length -le 4 -and $slot.Contains([char]0x2C8) -and $Turns.Small.Contains($spoken.Words[$i - 1].ToLowerInvariant()) ? ($slot -ceq 'tˈu' ? 'tə' : $slot.Replace('ˈ', '')) : ''
         if ($weak) { $edits.Add(@($spoken.From[$i - 1], $slot.Length, $weak)); foreach ($t in $Read.Tokens) { if ($t.Pron -and $t.EmissionStart -eq $spoken.From[$i - 1]) { $t.Resolve($weak); $t.PronunciationSource = 'Gives way to the word after it' } } }
         if ($full -cne $was) { $edits.Add(@($spoken.From[$i], $was.Length, $full)) }
-        foreach ($t in $Read.Tokens) { if ($t.Pron -and $t.EmissionStart -eq $spoken.From[$i]) { if ($full -cne $was) { $t.Resolve($full) }; $t.PronunciationSource = "Leaned on, was $($found[$i] ? $found[$i] : $why[$i])" } }
+        foreach ($t in $Read.Tokens) { if ($t.Pron -and $t.EmissionStart -eq $spoken.From[$i]) { if ($full -cne $was) { $t.Resolve($full) }; $t.PronunciationSource = "Leaned on, was $($found[$i] ? "$($found[$i].Verb) $($found[$i].Slot) $($found[$i].Who)" : (Get-StudentTurnReason $Turns $i))" } }
     }
     if ($edits.Count) { Edit-StudentPhones $Read $edits }
 }
@@ -5700,7 +6331,7 @@ class StudentWordIds {
     [System.Collections.Generic.HashSet[string]] $Lights = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
     [System.Collections.Generic.List[int]] $Roots = [System.Collections.Generic.List[int]]::new()
     [System.Collections.Generic.List[int]] $Bits = [System.Collections.Generic.List[int]]::new()
-    [StudentTurns] $Turning
+    [object] $Turning                        # a StudentTurns, compiled or not
     # The bearing of a word on whom it happens to, and its number in the table where two words have one together.
     [System.Collections.Generic.List[int]] $Bears = [System.Collections.Generic.List[int]]::new()
     [System.Collections.Generic.List[int]] $Under = [System.Collections.Generic.List[int]]::new()
@@ -5717,7 +6348,7 @@ class StudentWordIds {
         if (![StudentWordIds]::ShapeOf) { $of = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal); for ([int] $k = 0; $k -lt 12; $k++) { foreach ($x in [StudentWordIds]::ShapeWords[$k].Split([char]32)) { if ($x) { $of[$x] = $k + 1 } } }; [StudentWordIds]::ShapeOf = $of }
         [int] $is = 0; if ([StudentWordIds]::ShapeOf.TryGetValue($w, [ref]$is)) { return $is }; if ($w.EndsWith("'s", [System.StringComparison]::Ordinal)) { return 8 }; return 0
     }
-    StudentWordIds([StudentTurns] $turns) {
+    StudentWordIds([object] $turns) {
         $this.Turning = $turns; foreach ($w in [StudentWordIds]::Light.Split([char]32)) { $null = $this.Lights.Add($w) }
         foreach ($line in [StudentWordIds]::Lists) { $w = $line.Split([char]32); [int] $bit = [int][StudentWordIs]$w[0]; for ([int] $i = 1; $i -lt $w.Length; $i++) { [int] $had = 0; $null = $this.Listed.TryGetValue($w[$i], [ref]$had); $this.Listed[$w[$i]] = $had -bor $bit } }
     }
@@ -5729,7 +6360,7 @@ class StudentWordIds {
     }
     hidden [int] Learn([string] $w) {
         [int] $id = $this.Roots.Count; $this.Seen[$w] = $id; $this.Roots.Add($id); $this.Bits.Add(0); $this.Bears.Add(0); $this.Under.Add(0); $this.Deeds.Add(-1); $this.Shapes.Add($this.ShapeFor($w)); [int] $is = 0; $null = $this.Listed.TryGetValue($w, [ref]$is); $t = $this.Turning
-        [bool] $small = $t.Small.Contains($w); [bool] $person = $t.Person.ContainsKey($w); [bool] $helps = [Array]::IndexOf([StudentTurns]::Helping, $w) -ge 0; [bool] $form = $t.Base.ContainsKey($w)
+        [bool] $small = $t.Small.Contains($w); [bool] $person = $t.Person.ContainsKey($w); [bool] $helps = [Array]::IndexOf($t.Helping, $w) -ge 0; [bool] $form = $t.Base.ContainsKey($w)
         if ($person) { $is = $is -bor 2 }; if ($helps) { $is = $is -bor 4 }; if ($form) { $is = $is -bor 32 }; if ($w.EndsWith("n't", [System.StringComparison]::Ordinal)) { $is = $is -bor 4194304 -bor 131072 }
         if ($w.EndsWith('er', [System.StringComparison]::Ordinal)) { $is = $is -bor 33554432 }; if ($w.EndsWith('ly', [System.StringComparison]::Ordinal)) { $is = $is -bor 67108864 }
         [int] $kind = $t.Kind ? $t.Kind.Invoke($w) : 0; [string] $root = $w
@@ -5761,7 +6392,7 @@ class StudentRelations {
     # The words of this stretch.
     [int[]] $WordId; [int[]] $RootId; [int[]] $Bits; [int[]] $Between
     [bool[]] $Pressed; [bool[]] $Lean; [StudentRelation[]] $Made
-    StudentRelations([StudentTurns] $turns) { $this.Ids = [StudentWordIds]::new($turns) }
+    StudentRelations([object] $turns) { $this.Ids = [StudentWordIds]::new($turns) }
 
     static [int] Read([string] $gap) {
         [int] $is = 0; [int] $many = 0; [int] $quotes = 0
@@ -6108,9 +6739,6 @@ class StudentReading {
     [double] Between([double] $low, [double] $high, [int] $word, [int] $kind, [string] $note) {
         $value = $low * [Math]::Pow($high / $low, $this.Draw($word, $kind)); $this.Notes.Add(('{0}.{1} {2} x{3:n2}' -f $this.Sentence, $word, $note, $value)); return $value
     }
-    static [double] Air([int] $since) {
-        if ($since -le 2) { return 0.78 }; if ($since -le 4) { return 0.9 }; if ($since -le 6) { return 1.02 }; if ($since -le 9) { return 1.08 }; if ($since -le 16) { return 1.11 }; return 1.15
-    }
     [double] Pace() {
         $this.Drift = 0.85 * $this.Drift + 0.028 * ($this.Draw(0, 1) * 2 - 1); $pace = [Math]::Exp([Math]::Max(-0.06, [Math]::Min(0.06, $this.Drift + 0.02 * ($this.Draw(0, 2) * 2 - 1))))
         $this.Notes.Add(('{0}.0 pace x{1:n3}' -f $this.Sentence, $pace)); return $pace
@@ -6119,9 +6747,149 @@ class StudentReading {
 # Readers also breathe where nothing is written: "the gas | you need", "a theory | that". Which place it is depends on the word that
 # follows and on how much is said on each side, and a long run needs more than one. The numbers are in student/breath-rules.txt. A run
 # that needs a breath always gets it at its best place, and the choice keeps how many readers would do the same.
+# What a word can be, from the lexicon: 1 a thing, 2 a doing, 4 how it is. A word asked before is remembered.
+class StudentKinds {
+    [System.Func[string, int]] $Find
+    [System.Func[int, int]] $Capable
+    [System.Collections.Generic.Dictionary[string, int]] $Known = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal)
+    StudentKinds([System.Func[string, int]] $find, [System.Func[int, int]] $capable) { $this.Find = $find; $this.Capable = $capable }
+    [int] Of([string] $word) {
+        [int] $can = 0
+        if ($this.Known.TryGetValue($word, [ref] $can)) { return $can }
+        [string] $bare = $word
+        if ($word.EndsWith("'s", [System.StringComparison]::Ordinal)) { $bare = $word.Substring(0, $word.Length - 2) }
+        [int] $id = $this.Find.Invoke($bare)
+        if ($id -ge 0) { $can = $this.Capable.Invoke($id) -band 7 } else { $can = 0 }
+        if ($this.Known.Count -ge 4096) { $this.Known.Clear() }
+        $this.Known[$word] = $can
+        return $can
+    }
+}
+# The points of StudentBreaths, place by place: the part that is asked again for every run a breath divides.
+class StudentBreathing {
+    [double] $Start
+    [double] $Little
+    [double] $Pair
+    [double] $Bound
+    [double[]] $Before
+    [double[]] $After
+    [double[]] $Adds
+    [int[][]] $Asks
+    [string[][]] $Wants
+    [string[]] $Being
+    [string[]] $Which
+    [System.Collections.Generic.Dictionary[string, double]] $Next
+    [System.Collections.Generic.Dictionary[string, double]] $Last
+    [System.Collections.Generic.HashSet[string]] $Small
+    [System.Func[string, int]] $Kind
+    [int] Can([string] $w) {
+        if ($w.EndsWith("'s", [System.StringComparison]::Ordinal)) { return $this.Kind.Invoke($w.Substring(0, $w.Length - 2)) }
+        return $this.Kind.Invoke($w)
+    }
+    [bool] Is([string] $a, [string] $b) { return [string]::Equals($a, $b, [System.StringComparison]::Ordinal) }
+    [bool] Among([string[]] $list, [string] $w) {
+        for ([int] $i = 0; $i -lt $list.Length; $i++) { if ($this.Is($list[$i], $w)) { return $true } }
+        return $false
+    }
+    [bool] Does([string] $w) { return $this.Among($this.Being, $w) -or $this.Can($w) -eq 2 -or ($w.Length -gt 4 -and $w.EndsWith('ed', [System.StringComparison]::Ordinal)) }
+    [bool] IsThing([string] $w) {
+        if ($this.Small.Contains($w) -or $this.Among($this.Which, $w) -or $this.Does($w)) { return $false }
+        [int] $can = $this.Can($w)
+        return ($can -band 1) -ne 0 -or $can -eq 0
+    }
+    # Whether the and before word i joins one thing to one other, and not two things that are said: then it is one phrase.
+    [bool] Pairs([string[]] $plain, [int] $from, [int] $i, [int] $to) {
+        if (-not ($this.Is($plain[$i], 'and') -or $this.Is($plain[$i], 'or'))) { return $false }
+        if ($i - 1 -lt $from) { return $false }
+        if (-not $this.IsThing($plain[$i - 1])) { return $false }
+        [int] $j = $i + 1
+        if ($j -lt $to -and $this.Among($this.Which, $plain[$j])) { $j++ }
+        if ($j -lt $to -and -not $this.IsThing($plain[$j]) -and -not $this.Small.Contains($plain[$j]) -and ($this.Can($plain[$j]) -band 4) -ne 0) { $j++ }
+        if ($j -ge $to) { return $false }
+        if (-not $this.IsThing($plain[$j])) { return $false }
+        if ($j + 1 -lt $to -and $this.IsThing($plain[$j + 1]) -and ($this.Can($plain[$j + 1]) -band 6) -eq 0) { $j++ }
+        if ($j + 1 -ge $to) { return $true }
+        if ($this.Does($plain[$j + 1])) { return $false }
+        return -not (($this.Can($plain[$j + 1]) -band 2) -ne 0 -and -not $this.Small.Contains($plain[$j + 1]))
+    }
+    # Whether a distinction it found holds before word i of a run. mark is what is written after the run.
+    [bool] Holds([int] $found, [string[]] $plain, [int] $from, [int] $i, [string] $mark) {
+        [int[]] $tried = $this.Asks[$found]
+        [string[]] $want = $this.Wants[$found]
+        for ([int] $t = 0; $t -lt $tried.Length; $t++) {
+            [string] $value = $want[$t]
+            [int] $fact = $tried[$t]
+            [bool] $ok = $false
+            if ($fact -eq 0) { $ok = $this.Is($plain[$i], $value) }
+            elseif ($fact -eq 1) { if ($i - 2 -ge $from) { $ok = $this.Is($plain[$i - 2], $value) } }
+            elseif ($fact -eq 2) { $ok = $plain[$i - 1].Length -gt $value.Length + 1 -and $plain[$i - 1].EndsWith($value, [System.StringComparison]::Ordinal) }
+            elseif ($fact -eq 3) { $ok = $this.Is($mark, $value) }
+            else {
+                [int] $far = [int]::Parse($value, [System.Globalization.CultureInfo]::InvariantCulture)
+                for ([int] $k = 1; $k -le $far -and $k -le $i; $k++) { if ($this.Is($plain[$i - $k], $plain[$i])) { $ok = $true } }
+            }
+            if (-not $ok) { return $false }
+        }
+        return $true
+    }
+    # The odds, 0 to 1, that a reader breathes before word i of a run.
+    [double] Odds([string[]] $plain, [int] $from, [int] $i, [int] $to, [string] $mark) {
+        [double] $points = $this.Start + $this.Before[[Math]::Min($i - $from, $this.Before.Length) - 1] + $this.After[[Math]::Min($to - $i, $this.After.Length) - 1]
+        [double] $more = 0.0
+        [string] $w = $plain[$i]
+        if ($this.Next.TryGetValue($w, [ref] $more)) { $points = $points + $more }
+        if ($this.Small.Contains($plain[$i - 1])) { $points = $points + $this.Little }
+        if ($this.Last.TryGetValue($plain[$i - 1], [ref] $more)) { $points = $points + $more }
+        for ([int] $d = 0; $d -lt $this.Adds.Length; $d++) { if ($this.Holds($d, $plain, $from, $i, $mark)) { $points = $points + $this.Adds[$d] } }
+        if ($i + 2 -eq $to -and $this.Is($w, 'or')) {
+            [string] $n = $plain[$i + 1]
+            if ($this.Is($n, 'something') -or $this.Is($n, 'anything') -or $this.Is($n, 'whatever') -or $this.Is($n, 'so')) { $points = $points - 3.0 }
+        }
+        if ([object]::ReferenceEquals($this.Kind, $null)) { return 1.0 / (1.0 + [Math]::Exp(-$points)) }
+        if ($this.Pair -ne 0.0 -and $this.Pairs($plain, $from, $i, $to)) { $points = $points + $this.Pair }
+        if ($this.Bound -ne 0.0 -and $i + 1 -lt $to -and $this.Is($w, 'that')) { if ($this.IsThing($plain[$i - 1]) -and $this.Does($plain[$i + 1])) { $points = $points + $this.Bound } }
+        return 1.0 / (1.0 + [Math]::Exp(-$points))
+    }
+    # What the length since the last rest makes of the odds.
+    static [double] Air([int] $since) {
+        if ($since -le 2) { return 0.78 }
+        if ($since -le 4) { return 0.9 }
+        if ($since -le 6) { return 1.02 }
+        if ($since -le 9) { return 1.08 }
+        if ($since -le 16) { return 1.11 }
+        return 1.15
+    }
+    # The odds at every place of a run, by words from its first. In the first number, which has no place, their sum; after the last,
+    # the best place. since is how many words before the run the last rest was, or less than 0 when that does not count.
+    [double[]] Every([string[]] $plain, [int] $from, [int] $to, [string] $mark, [int] $since) {
+        [double[]] $each = [double[]]::new($to - $from + 1)
+        [double] $sum = 0.0
+        [double] $best = -1.0
+        [int] $place = 0
+        for ([int] $i = $from + 1; $i -lt $to; $i++) {
+            [double] $odds = $this.Odds($plain, $from, $i, $to, $mark)
+            if ($since -ge 0) { $odds = $odds * [StudentBreathing]::Air($since + $i - $from) }
+            $each[$i - $from] = $odds
+            $sum = $sum + $odds
+            if ($odds -gt $best) { $best = $odds; $place = $i }
+        }
+        $each[0] = $sum
+        $each[$to - $from] = $place
+        return $each
+    }
+    # The places of a run with at least so much, in order.
+    static [int[]] Good([double[]] $each, [int] $from, [double] $least) {
+        [int] $n = 0
+        for ([int] $i = 1; $i -lt $each.Length - 1; $i++) { if ($each[$i] -ge $least) { $n++ } }
+        [int[]] $good = [int[]]::new($n)
+        $n = 0
+        for ([int] $i = 1; $i -lt $each.Length - 1; $i++) { if ($each[$i] -ge $least) { $good[$n] = $from + $i; $n++ } }
+        return $good
+    }
+}
 class StudentBreaths {
     [string] $Digest
-    [StudentContexts] $Words
+    [object] $Words           # a StudentContexts
     [double] $Start
     [double] $Little
     [double] $Enough
@@ -6142,8 +6910,7 @@ class StudentBreaths {
     [int] $Long = 99
     [double] $Pair            # points before the and of two things: Carroll and her parents
     [double] $Bound           # points before a that which says which one: a way that seemed
-    [System.Func[string, int]] $Kind    # what a word can be: 1 a thing, 2 a doing, 4 how it is. Without it no pair is seen.
-    StudentBreaths([string] $text, [string] $digest, [StudentContexts] $words) {
+    StudentBreaths([string] $text, [string] $digest, [object] $words) {
         $this.Digest = $digest; $this.Words = $words; $point = [cultureinfo]::InvariantCulture
         foreach ($line in $text.Split([char]10)) {
             if (!$line -or $line.StartsWith('#')) { continue }; $part = $line.Trim().Split(' | '); $numbers = [double[]]@(foreach ($n in $part[1].Split(' ')) { [double]::Parse($n, $point) })
@@ -6175,51 +6942,19 @@ class StudentBreaths {
     }
     static [string[]] $Being = 'is was were are be been am had has have having do does did will would shall should can could may might must'.Split(' ')
     static [string[]] $Which = 'the a an this these those every each some any no my your his its our their her'.Split(' ')
-    [int] Can([string] $w) { if ($w.EndsWith("'s")) { $w = $w.Substring(0, $w.Length - 2) }; return $this.Kind.Invoke($w) }
-    [bool] Does([string] $w) { return [Array]::IndexOf([StudentBreaths]::Being, $w) -ge 0 -or $this.Can($w) -eq 2 -or ($w.Length -gt 4 -and $w.EndsWith('ed')) }
-    [bool] IsThing([string] $w) { if ($this.Words.Small.Contains($w) -or [Array]::IndexOf([StudentBreaths]::Which, $w) -ge 0 -or $this.Does($w)) { return $false }; $can = $this.Can($w); return ($can -band 1) -ne 0 -or $can -eq 0 }
-    # Whether the and before word i joins one thing to one other, and not two things that are said: then it is one phrase.
-    [bool] Pairs([string[]] $plain, [int] $from, [int] $i, [int] $to) {
-        if (!$this.Kind -or ($plain[$i] -cne 'and' -and $plain[$i] -cne 'or') -or $i - 1 -lt $from -or !$this.IsThing($plain[$i - 1])) { return $false }; $j = $i + 1
-        if ($j -lt $to -and [Array]::IndexOf([StudentBreaths]::Which, $plain[$j]) -ge 0) { $j++ }
-        if ($j -lt $to -and !$this.IsThing($plain[$j]) -and !$this.Words.Small.Contains($plain[$j]) -and ($this.Can($plain[$j]) -band 4)) { $j++ }
-        if ($j -ge $to -or !$this.IsThing($plain[$j])) { return $false }
-        if ($j + 1 -lt $to -and $this.IsThing($plain[$j + 1]) -and !($this.Can($plain[$j + 1]) -band 6)) { $j++ }
-        return !($j + 1 -lt $to -and ($this.Does($plain[$j + 1]) -or (($this.Can($plain[$j + 1]) -band 2) -and !$this.Words.Small.Contains($plain[$j + 1]))))
-    }
-    # Whether a distinction it found holds before word i of a run.
-    [bool] Holds([int] $found, [string[]] $plain, [int] $from, [int] $i) {
-        $tried = $this.Asks[$found]; $want = $this.Wants[$found]
-        for ($t = 0; $t -lt $tried.Length; $t++) {
-            $value = $want[$t]; $fact = $tried[$t]; $ok = $false
-            if ($fact -eq 0) { $ok = $plain[$i] -ceq $value }
-            elseif ($fact -eq 1) { $ok = $i - 2 -ge $from -and $plain[$i - 2] -ceq $value }
-            elseif ($fact -eq 2) { $ok = $plain[$i - 1].Length -gt $value.Length + 1 -and $plain[$i - 1].EndsWith($value, [StringComparison]::Ordinal) }
-            elseif ($fact -eq 3) { $ok = $this.Mark -ceq $value }
-            else { for ($k = 1; $k -le [int]$value -and $k -le $i; $k++) { if ($plain[$i - $k] -ceq $plain[$i]) { $ok = $true; break } } }
-            if (!$ok) { return $false }
-        }
-        return $true
-    }
-    # The odds, 0 to 1, that a reader breathes before word i of a run.
-    [double] Odds([string[]] $plain, [int] $from, [int] $i, [int] $to) {
-        $points = $this.Start + $this.Before[[Math]::Min($i - $from, $this.Before.Length) - 1] + $this.After[[Math]::Min($to - $i, $this.After.Length) - 1]; $more = 0.0
-        if ($this.Next.TryGetValue($plain[$i], [ref]$more)) { $points += $more }; if ($this.Words.Small.Contains($plain[$i - 1])) { $points += $this.Little }; if ($this.Last.TryGetValue($plain[$i - 1], [ref]$more)) { $points += $more }
-        for ($d = 0; $d -lt $this.Found.Length; $d++) { if ($this.Holds($d, $plain, $from, $i)) { $points += $this.Adds[$d] } }
-        if ($plain[$i] -ceq 'or' -and $i + 2 -eq $to -and $plain[$i + 1] -cin 'something', 'anything', 'whatever', 'so') { $points -= 3 }
-        if ($this.Pair -and $this.Pairs($plain, $from, $i, $to)) { $points += $this.Pair }
-        if ($this.Bound -and $this.Kind -and $plain[$i] -ceq 'that' -and $i + 1 -lt $to -and $this.IsThing($plain[$i - 1]) -and $this.Does($plain[$i + 1])) { $points += $this.Bound }
-        return 1 / (1 + [Math]::Exp(-$points))
+    [object] $Breathing        # a StudentBreathing, from the compiled kernel where there is one
+    # Gives what was read, and what a word can be, to the part that adds up the points.
+    [void] Settle([type] $type, [System.Func[string, int]] $kind) {
+        $b = $type::new(); foreach ($name in 'Start', 'Little', 'Pair', 'Bound', 'Before', 'After', 'Adds', 'Asks', 'Wants', 'Next', 'Last') { $b.$name = $this.$name }
+        $b.Being = [StudentBreaths]::Being; $b.Which = [StudentBreaths]::Which; $b.Small = $this.Words.Small; $b.Kind = $kind; $this.Breathing = $b
     }
     [void] Run([string[]] $plain, [int] $from, [int] $to, [System.Collections.Generic.List[StudentCommaChoice]] $made, [StudentReading] $reading, [int] $since) {
-        if ($to - $from -lt 4) { return }; $sum = 0.0; $best = -1.0; $place = 0
-        $each = [double[]]::new($to - $from)    # the odds at each place, asked once
-        for ($i = $from + 1; $i -lt $to; $i++) { $odds = $this.Odds($plain, $from, $i, $to); if ($reading) { $odds *= [StudentReading]::Air($since + $i - $from) }; $each[$i - $from] = $odds; $sum += $odds; if ($odds -gt $best) { $best = $odds; $place = $i } }
+        if ($to - $from -lt 4) { return }; $kernel = $this.Breathing; $each = $kernel.Every($plain, $from, $to, $this.Mark, $reading ? $since : -1)    # the odds at each place, asked once
+        $sum = $each[0]; $place = [int]$each[$to - $from]; $best = $place ? $each[$place - $from] : -1.0
         $need = $this.Enough
         # A reader does not always breathe at the same length, nor at the best of two good places. Only places nearly as good are drawn from.
         if ($reading) {
-            $need *= $reading.Between(0.75, 1.3, $from, 6, 'breath needs'); $good = [System.Collections.Generic.List[int]]::new(); $all = 0.0
-            for ($i = $from + 1; $i -lt $to; $i++) { $odds = $each[$i - $from]; if ($odds -ge 0.7 * $best) { $good.Add($i); $all += $odds } }
+            $need *= $reading.Between(0.75, 1.3, $from, 6, 'breath needs'); $good = $kernel.GetType()::Good($each, $from, 0.7 * $best); $all = 0.0; foreach ($i in $good) { $all += $each[$i - $from] }
             if ($sum -ge $need -and $good.Count -gt 1) {
                 $left = $all * $reading.Draw($from, 7); foreach ($i in $good) { $place = $i; $best = $each[$i - $from]; $left -= $best; if ($left -lt 0) { break } }
                 $reading.Notes.Add("$($reading.Sentence).$from breath at $place of $($good -join ' ')")
@@ -6229,7 +6964,7 @@ class StudentBreaths {
         $this.Run($plain, $from, $place, $made, $reading, $since)
         $c = [StudentCommaChoice]::new(); $c.Word = $place - 1; $c.Choice = 'Breathe'; $c.Second = 'Run on'; $c.Margin = [int][Math]::Round(200 * $best - 100); $c.Rules = $this.Digest
         $c.Rest = $this.Rests[[Math]::Min([Math]::Min($place - $from, $to - $place), $this.Rests.Length) - 1]; $c.Hold = $this.Hold; $c.Rule = $this.Next.ContainsKey($plain[$place]) ? "before $($plain[$place])" : 'length'
-        for ($d = 0; $d -lt $this.Found.Length; $d++) { if ($this.Adds[$d] -gt 0 -and $this.Holds($d, $plain, $from, $place)) { $c.Rule += ", $($this.Found[$d])" } }; $made.Add($c)
+        for ($d = 0; $d -lt $this.Found.Length; $d++) { if ($this.Adds[$d] -gt 0 -and $kernel.Holds($d, $plain, $from, $place, $this.Mark)) { $c.Rule += ", $($this.Found[$d])" } }; $made.Add($c)
         $this.Run($plain, $place, $to, $made, $reading, 0)
     }
     [StudentCommaChoice[]] Decide([string[]] $words, [string[]] $gaps) { return $this.Decide($words, $gaps, $null, @()) }
@@ -6356,6 +7091,141 @@ class StudentCurves {
         }
     }
 
+    # The marks and spaces between words get at least the rest their kind asks for, and those before who said it at most a short one.
+    static [void] Rest([string] $phones, [int[]] $durations, [int[]] $to, [int[]] $types) {
+        [string] $marks = ' .,!?;:"“”—…()'
+        [int] $i = 0
+        while ($i -lt $phones.Length) {
+            if ($marks.IndexOf($phones[$i]) -lt 0) { $i++; continue }
+            [int] $j = $i
+            [bool] $end = $false
+            [bool] $quote = $false
+            [bool] $break = $false
+            [int] $rest = 0
+            [int] $at = -1
+            [int] $rank = 0
+            while ($j -lt $phones.Length -and $marks.IndexOf($phones[$j]) -ge 0) {
+                [int] $c = [int]$phones[$j]
+                [int] $asks = 1
+                if ($c -eq 33 -or $c -eq 46 -or $c -eq 63) { $end = $true; $asks = 4 }
+                elseif ($c -eq 34 -or $c -eq 0x201C -or $c -eq 0x201D) { $quote = $true }
+                elseif ($c -eq 0x2014 -or $c -eq 0x2026 -or $c -eq 58 -or $c -eq 59) { $break = $true; $asks = 3 }
+                elseif ($c -eq 44) { $asks = 2 }
+                elseif ($c -eq 32) { $asks = 0 }
+                $rest += $durations[$j + 1]
+                if ($asks -gt $rank) { $at = $j; $rank = $asks }
+                $j++
+            }
+            [bool] $tag = $false
+            for ([int] $w = 0; $w -lt $to.Length; $w++) { if ($to[$w] -eq $i - 1) { $tag = ($types[$w] -band 128) -ne 0; break } }
+            if ($tag) {
+                [int] $most = 4
+                if ($end) { $most = 6 }
+                while ($rest -gt $most) {
+                    [int] $big = $i
+                    for ([int] $k = $i; $k -lt $j; $k++) { if ($durations[$k + 1] -gt $durations[$big + 1]) { $big = $k } }
+                    if ($durations[$big + 1] -le 1) { break }
+                    $durations[$big + 1] = $durations[$big + 1] - 1
+                    $rest--
+                }
+                $i = $j
+                continue
+            }
+            [int] $least = 0
+            if ($end) { $least = 18; if ($quote) { $least = 26 } } elseif ($break) { $least = 12 } elseif ($quote) { $least = 10 }
+            if ($i -gt 0 -and $j -lt $phones.Length -and $rest -lt $least) { $durations[$at + 1] = $durations[$at + 1] + $least - $rest }
+            $i = $j
+        }
+    }
+    # The digits of a number as ASCII, from at on. Gives the place after them.
+    static [int] Digits([long] $value, [byte[]] $text, [int] $at) {
+        [long] $size = $value
+        if ($value -lt 0) { $text[$at] = 45; $at++; $size = -$value }
+        [long] $unit = 1
+        while ($unit -le 100000000000000000 -and $size -ge 10 * $unit) { $unit = 10 * $unit }
+        while ($unit -gt 0) {
+            [int] $digit = 0
+            while ($size -ge $unit) { $size = $size - $unit; $digit++ }
+            $text[$at] = [byte](48 + $digit)
+            $at++
+            $unit = [long][Math]::Floor([double]$unit / 10.0)
+        }
+        return $at
+    }
+    # StudentReading.Draw, the same number: 0 to 1 from a hash of the seed, the sentence, the word and the kind of draw.
+    static [double] Draw([long] $seed, [int] $sentence, [int] $word, [int] $kind) {
+        [byte[]] $room = [byte[]]::new(64)
+        [int] $n = [StudentCurves]::Digits($seed, $room, 0)
+        $room[$n] = 46
+        $n = [StudentCurves]::Digits($sentence, $room, $n + 1)
+        $room[$n] = 46
+        $n = [StudentCurves]::Digits($word, $room, $n + 1)
+        $room[$n] = 46
+        $n = [StudentCurves]::Digits($kind, $room, $n + 1)
+        [byte[]] $text = [byte[]]::new($n)
+        [Array]::Copy($room, 0, $text, 0, $n)
+        [byte[]] $hash = [System.Security.Cryptography.SHA256]::HashData($text)
+        return [double]([System.BitConverter]::ToUInt64($hash, 0) -shr 11) / 9007199254740992.0
+    }
+    # The accent of each word that has one: a hill over its first stressed vowel. drawn is whether a reading varies them.
+    static [void] Accent([string[]] $words, [int[]] $from, [int[]] $to, [int[]] $types, [System.Collections.Generic.Dictionary[string, double]] $own, [double] $middle, [int[]] $places, [double[]] $adds,
+        [string] $phones, [int[]] $durations, [float[]] $pitch, [float[]] $energy, [bool] $drawn, [long] $seed, [int] $sentence, [double] $share) {
+        [int[]] $starts = [int[]]::new($phones.Length + 1)
+        [int] $sum = 2 * $durations[0]
+        for ([int] $i = 0; $i -lt $phones.Length; $i++) { $starts[$i] = $sum; $sum += 2 * $durations[$i + 1] }
+        $starts[$phones.Length] = $sum
+        [string] $vowels = 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'
+        [double] $before = 0.0
+        for ([int] $w = 0; $w -lt $words.Length; $w++) {
+            [int] $a = $from[$w]
+            [int] $b = $to[$w]
+            [double] $part = 0.0
+            [double] $lean = $middle
+            if ($own.TryGetValue($words[$w].ToLowerInvariant().Replace([char]0x2019, [char]39), [ref] $part)) { $lean = $middle + $part }
+            $lean = [StudentCurves]::Lean($lean, $types[$w], $places, $adds)
+            [double] $extra = 0.0
+            if ($drawn) {
+                [double] $wide = 0.7
+                if ($lean -lt 0.2) { $wide = 0.12 } elseif ($lean -lt 0.6) { $wide = 0.3 } elseif ($lean -lt 1.0) { $wide = 0.55 }
+                $extra = $wide * [Math]::Sqrt(-2.0 * [Math]::Log([Math]::Max(0.000001, [StudentCurves]::Draw($seed, $sentence, $a, 31)))) * [Math]::Cos(2.0 * [Math]::PI * [StudentCurves]::Draw($seed, $sentence, $a, 32))
+                $extra = [Math]::Max(-1.0, [Math]::Min(1.4, $extra))
+                if ($before -gt 0.5 -and $extra -gt 0.0) { $extra = $extra * 0.3 }
+                $before = $extra
+            }
+            [double] $size = $share * (1.08 * ($lean - $middle) + 2.2 * $extra)
+            $size = [Math]::Max(-3.0, [Math]::Min(6.0, $size))
+            if ([Math]::Abs($size) -lt 0.1) { continue }
+            [int] $mark = $phones.IndexOf([char]0x2C8, $a, $b - $a + 1)
+            if ($mark -lt 0) { $mark = $phones.IndexOf([char]0x2CC, $a, $b - $a + 1) }
+            [int] $at = -1
+            for ([int] $i = [Math]::Max($a, $mark); $i -le $b; $i++) { if ($vowels.IndexOf($phones[$i]) -ge 0) { $at = $i; break } }
+            if ($at -lt 0) { continue }
+            [double] $top = 0.5 * ($starts[$at] + $starts[$at + 1]) - 5.0
+            [StudentCurves]::Hill($pitch, $energy, $top, [Math]::Max(0, $starts[$a] - 8), [Math]::Min($pitch.Length - 1, $starts[$b + 1] - 2), $size)
+        }
+    }
+    # The timing table's number for each symbol of a phone string and the two edges around it. -1 for one it does not have.
+    static [int[]] Symbols([string] $phones, [System.Collections.Generic.Dictionary[char, int]] $table) {
+        [int[]] $symbols = [int[]]::new($phones.Length + 2)
+        for ([int] $i = 0; $i -lt $symbols.Length; $i++) {
+            [char] $c = [char]94
+            if ($i -gt 0) { $c = [char]36 }
+            if ($i -gt 0 -and $i -le $phones.Length) { $c = $phones[$i - 1] }
+            [int] $number = 0
+            if (-not $table.TryGetValue($c, [ref] $number)) { $number = -1 }
+            $symbols[$i] = $number
+        }
+        return $symbols
+    }
+    # What StudentTiming.Locate cannot see from one passage. 25 is the string's length, always as for 120 to 200 symbols here, 27 whether
+    # the phrase is the first, and 28 whether a quotation is open.
+    static [void] Within([int[]] $places, [bool] $begun, [bool] $open) {
+        for ([int] $at = 0; $at -lt $places.Length; $at += 30) {
+            $places[$at + 25] = 4
+            if ($begun -and $places[$at + 27] -eq 1) { $places[$at + 27] = 2 }
+            if ($open) { $places[$at + 28] = $places[$at + 28] -bxor 1 }
+        }
+    }
     # What a sound is called in the rules: 0 a letter or a stress, 1 a space, 2 a mark.
     static [int] Sort([char] $c) {
         if ([int]$c -eq 32) { return 1 }
@@ -6777,30 +7647,13 @@ class StudentLeans {
             if ($part.Length -eq 3) { $this.Places.Add([int]$part[1]); $this.Adds.Add([double]::Parse($part[2], $en)) } elseif ($part[0] -ceq 'middle') { $this.Middle = [double]::Parse($part[1], $en) } else { $this.Words[$part[0]] = [double]::Parse($part[1], $en) }
         }
     }
-    # The word's own part. StudentCurves.Lean adds what its places do.
-    [double] Of([string] $word) {
-        [double] $own = 0
-        if ($this.Words.TryGetValue($word.ToLowerInvariant().Replace([char]0x2019, [char]39), [ref]$own)) { return $this.Middle + $own }
-        return $this.Middle
-    }
 }
 # The melody is a mean over many places, and Heart herself is flatter than people: from word to word her peaks spread 2.5 semitones and those of 77
 # readers 4.5. In them a word goes up 2.2 semitones for each unit it is leaned on, against 1.1 in ours. This adds what is missing, as a hill over the
 # stressed vowel that is gone at the edges of the word. Half of the leaning cannot be foretold, because a reader chooses. That half is drawn, wider on
 # words that carry sense than on small ones, and two words side by side are not both lifted.
 function Set-StudentAccents([StudentLeans] $Leans, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy, $Reading, [double] $Share, [type] $Curves = [StudentCurves]) {
-    $places = $Leans.Places.ToArray(); $adds = $Leans.Adds.ToArray(); $starts = [int[]]::new($Phones.Length + 1); $sum = 2 * $Durations[0]; for ($i = 0; $i -lt $Phones.Length; $i++) { $starts[$i] = $sum; $sum += 2 * $Durations[$i + 1] }; $starts[$Phones.Length] = $sum; $before = 0.0
-    for ($w = 0; $w -lt $Contexts.Words.Count; $w++) {
-        $from = $Contexts.From[$w]; $to = $Contexts.To[$w]; $lean = $Curves::Lean($Leans.Of($Contexts.Words[$w]), [int]$Contexts.Types[$w], $places, $adds); $extra = 0.0
-        if ($Reading) {
-            $wide = $lean -lt 0.2 ? 0.12 : $lean -lt 0.6 ? 0.3 : $lean -lt 1.0 ? 0.55 : 0.7
-            $extra = $wide * [Math]::Sqrt(-2.0 * [Math]::Log([Math]::Max(0.000001, $Reading.Draw($from, 31)))) * [Math]::Cos(2.0 * [Math]::PI * $Reading.Draw($from, 32)); $extra = [Math]::Max(-1.0, [Math]::Min(1.4, $extra)); if ($before -gt 0.5 -and $extra -gt 0) { $extra *= 0.3 }; $before = $extra
-        }
-        $size = $Share * (1.08 * ($lean - $Leans.Middle) + 2.2 * $extra); $size = [Math]::Max(-3.0, [Math]::Min(6.0, $size)); if ([Math]::Abs($size) -lt 0.1) { continue }
-        $mark = $Phones.IndexOf([char]0x2C8, $from, $to - $from + 1); if ($mark -lt 0) { $mark = $Phones.IndexOf([char]0x2CC, $from, $to - $from + 1) }; $at = $Phones.IndexOfAny([char[]]'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ', [Math]::Max($from, $mark), $to - [Math]::Max($from, $mark) + 1); if ($at -lt 0) { continue }
-        $top = 0.5 * ($starts[$at] + $starts[$at + 1]) - 5; $left = [Math]::Max(0, $starts[$from] - 8); $right = [Math]::Min($Pitch.Length - 1, $starts[$to + 1] - 2)
-        $Curves::Hill($Pitch, $Energy, $top, $left, $right, $size)
-    }
+    $Curves::Accent($Contexts.Words, $Contexts.From, $Contexts.To, $Contexts.Types, $Leans.Words, $Leans.Middle, $Leans.Places.ToArray(), $Leans.Adds.ToArray(), $Phones, $Durations, $Pitch, $Energy, [bool]$Reading, $Reading ? $Reading.Seed : 0, $Reading ? $Reading.Sentence : 0, $Share)
 }
 # How high and how wide each sentence is said, around the voice's own middle. Between sentences readers differ by 1.8 semitones and she by 0.8, and
 # they say a quotation about 1 higher than what is told.
@@ -6817,7 +7670,8 @@ function Set-StudentReadingPitch([object[]] $Spans, [int[]] $Durations, [float[]
 class StudentMelody {
     [int] $Trees
     [int] $Nodes
-    [byte[]] $Feature      # 255 where a tree ends
+    [byte[]] $Low          # each question's answer: its place in the first 16 of a row, or past them
+    [byte[]] $High         # the same in the last 16
     [byte[]] $Most         # go left up to this value, right above it
     [int] $Answers         # values a leaf holds: one for each quarter of a sound
     [float[]] $Value
@@ -6961,34 +7815,107 @@ class StudentMelody {
         $this.Nodes = [BitConverter]::ToInt32($bytes, $at + 4)
         $this.Answers = [BitConverter]::ToInt32($bytes, $at + 8)
         [float] $step = [BitConverter]::ToSingle($bytes, $at + 12)
+        if ($this.Nodes -ne 127 -or $this.Answers -ne 4) { throw [ArgumentException]::new('The melody needs trees of six questions and four values.') }
         [int] $count = $this.Trees * $this.Nodes
         [int] $from = $at + 16
         $this.Middle = [float[]]::new($this.Answers)
         for ([int] $i = 0; $i -lt $this.Answers; $i++) { $this.Middle[$i] = [BitConverter]::ToSingle($bytes, $from + 4 * $i) }
         $from += 4 * $this.Answers
-        $this.Feature = [byte[]]::new($count)
-        $this.Most = [byte[]]::new($count)
-        $this.Value = [float[]]::new($count * $this.Answers)
-        [Array]::Copy($bytes, $from, $this.Feature, 0, $count)
-        [Array]::Copy($bytes, $from + $count, $this.Most, 0, $count)
-        $from += 2 * $count
-        for ([int] $i = 0; $i -lt $this.Value.Length; $i++) { $this.Value[$i] = $step * [BitConverter]::ToInt16($bytes, $from + 2 * $i) }
-        return $from + 2 * $this.Value.Length
-    }
-    [void] Say([int[]] $rows, [int] $row, [float[]] $out, [int] $to) {
-        [int] $many = $this.Answers
-        for ([int] $k = 0; $k -lt $many; $k++) { $out[$to + $k] = $this.Middle[$k] }
-        [int] $base = 0
+        [int] $values = $from + 2 * $count
+        $this.Low = [byte[]]::new(64 * $this.Trees)
+        $this.High = [byte[]]::new(64 * $this.Trees)
+        $this.Most = [byte[]]::new(64 * $this.Trees)
+        $this.Value = [float[]]::new(256 * $this.Trees)
+        [int[]] $source = [int[]]::new(127)
         for ([int] $t = 0; $t -lt $this.Trees; $t++) {
-            [int] $p = 0
-            [int] $f = $this.Feature[$base]
-            while ($f -ne 255) {
-                if ($rows[$row + $f] -gt $this.Most[$base + $p]) { $p = 2 * $p + 2 } else { $p = 2 * $p + 1 }
-                $f = $this.Feature[$base + $p]
+            # A tree that ends early asks on without a choice, always left, so that every way down has six questions.
+            for ([int] $i = 0; $i -lt 127; $i++) { $source[$i] = $i }
+            for ([int] $i = 0; $i -lt 63; $i++) {
+                [int] $node = $source[$i]
+                [int] $ask = 255
+                if ($node -lt 63 -or $node -ne $i) { $ask = $bytes[$from + 127 * $t + $node] }
+                [int] $o = 64 * $t + $i
+                if ($ask -eq 255) {
+                    $source[2 * $i + 1] = $node
+                    $source[2 * $i + 2] = $node
+                    $this.Low[$o] = 0
+                    $this.High[$o] = 128
+                    $this.Most[$o] = 127
+                } else {
+                    [int] $above = $bytes[$from + $count + 127 * $t + $node]
+                    if ($ask -gt 31 -or $above -gt 127) { throw [ArgumentException]::new('A question the melody does not have.') }
+                    if ($ask -lt 16) { $this.Low[$o] = [byte]$ask; $this.High[$o] = 128 } else { $this.Low[$o] = 128; $this.High[$o] = [byte]($ask - 16) }
+                    $this.Most[$o] = [byte]$above
+                }
             }
-            [int] $leaf = ($base + $p) * $many
-            for ([int] $k = 0; $k -lt $many; $k++) { $out[$to + $k] += $this.Value[$leaf + $k] }
-            $base += $this.Nodes
+            # The place of a sixty-fourth question, which is never asked.
+            $this.Low[64 * $t + 63] = 128
+            $this.High[64 * $t + 63] = 128
+            $this.Most[64 * $t + 63] = 127
+            for ([int] $i = 0; $i -lt 64; $i++) {
+                [int] $leaf = $values + 8 * (127 * $t + $source[63 + $i])
+                for ([int] $k = 0; $k -lt 4; $k++) { $this.Value[256 * $t + 4 * $i + $k] = $step * [BitConverter]::ToInt16($bytes, $leaf + 2 * $k) }
+            }
+        }
+        return $values + 8 * $count
+    }
+    # Sixteen answers against sixteen questions: all bits set where the way is right.
+    static [System.Runtime.Intrinsics.Vector128[byte]] Right([System.Runtime.Intrinsics.Vector128[byte]] $first, [System.Runtime.Intrinsics.Vector128[byte]] $last, [System.Runtime.Intrinsics.Vector128[byte]] $low, [System.Runtime.Intrinsics.Vector128[byte]] $high, [System.Runtime.Intrinsics.Vector128[byte]] $most) {
+        [System.Runtime.Intrinsics.Vector128[byte]] $x = [System.Runtime.Intrinsics.Vector128]::BitwiseOr([System.Runtime.Intrinsics.Vector128]::Shuffle($first, $low), [System.Runtime.Intrinsics.Vector128]::Shuffle($last, $high))
+        return [System.Runtime.Intrinsics.Vector128]::GreaterThan($x, $most)
+    }
+    # Adds every tree to each sound of many, in the trees' order. told holds 32 bytes a sound, and places where its four values are in out. The 63 questions
+    # of a tree are asked at once, then the way down is read from the bits.
+    [void] Say([byte[]] $told, [int[]] $places, [int] $many, [float[]] $out) {
+        [byte[]] $asks0 = $this.Low
+        [byte[]] $asks1 = $this.High
+        [byte[]] $bounds = $this.Most
+        [float[]] $values = $this.Value
+        [bool] $arm = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::IsSupported
+        [System.Runtime.Intrinsics.Vector128[byte]] $bit = [System.Runtime.Intrinsics.Vector128]::AsByte([System.Runtime.Intrinsics.Vector128]::Create(134480385, -2143281136, 134480385, -2143281136))
+        for ([int] $t = 0; $t -lt $this.Trees; $t++) {
+            [int] $b = 64 * $t
+            [int] $leaf = 256 * $t - 252
+            [System.Runtime.Intrinsics.Vector128[byte]] $l0 = [System.Runtime.Intrinsics.Vector128]::Create($asks0, $b)
+            [System.Runtime.Intrinsics.Vector128[byte]] $l1 = [System.Runtime.Intrinsics.Vector128]::Create($asks0, $b + 16)
+            [System.Runtime.Intrinsics.Vector128[byte]] $l2 = [System.Runtime.Intrinsics.Vector128]::Create($asks0, $b + 32)
+            [System.Runtime.Intrinsics.Vector128[byte]] $l3 = [System.Runtime.Intrinsics.Vector128]::Create($asks0, $b + 48)
+            [System.Runtime.Intrinsics.Vector128[byte]] $h0 = [System.Runtime.Intrinsics.Vector128]::Create($asks1, $b)
+            [System.Runtime.Intrinsics.Vector128[byte]] $h1 = [System.Runtime.Intrinsics.Vector128]::Create($asks1, $b + 16)
+            [System.Runtime.Intrinsics.Vector128[byte]] $h2 = [System.Runtime.Intrinsics.Vector128]::Create($asks1, $b + 32)
+            [System.Runtime.Intrinsics.Vector128[byte]] $h3 = [System.Runtime.Intrinsics.Vector128]::Create($asks1, $b + 48)
+            [System.Runtime.Intrinsics.Vector128[byte]] $m0 = [System.Runtime.Intrinsics.Vector128]::Create($bounds, $b)
+            [System.Runtime.Intrinsics.Vector128[byte]] $m1 = [System.Runtime.Intrinsics.Vector128]::Create($bounds, $b + 16)
+            [System.Runtime.Intrinsics.Vector128[byte]] $m2 = [System.Runtime.Intrinsics.Vector128]::Create($bounds, $b + 32)
+            [System.Runtime.Intrinsics.Vector128[byte]] $m3 = [System.Runtime.Intrinsics.Vector128]::Create($bounds, $b + 48)
+            for ([int] $i = 0; $i -lt $many; $i++) {
+                [System.Runtime.Intrinsics.Vector128[byte]] $first = [System.Runtime.Intrinsics.Vector128]::Create($told, 32 * $i)
+                [System.Runtime.Intrinsics.Vector128[byte]] $last = [System.Runtime.Intrinsics.Vector128]::Create($told, 32 * $i + 16)
+                [System.Runtime.Intrinsics.Vector128[byte]] $r0 = [StudentMelody]::Right($first, $last, $l0, $h0, $m0)
+                [System.Runtime.Intrinsics.Vector128[byte]] $r1 = [StudentMelody]::Right($first, $last, $l1, $h1, $m1)
+                [System.Runtime.Intrinsics.Vector128[byte]] $r2 = [StudentMelody]::Right($first, $last, $l2, $h2, $m2)
+                [System.Runtime.Intrinsics.Vector128[byte]] $r3 = [StudentMelody]::Right($first, $last, $l3, $h3, $m3)
+                [ulong] $way = 0
+                if ($arm) {
+                    $r0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise([System.Runtime.Intrinsics.Vector128]::BitwiseAnd($r0, $bit), [System.Runtime.Intrinsics.Vector128]::BitwiseAnd($r1, $bit))
+                    $r2 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise([System.Runtime.Intrinsics.Vector128]::BitwiseAnd($r2, $bit), [System.Runtime.Intrinsics.Vector128]::BitwiseAnd($r3, $bit))
+                    $r0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise($r0, $r2)
+                    $r0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise($r0, $r0)
+                    $way = [System.Runtime.Intrinsics.Vector128]::ToScalar([System.Runtime.Intrinsics.Vector128]::AsUInt64($r0))
+                } else {
+                    [ulong] $near = [System.Runtime.Intrinsics.Vector128]::ExtractMostSignificantBits($r0) -bor ([System.Runtime.Intrinsics.Vector128]::ExtractMostSignificantBits($r1) -shl 16)
+                    [ulong] $far = [System.Runtime.Intrinsics.Vector128]::ExtractMostSignificantBits($r2) -bor ([System.Runtime.Intrinsics.Vector128]::ExtractMostSignificantBits($r3) -shl 16)
+                    $way = $near -bor ($far -shl 32)
+                }
+                [int] $p = 1 + [int]($way -band 1)
+                $p = 2 * $p + 1 + [int](($way -shr $p) -band 1)
+                $p = 2 * $p + 1 + [int](($way -shr $p) -band 1)
+                $p = 2 * $p + 1 + [int](($way -shr $p) -band 1)
+                $p = 2 * $p + 1 + [int](($way -shr $p) -band 1)
+                $p = 2 * $p + 1 + [int](($way -shr $p) -band 1)
+                [int] $o = $places[$i]
+                [System.Runtime.Intrinsics.Vector128]::CopyTo([System.Runtime.Intrinsics.Vector128]::Add([System.Runtime.Intrinsics.Vector128]::Create($out, $o), [System.Runtime.Intrinsics.Vector128]::Create($values, $leaf + 4 * $p)), $out, $o)
+            }
         }
     }
     # Four values to a sound, one for each quarter. Voiced sounds only when voiced is true; the rest are NaN.
@@ -6996,14 +7923,21 @@ class StudentMelody {
         [int] $width = [StudentMelody]::Width()
         [int] $n = [int]($rows.Length / $width)
         [float[]] $out = [float[]]::new(4 * $n)
+        [byte[]] $told = [byte[]]::new(32 * $n)
+        [int[]] $places = [int[]]::new($n)
+        [int] $many = 0
         for ([int] $i = 0; $i -lt $n; $i++) {
             [int] $o = $i * $width
             [int] $kind = 0
             if ($rows[$o] -gt 0) { $kind = [StudentMelody]::Kind([int][StudentMelody]::Symbols()[$rows[$o] - 1]) }
             if ($rows[$o] -lt 0 -or ($voiced -and $kind -ge 6)) { for ([int] $q = 0; $q -lt 4; $q++) { $out[4 * $i + $q] = [float]::NaN }; continue }
             $rows[$o + 29] = [Math]::Min(15, $durations[$i + 1])
-            $this.Say($rows, $o, $out, 4 * $i)
+            for ([int] $k = 0; $k -lt $width; $k++) { $told[32 * $many + $k] = [byte]$rows[$o + $k] }
+            for ([int] $q = 0; $q -lt 4; $q++) { $out[4 * $i + $q] = $this.Middle[$q] }
+            $places[$many] = 4 * $i
+            $many++
         }
+        $this.Say($told, $places, $many, $out)
         return $out
     }
     # A curve through the quarters, a value a tick of 1/80 s. Between them it is straight, before the first and after the last level.
@@ -7043,9 +7977,11 @@ function Open-StudentMelody($System) {
 }
 # Puts the learned melody where the voice is on, and its energy on the sounds. Which ticks are voiced, and the marks between
 # words, stay as they were. What was learned is what she does on average, so it moves less than she does; Range widens it.
-function Set-StudentMelody($Melody, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy, [double] $Range = 1, [type] $Curves = [StudentCurves]) {
+function Set-StudentMelody($Melody, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy, [double] $Range = 1, [type] $Curves = [StudentCurves], $Place = $null) {
     if (!$Contexts.From.Count) { return }
     $rows = $Melody.Kernel::Ask($Phones, $Contexts.From, $Contexts.To, $Contexts.Types)
+    # 20 counts the sentences since the paragraph began, and 10 is the mark before the phrase: the one that ended the sentence before.
+    if ($Place) { $wide = $Melody.Kernel::Width(); for ($at = 0; $at -lt $rows.Length; $at += $wide) { if ($rows[$at] -gt 0) { $rows[$at + 20] = [Math]::Min(4, $rows[$at + 20] + $Place.Sentences); if ($rows[$at + 10] -eq 6) { $rows[$at + 10] = $Place.Mark } } } }
     $semitones = $Melody.Kernel::Curve($Melody.Pitch.Quarters($rows, $Durations, $true), $Durations, $Pitch.Length)
     $level = $Melody.Kernel::Curve($Melody.Energy.Quarters($rows, $Durations, $false), $Durations, $Pitch.Length)
     $Curves::Sing($rows, $Melody.Kernel::Width(), $Durations, $semitones, $level, $Melody.Middle, $Range, $Pitch, $Energy)
@@ -7170,24 +8106,8 @@ function Set-StudentTagTime($Contexts, [string] $Phones, [int[]] $Durations) {
 # the start of it. StudentHesitation does that on purpose.
 # A quotation that runs on into who said it is one phrase with it, so there the voice only takes a breath. Among 2,700 such places in
 # LibriTTS-R readers pause 30 to 90 ms after a comma and 130 to 180 ms after ! or ? (the middle one), against 190 to 330 ms elsewhere.
-function Set-StudentRests([string] $Phones, [int[]] $Durations, $Contexts, [bool[]] $Calls = $null) {
-    $marks = ' .,!?;:"“”—…()'; $i = 0
-    while ($i -lt $Phones.Length) {
-        if ($marks.IndexOf($Phones[$i]) -lt 0) { $i++; continue }
-        $j = $i; $end = $false; $quote = $false; $break = $false; $rest = 0; $at = -1; $rank = 0
-        while ($j -lt $Phones.Length -and $marks.IndexOf($Phones[$j]) -ge 0) {
-            $c = [int]$Phones[$j]; $asks = 1; if ($c -in 33, 46, 63) { $end = $true; $asks = 4 } elseif ($c -in 34, 0x201C, 0x201D) { $quote = $true } elseif ($c -in 0x2014, 0x2026, 58, 59) { $break = $true; $asks = 3 } elseif ($c -eq 44) { $asks = 2 } elseif ($c -eq 32) { $asks = 0 }
-            $rest += $Durations[$j + 1]; if ($asks -gt $rank) { $at = $j; $rank = $asks }; $j++
-        }
-        $w = -1; if ($Contexts) { $w = [Array]::IndexOf($Contexts.To, $i - 1); if ($w -ge 0 -and ($Contexts.Types[$w] -band 128)) {
-            $most = $end ? 6 : 4; while ($rest -gt $most) { $big = $i; for ($k = $i; $k -lt $j; $k++) { if ($Durations[$k + 1] -gt $Durations[$big + 1]) { $big = $k } }; if ($Durations[$big + 1] -le 1) { break }; $Durations[$big + 1]--; $rest-- }; $i = $j; continue
-        } }
-        # "Captain." He clapped Tom on the shoulder. Who calls also does what is told next, so it is one moment: readers rest 460 ms (the middle one of 13).
-        if ($Calls -and $w -ge 0 -and $w -lt $Calls.Length -and $Calls[$w] -and $j -lt $Phones.Length) { while ($rest -gt 18 -and $Durations[$at + 1] -gt 1) { $Durations[$at + 1]--; $rest-- }; if ($rest -lt 18) { $Durations[$at + 1] += 18 - $rest }; $i = $j; continue }
-        $least = $end ? ($quote ? 26 : 18) : $break ? 12 : $quote ? 10 : 0
-        if ($i -gt 0 -and $j -lt $Phones.Length -and $rest -lt $least) { $Durations[$at + 1] += $least - $rest }
-        $i = $j
-    }
+function Set-StudentRests([string] $Phones, [int[]] $Durations, $Contexts, [type] $Curves = [StudentCurves]) {
+    $Curves::Rest($Phones, $Durations, $Contexts ? $Contexts.To : [int[]]::new(0), $Contexts ? $Contexts.Types : [int[]]::new(0))
 }
 
 # How a question ends. One that asks for yes or no turns up at the end: "Is it safe?", "You left it there?", "No?". One that asks
@@ -7328,6 +8248,14 @@ function Set-StudentAmazedVoice($Amazed, $Contexts, [string] $Phones, [int[]] $D
 # Why, what on earth: a word that only opens a sentence nearly runs on into it. Readers rest 0 ms after it in the middle (LibriTTS-R, 10 to 53 of each by up to
 # 28 readers), but with nothing there the two run into each other and it sounds cut off (Scott, 2026-12-24), so about an eighth of a second is left.
 # Why is asked, with a beat after it.
+function Set-StudentCallRest([string] $Phones, [int[]] $Durations, $Contexts, [bool[]] $Calls) {
+    # "Captain." He clapped Tom on the shoulder. Who calls also does what is told next, so it is one moment: readers rest 460 ms (the middle one of 13).
+    for ($w = 0; $w + 1 -lt $Contexts.Words.Count; $w++) {
+        if ($w -ge $Calls.Length -or !$Calls[$w]) { continue }; $rest = 0; $at = -1; $rank = 0
+        for ($j = $Contexts.To[$w] + 1; $j -lt $Contexts.From[$w + 1]; $j++) { $rest += $Durations[$j + 1]; $asks = '.!?'.Contains($Phones[$j]) ? 4 : $Phones[$j] -ceq [char]44 ? 2 : 1; if ($asks -gt $rank) { $at = $j; $rank = $asks } }
+        if ($at -ge 0) { $Durations[$at + 1] = [Math]::Max(1, $Durations[$at + 1] + 18 - $rest) }
+    }
+}
 function Set-StudentLeadIn($Contexts, [string] $Phones, [int[]] $Durations) {
     for ($w = 0; $w + 1 -lt $Contexts.Words.Count; $w++) {
         $said = $Contexts.Words[$w].ToLowerInvariant(); if ($said -cnotin 'why', 'well', 'oh', 'now', 'yes', 'no') { continue }; $most = $said -cne 'why' ? 3 : $env:KOKOROKU_WHY -ceq 'Startled' ? 5 : 8
@@ -8257,17 +9185,32 @@ function Open-KokorokuGeneratorStyle($System, [byte[]] $Tables, [switch] $Interp
             $sites[3 * $i] = [int]$width; $sites[3 * $i + 1] = [int]$record; $sites[3 * $i + 2] = [int]$km
             for ($ch = 0; $ch -lt [int]$width; $ch++) { $steps.Add([BitConverter]::ToInt32($Tables, [int]$record + 32 * $ch + 12)) }
         }
-        $raw = Read-KokorokuResource $System 'HeartLevels'; $levels = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $levels, 0, $raw.Length)
-        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Levels = $levels; Voices = [Collections.Generic.Dictionary[string, long[]]]::new([StringComparer]::Ordinal) }
+        $raw = Read-KokorokuResource $System 'PitchLevels'; $slopes = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $slopes, 0, $raw.Length)
+        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Slopes = $slopes; Steady = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal); Voices = [Collections.Generic.Dictionary[string, long[]]]::new([StringComparer]::Ordinal) }
     }
 }
-# One passage's 110,592 bytes of K/M/S, for its voice row and pitch.
-function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]] $Pitch) {
+# The levels a voice speaks with: one steady set, measured for that voice, whatever it says. With -Follow they move from there with the
+# running pitch and its spread, starting at the voice's middle ones. Neither knows a passage's length or where the text is cut.
+function Get-KokorokuVoiceLevels($System, $Style, [string] $Voice, [switch] $Follow, [double] $Middle, [double] $Wide) {
+    $name = $System.Manifest.VoicePacks.Levels.ContainsKey($Voice) ? $Voice : 'Heart'; if (!$Follow -and $Style.Steady.ContainsKey($name)) { return , $Style.Steady[$name].Table }
+    $raw = Read-KokorokuResource $System "VoiceLevels:$name"; $slopes = $Style.Slopes; $size = [int]($slopes.Length / 2)
+    if ($raw.Length -ne 4 * $size) { throw "FAIL_VOICE_LEVELS $name has levels for another generator." }
+    # The kernel's table: the levels themselves, then what a length, a voiced share, the pitch and its spread add. The first three of those add nothing.
+    $table = [float[]]::new(6 * $size); [Buffer]::BlockCopy($raw, 0, $table, 0, $raw.Length)
+    if ($Follow) { for ($i = 0; $i -lt $size; $i++) { $m = $slopes[$i]; $s = $slopes[$size + $i]; $table[$i] = [float]([double]$table[$i] - $m * $Middle / 200 - $s * $Wide / 50); $table[4 * $size + $i] = $m; $table[5 * $size + $i] = $s } }
+    else { $Style.Steady[$name] = @{ Table = $table; Made = [Collections.Generic.Dictionary[string, byte[]]]::new([StringComparer]::Ordinal) } }
+    , $table
+}
+
+# 110,592 bytes of K/M/S for a voice row and its table (Get-KokorokuVoiceLevels). The pitch counts only in a table that follows it.
+function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]] $Levels, [float[]] $Pitch = @(200)) {
     # A voice row's share is 2.4 million products that no passage changes, so it is worked out once and kept. The commas keep the
     # kernel's arrays whole: the pipeline would otherwise unroll 110,592 bytes into an object[] of boxed bytes.
     $row = [byte[]]::new(4 * $VoiceRow.Length); [Buffer]::BlockCopy($VoiceRow, 0, $row, 0, $row.Length); $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($row))
     if (!$Style.Voices.ContainsKey($key)) { if ($Style.Voices.Count -ge 64) { $Style.Voices.Clear() }; $Style.Voices[$key] = $Style.Kernel::Voice($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $VoiceRow) }
-    return , ($Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $Style.Levels, $Pitch))
+    # A steady set gives the same bytes whatever is said, so they are kept too. They are not to be written to.
+    foreach ($one in $Style.Steady.Values) { if ([object]::ReferenceEquals($one.Table, $Levels)) { if (!$one.Made.ContainsKey($key)) { if ($one.Made.Count -ge 8) { $one.Made.Clear() }; $one.Made[$key] = $Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $Levels, $Pitch) }; return , $one.Made[$key] } }
+    return , ($Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $Levels, $Pitch))
 }
 
 # The small decoder. Its numbers are read once and shared by every worker in the process, so that they share the processor's cache
@@ -8286,10 +9229,12 @@ function Open-KokorokuDecoder($System, [string] $Field) {
         [pscustomobject]@{ Kernel = $shared.Kernel; Parts = [float[][]]$shared.Parts.Clone(); Shape = $shared.Shape; Directions = $shared.Directions; Levels = $shared.Levels; Shares = $shared.Shares; Hold = [float[][]]::new(16); Work = [float[][]]::new(14); Desks = $null; Tiled = $shared.Tiled; Steady = $shared.Steady; Sounds = $shared.Sounds; Text = $shared.Text }
     } finally { [Threading.Monitor]::Exit($process) }
 }
+# Place is where the text stands in the talk: Sentences, how many of its paragraph came before, and Mark, what is written before it,
+# 6 nothing, for the first words, 0 no mark, 1 a comma, 2 a colon, 3 a full stop, 4 an exclamation, 5 a question, Open, whether a quotation is still open, and Before, the last forty words. With it nothing in the timing or the melody depends on how long the passage is.
 # Haste is for the first words after a silence: Threads spreads this one passage over that many, Shaped is called with the pitch
 # and the style as soon as they are settled, before the field, and Early with the field and how many of its ticks are made, first at
 # Lead ticks and again at the end. The result is the same without it.
-function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false, $Reading = $null, $Haste = $null) {
+function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false, $Reading = $null, $Haste = $null, $Place = $null) {
     $choose = $System.Composition; $watch = [Diagnostics.Stopwatch]::StartNew(); $lap = { param($n) $Clock[$n] += $watch.Elapsed.TotalMilliseconds; $watch.Restart() }
     $front = Open-KokorokuPronunciation $System $choose.Pronunciation; $package = Open-KokorokuPackage $System
     $kernel = Open-KokorokuKernel $System 'StudentProsody' 'StudentAcousticField'; $model = Use-KokorokuPart $System 'Model' { Open-StudentHeart $package }
@@ -8299,15 +9244,15 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
 
     $relate = $choose.Relations -ceq "Sentence" -and $choose.Pronunciation -ceq "Objects" -and $choose.Timing -ceq "Context"; if ($front.LoneCapitals) { $front.LoneCapitals.Value = $relate ? (Use-KokorokuPart $System 'PlainWords' { $plain = (Use-KokorokuPart $System 'Leans' { [StudentLeans]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'WordLeans'))) }).Words; [Func[string, bool]]{ param($w) $plain.ContainsKey($w) }.GetNewClosure() }) : $null }
     $read = $front.Pronounce.Invoke($Text)
-    $lists = $choose.Pronunciation -ceq 'Objects' ? (Use-KokorokuPart $System 'Contexts' { Open-StudentContexts ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'ContextTypes'))) }) : $null
-    $kinds = if ($lists) { Use-KokorokuPart $System 'Kinds' { $lexicon = (Open-StudentPronunciation $package).Pronounce.Method.DeclaringType.Assembly.GetType('Lexicon', $true); $known = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal); [Func[string, int]]{ param($w) $can = 0; if ($known.TryGetValue($w, [ref]$can)) { return $can }; $asked = $w; if ($w.EndsWith("'s")) { $w = $w.Substring(0, $w.Length - 2) }; $id = $lexicon::Find($w); $can = $id -lt 0 ? 0 : $lexicon::Capabilities($id) -band 7; if ($known.Count -ge 4096) { $known.Clear() }; $known[$asked] = $can; $can }.GetNewClosure() } }
+    $lists = $choose.Pronunciation -ceq 'Objects' ? (Use-KokorokuPart $System 'Contexts' { Open-StudentContexts ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'ContextTypes'))) (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentContexts', $true) }) : $null
+    $kinds = if ($lists) { Use-KokorokuPart $System 'Kinds' { $lexicon = (Open-StudentPronunciation $package).Pronounce.Method.DeclaringType.Assembly.GetType('Lexicon', $true); $kinds = (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentKinds', $true); $known = $kinds::new($lexicon.GetMethod('Find').CreateDelegate([Func[string, int]]), $lexicon.GetMethod('Capabilities').CreateDelegate([Func[int, int]])); $kinds.GetMethod('Of').CreateDelegate([Func[string, int]], $known) } }
     # The words are listed once, compiled where the package has it, for every rule below.
     if ($lists -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian') { $null = Get-StudentWords $read (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentSpoken', $true) }
-    $turned = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { $turns = $Reading ? $Reading.Turns : $null; if (!$turns) { $turns = [StudentTurns]::new($lists); $turns.Kind = $kinds; $turns.Reading = $Reading; if ($Reading) { $Reading.Turns = $turns } }; Read-StudentTurns $turns $read })
-    $relations = $null; $related = @(if ($relate -and $read.Complete) { $relations = $Reading ? $Reading.Relations : $null; if (!$relations) { $about = $Reading ? $Reading.Turns : [StudentTurns]::new($lists); $about.Kind = $kinds; $relations = [StudentRelations]::new($about); $relations.Ids.Table = Use-KokorokuPart $System 'Bearings' { [StudentBearings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'WordBearings'))) }; if ($Reading) { $Reading.Relations = $relations } }; Read-StudentRelations $relations $read $turned })
-    $commas = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { Read-StudentCommas (Use-KokorokuPart $System 'Commas' { [StudentCommas]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'CommaRules')), $System.Manifest.Resources.CommaRules.SHA256.Substring(0, 12), $lists) }) $read })
+    $turned = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { $turns = $Reading ? $Reading.Turns : $null; if (!$turns) { $sets = Use-KokorokuPart $System 'TurnLists' { Open-StudentTurnLists }; $turns = (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentTurns', $true)::new($lists.Small, $sets.Base, $sets.Person, $sets.Joining, $sets.People, $sets.Helping, [StudentBreaths]::Which, $kinds); if ($Reading) { $Reading.Turns = $turns } }; Read-StudentTurns $turns $read $Reading })
+    $relations = $null; $related = @(if ($relate -and $read.Complete) { $relations = $Reading ? $Reading.Relations : $null; if (!$relations) { $sets = Use-KokorokuPart $System 'TurnLists' { Open-StudentTurnLists }; $about = $Reading ? $Reading.Turns : (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentTurns', $true)::new($lists.Small, $sets.Base, $sets.Person, $sets.Joining, $sets.People, $sets.Helping, [StudentBreaths]::Which, $kinds); $relations = [StudentRelations]::new($about); $relations.Ids.Table = Use-KokorokuPart $System 'Bearings' { [StudentBearings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'WordBearings'))) }; if ($Reading) { $Reading.Relations = $relations } }; Read-StudentRelations $relations $read $turned })
+    $commas = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { Read-StudentCommas (Use-KokorokuPart $System 'Commas' { $made = [StudentCommas]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'CommaRules')), $System.Manifest.Resources.CommaRules.SHA256.Substring(0, 12), $lists); $made.Settle((Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentCommaFinder', $true)); $made }) $read })
     if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) {
-        $commas = @(@($commas) + @(Read-StudentBreaths (Use-KokorokuPart $System 'Breaths' { $made = [StudentBreaths]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'BreathRules')), $System.Manifest.Resources.BreathRules.SHA256.Substring(0, 12), $lists); $made.Kind = $kinds; $made }) $read $Reading ([int[]]@($commas.Where({ $_.Rest -lt 100 }).ForEach({ $_.Word })))) | Sort-Object Word)
+        $commas = @(@($commas) + @(Read-StudentBreaths (Use-KokorokuPart $System 'Breaths' { $made = [StudentBreaths]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'BreathRules')), $System.Manifest.Resources.BreathRules.SHA256.Substring(0, 12), $lists); $made.Settle((Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentBreathing', $true), $kinds); $made }) $read $Reading ([int[]]@($commas.Where({ $_.Rest -lt 100 }).ForEach({ $_.Word })))) | Sort-Object Word)
     }
     $phones = [string]$read.KokoroPhones; if (!$read.Complete -or !$phones -or $phones.Length -gt 510) { throw 'FAIL_PHONEMIZER' }; & $lap 'Pronunciation'
     $ours = $choose.Timing -cnotin 'Shipping', 'Stock'; $asks = $choose.Timing -ceq 'Shipping' -or $choose.Pitch -cne 'Stock' -or $choose.Field -cin 'Shipping', 'Split'
@@ -8329,10 +9274,12 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $weak = !$asks ? 0 : $kernel::Resolve($ask, $index.Keys, $index.Bindings, $index.Fixed, $model.Duration.Support, $rows, $durationRows, $motionRows, $values, $factors, $unsupported)
     if ($weak -lt 0) { throw "FAIL_INSUFFICIENT_DATA at token $(-1 - $weak) (symbol $($phones[-2 - $weak]))" }; [Array]::Resize[int]([ref]$unsupported, $weak)
 
-    $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
+    # One row for a voice, whatever is said: the row for 121 sounds, typical of long speech. The original takes the row by the passage's
+    # length, so where a text was cut could be heard.
+    $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($ours -and $choose.Field -cnotin 'Shipping', 'Split' ? 120 : $phones.Length - 1), $style, 0, 128)
     $contexts = $null
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
-    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read; foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts ($relate -and $relations ? $relations.Calls : $null); if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones $Place (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves')).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read ([bool]$Place.Open) ([string[]]($Place.Before ?? @())); foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves'); if ($relate -and $relations) { Set-StudentCallRest ([string]$read.KokoroPhones) $durations $contexts $relations.Calls }; if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { $endings = if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively') { Use-KokorokuPart $System 'QuestionEndings' { [StudentQuestionEndings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'QuestionEndings'))) } }; if ($endings) { Set-StudentQuestionShapes $questions $endings $contexts $phones $Reading } else { Set-StudentQuestionEnds $questions $Reading }; Set-StudentTurnTime $questions $phones $durations }
     $amazed = if ($relate -and $endings) { @(Find-StudentAmazed $questions $contexts) }; foreach ($m in $amazed) { $v = Get-StudentStressed $phones $contexts $m.By; if ($v -ge 0) { $durations[$v + 1] += 1 }; $v = Get-StudentStressed $phones $contexts $m.Last; if ($v -ge 0) { $durations[$v + 1] += 2 } }
     # What is leaned on is also held: 175 ms at least, and a question word 250.
@@ -8344,11 +9291,14 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     if ($Measure) { if ($related -and $contexts) { Add-StudentRelatedHold $related $contexts $phones $durations }; return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; Questions = $questions; Contexts = $contexts; Commas = $commas } }
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
     else {
-        $curves = $kernel::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }
+        # Nor is a sound told how far through the passage it stands: 2 to 5 as in the middle of 150.
+        if ($Place) { for ($at = 0; $at -lt $values.Length; $at += 23) { $values[$at + 2] = 0.5; $values[$at + 3] = 1.0 / 75; $values[$at + 4] = 1.0 / 75; $values[$at + 5] = [Math]::Log(151.0) / 5.0 } }
+        $motion = $Place ? (Open-KokorokuKernel $System 'CurvesKernel' 'StudentMotion') : $kernel
+        $curves = $motion::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }
         $ticks = [int]($curves.Length / 2); $pitch = [float[]]::new($ticks); $energy = [float[]]::new($ticks); [Array]::Copy($curves, 0, $pitch, 0, $ticks); [Array]::Copy($curves, $ticks, $energy, 0, $ticks)
     }
     if ($choose.Pitch -ceq 'Steady') { $pitch = $split.Kernel::Smooth($pitch) }
-    if ($choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts) { $ticksKernel = Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves'; Set-StudentMelody (Use-KokorokuPart $System 'OpenMelody' { Open-StudentMelody $System }) $contexts $phones $durations $pitch $energy $System.Manifest.Stages.Pitch[$choose.Pitch].Range $ticksKernel; Set-StudentDips (Use-KokorokuPart $System 'Dips' { Read-StudentDips ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'EnergyDips'))) }) $phones $durations $energy $ticksKernel }
+    if ($choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts) { $ticksKernel = Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves'; Set-StudentMelody (Use-KokorokuPart $System 'OpenMelody' { Open-StudentMelody $System }) $contexts $phones $durations $pitch $energy $System.Manifest.Stages.Pitch[$choose.Pitch].Range $ticksKernel $Place; Set-StudentDips (Use-KokorokuPart $System 'Dips' { Read-StudentDips ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'EnergyDips'))) }) $phones $durations $energy $ticksKernel }
     if ($spans) { Set-StudentReadingPitch $spans $durations $pitch 196.7 }
     if ($contexts -and $System.Manifest.Stages.Pitch[$choose.Pitch].Accents) { Set-StudentAccents (Use-KokorokuPart $System 'Leans' { [StudentLeans]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'WordLeans'))) }) $contexts $phones $durations $pitch $energy $Reading $System.Manifest.Stages.Pitch[$choose.Pitch].Accents $ticksKernel }
     if ($turned -and $contexts -and $choose.Pitch -cne 'Stock') { Set-StudentLeaned @($turned.Where({ ($contexts.Types[$_.Word] -band 64) -eq 0 })) $contexts $phones $durations $pitch $energy }
@@ -8362,6 +9312,8 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     # Every rule above speaks at Heart's height. Another voice says the same melody at its own, by the ratio of the two middles.
     $height = $System.Manifest.VoicePacks.Height ? $System.Manifest.VoicePacks.Height[$choose.Voice] : $null; if ($height -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian') { for ($t = 0; $t -lt $pitch.Length; $t++) { if ($pitch[$t] -ge 40) { $pitch[$t] *= $height } } }; & $lap 'Pitch'
     if ($Haste.Shaped) { & $Haste.Shaped $pitch $style }
+    # Bare: everything but the field, for the window, which makes the field on a grid of its own.
+    if ($Haste.Bare) { return [pscustomobject]@{ Read = $read; Phones = $phones; Tokens = $tokens; Durations = $durations; F0 = $pitch; N = $energy; Contexts = $contexts } }
     if ($decoder) { $field = $Haste ? (Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy ([Math]::Max(1, [int]$Haste.Threads)) ([int]$Haste.Lead) $Haste.Early) : (Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy) }
         elseif ($choose.Field -ceq 'Stock') { $field = [float[]](Invoke-KokorokuStock $System $phones $style $durations $pitch $energy).Features }
         elseif ($choose.Field -ceq 'Split') { $field = $split.Kernel::Play($tokens, $durations, $split.Kernel::Add($rows, $factors, $split.Rows), $pitch, $energy, $split.Steady, $split.Columns) }
@@ -8372,11 +9324,31 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
 
 # Says a few sentences to nobody, so that the rules are compiled before the first words that count. Nothing in them is remembered:
 # what is said afterwards is the same as without. Between them they have a quotation, numbers, a question, stops of every kind and long runs.
-function Start-KokorokuStages($System) {
-    foreach ($line in 'Yes.', 'Well, she said, "Is it really 1984 already?" and he laughed.', 'He gave the red book to her, and she gave the blue one to him; that was all.',
+function Start-KokorokuStages($System, [int] $From = 0, [int] $To = 6) {
+    $lines = 'Yes.', 'Well, she said, "Is it really 1984 already?" and he laughed.', 'He gave the red book to her, and she gave the blue one to him; that was all.',
         'It was cold, and the wind had been blowing since morning, but nobody in the house seemed to mind it very much.', '"No!" cried Anna. "Leave me here, then, if you must go."',
-        'When they reached the bridge at half past ten, the water was so high that they had to turn back.') { $null = Invoke-KokorokuStages $System $line }
-    $null = Invoke-KokorokuStages $System 'It was cold, and the wind had been blowing since morning.' @{} $null $false $null @{ Threads = 2; Lead = 96; Shaped = { }; Early = { } }
+        'When they reached the bridge at half past ten, the water was so high that they had to turn back.'
+    for ($i = $From; $i -le $To; $i++) {
+        if ($i -lt 6) { $null = Invoke-KokorokuStages $System $lines[$i] }
+        else { $null = Invoke-KokorokuStages $System 'It was cold, and the wind had been blowing since morning.' @{} $null $false $null @{ Threads = 2; Lead = 96; Shaped = { }; Early = { } } }
+    }
+}
+
+# What workers that read from one queue share: a turn to warm up, for all but one of them, so that one is always free for text, and how many are at rest.
+function New-KokorokuCrew([int] $Workers) { @{ Turn = [Threading.SemaphoreSlim]::new([Math]::Max(1, $Workers - 1)); Rest = [Threading.SemaphoreSlim]::new($Workers); Workers = $Workers } }
+
+# The next job for a worker that has said Start-KokorokuStages' first line, or nothing once the queue has ended. While no worker has text it says
+# the other lines, one at a time, so text that comes meanwhile goes to the worker that is free. Own is the worker's: @{ Next = 1; Busy = $false }.
+function Receive-KokorokuJob($System, $Jobs, $Crew, $Own) {
+    if ($Own.Busy) { $Own.Busy = $false; $null = $Crew.Rest.Release() }
+    $job = $null; $found = $false
+    while (!$found -and $Own.Next -le 6 -and !$Jobs.IsCompleted) {
+        $found = $Jobs.TryTake([ref]$job, 0); if ($found) { break }
+        if ($Crew.Rest.CurrentCount -eq $Crew.Workers -and $Crew.Turn.Wait(0)) { try { Start-KokorokuStages $System $Own.Next $Own.Next; $Own.Next++ } finally { $null = $Crew.Turn.Release() } }
+        else { $found = $Jobs.TryTake([ref]$job, 5) }
+    }
+    if (!$found) { $found = $Jobs.TryTake([ref]$job, -1) }
+    if ($found) { $Crew.Rest.Wait(); $Own.Busy = $true; $job }
 }
 
 # Text to speech with everything that was decided on the way. Without Sound it stops before the generator.
@@ -8423,6 +9395,199 @@ class StudentPassage {
     [string] $Ends            # Text, Sentence, Mark or Word: what it was cut after
     [int] $Rest               # silence from its last sound to the next passage's first, 80 a second
 }
+# A talk: text comes in pieces of any size, and speech goes out on a fixed grid. There are no passages in it. Each sentence is read
+# once, with two sentences in view on either side, and its phones, lengths, pitch and noise are then settled. The field is made from
+# what is settled, Span frames at a time, with twelve more on either side that are dropped. So neither the size of the pieces nor how
+# many sentences are read together leaves a trace. A paragraph ends at a blank line, and she comes to rest there.
+class StudentTalk {
+    [object] $System
+    [object] $Decoder
+    [float[]] $Style
+    [int] $Span = 192                    # frames, 40 a second: the 4.8 s that the generator takes
+    [int] $Near = 2                      # sentences in view on either side
+    [int] $Most = 420                    # characters read at once
+    [long] $Ticks                        # made so far, 80 a second
+    [string[]] $Before = [string[]]::new(0)    # the last forty words said before it
+    [int] $Longest = 380                 # characters of one sentence read at once
+    [bool] $Ended
+    [System.Collections.Generic.List[object]] $Paragraphs = [System.Collections.Generic.List[object]]::new()
+}
+# What has been read and is out of view leaves it, so it doesn't grow however long the paragraph is. Sentences here are what is settled
+# as one: a sentence, or a part of one that is too long or that the voice couldn't wait for.
+class StudentParagraph {
+    [System.Text.StringBuilder] $Buffer = [System.Text.StringBuilder]::new()
+    # Before the first character still here: forty words, the mark, whether a quotation is open and how many sentences had ended.
+    [string[]] $Before
+    [int] $Mark = 6
+    [bool] $Quoted
+    [int] $Past
+    [string] $Text = ''                  # what the buffer held when it was last looked at
+    [int] $Looked                        # characters searched for the ends of sentences
+    [bool] $Whole                        # nothing more comes
+    [System.Collections.Generic.List[int]] $Ends = [System.Collections.Generic.List[int]]::new()     # of each sentence, in characters
+    [System.Collections.Generic.List[int]] $Marks = [System.Collections.Generic.List[int]]::new()    # what it ends on, as Mark in Place
+    [System.Collections.Generic.List[int]] $Counts = [System.Collections.Generic.List[int]]::new()   # sentences that had ended by then
+    [System.Collections.Generic.List[bool]] $Open = [System.Collections.Generic.List[bool]]::new()   # a quotation goes on after it
+    [int] $Read                          # sentences settled
+
+    [bool] $Settled                      # all of them
+    # Settled and not yet made: the sounds from Sound on, the ticks from Frame on.
+    [object] $Stream
+    [System.Collections.Generic.List[int]] $Durations = [System.Collections.Generic.List[int]]::new()
+    [System.Collections.Generic.List[float]] $Numbers = [System.Collections.Generic.List[float]]::new()
+    [System.Collections.Generic.List[float]] $Pitch = [System.Collections.Generic.List[float]]::new()
+    [System.Collections.Generic.List[float]] $Noise = [System.Collections.Generic.List[float]]::new()
+    [int] $Frame                         # the first frame still held
+    [int] $Made                          # frames given out
+    [int] $Frames                        # frames settled
+}
+# Before: the forty words said before this talk, for one that is part of a longer one (Split-KokorokuTalk).
+function Open-KokorokuTalk($System, [string[]] $Before = [string[]]::new(0)) {
+    $talk = [StudentTalk]::new(); $talk.Before = $Before; $talk.System = $System; $talk.Decoder = Open-KokorokuDecoder $System $System.Composition.Field; $d = $talk.Decoder
+    # One level and one row of the voice for all of it, as for 120 sounds.
+    $sounds = $d.Sounds -gt 0 ? $d.Sounds : 120; for ($i = 0; $i -lt 20; $i++) { $d.Parts[54 + $i] = $d.Kernel::Settle($d.Levels, $i, $d.Directions, $d.Shares, ($sounds - 3) * $d.Directions) }
+    $talk.Style = [float[]]::new(128); [Array]::Copy((Open-KokorokuVoice $System $System.Composition.Voice), 128 * 120, $talk.Style, 0, 128); $talk
+}
+# More text. -End: nothing comes after it.
+function Add-KokorokuTalk([StudentTalk] $Talk, [string] $Text, [switch] $End) {
+    if ($Talk.Ended) { throw 'The talk has ended.' }
+    foreach ($m in [regex]::Matches($Text, '\n|[^\s]+|[^\S\n]+')) {
+        $c = $m.Value[0]; $now = $Talk.Paragraphs.Count ? $Talk.Paragraphs[-1] : $null
+        if ([char]::IsWhiteSpace($c)) {
+            # A second line end with nothing but blanks since the first closes the paragraph. Any other white space is one blank.
+            if ($now -and !$now.Whole -and $now.Buffer.Length) { $last = $now.Buffer[$now.Buffer.Length - 1]; if ($c -ceq [char]10 -and $last -ceq [char]10) { $now.Buffer.Length--; $now.Whole = $true } elseif ($c -ceq [char]10) { if ($last -ceq [char]32) { $now.Buffer.Length-- }; $null = $now.Buffer.Append([char]10) } elseif ($last -cne [char]32 -and $last -cne [char]10) { $null = $now.Buffer.Append([char]32) } }
+            continue
+        }
+        if (!$now -or $now.Whole) {
+            if ($now) { $Talk.Before = Get-KokorokuLastWords $now.Buffer.ToString() $now.Buffer.Length $now.Before }
+            $now = [StudentParagraph]::new(); $now.Before = $Talk.Before; $now.Stream = New-StudentTextStream $Talk.Decoder.Text; $Talk.Paragraphs.Add($now) }
+        if ($now.Buffer.Length -and $now.Buffer[$now.Buffer.Length - 1] -ceq [char]10) { $now.Buffer.Length--; $null = $now.Buffer.Append([char]32) }; $null = $now.Buffer.Append($m.Value)
+    }
+    if ($End) { $Talk.Ended = $true; if ($Talk.Paragraphs.Count) { $Talk.Paragraphs[-1].Whole = $true } }
+}
+# The last forty words before character At, with those of Before where there aren't as many. Only the text decides them, so whoever
+# reads a paragraph can know them without having read what comes before it.
+function Get-KokorokuLastWords([string] $Text, [int] $At, [string[]] $Before) {
+    $words = [string[]]::new(40); $n = 40
+    $m = [regex]::new("[\p{L}\p{Nd}](?:[\p{L}\p{Nd}]|['\u2019](?=\p{L}))*", 'CultureInvariant, RightToLeft').Match($Text, 0, $At); while ($m.Success -and $n) { $words[--$n] = $m.Value; $m = $m.NextMatch() }
+    for ($i = $Before.Length - 1; $i -ge 0 -and $n; $i--) { $words[--$n] = $Before[$i] }
+    , [string[]]$words[$n..39].Where({ $_ })
+}
+# Settles that a sentence, or a part of one, ends before character End.
+function Add-KokorokuSentence([StudentParagraph] $In, [int] $End, [bool] $Whole = $true) {
+    $n = $In.Ends.Count; $from = $n ? $In.Ends[-1] : 0; $open = $n ? $In.Open[-1] : $In.Quoted; $mark = 0; $last = 0; $text = $In.Text
+    for ($i = $from; $i -lt $End; $i++) { switch ([int]$text[$i]) { 0x201C { $open = $true } 0x201D { $open = $false } 34 { $open = !$open } 46 { $mark = 3 } 33 { $mark = 4 } 63 { $mark = 5 } 44 { $last = 1 } 58 { $last = 2 } 59 { $last = 2 } default { if ([char]::IsLetterOrDigit($text[$i])) { $last = 0 } } } }
+    $In.Ends.Add($End); $In.Marks.Add($Whole ? ($mark ? $mark : 3) : $last); $In.Open.Add($open); $In.Counts.Add(($n ? $In.Counts[-1] : $In.Past) + [int]$Whole)
+}
+# A sentence too long to be read at once ends in parts: at its last comma, colon or dash that leaves a third, else between words.
+function Split-KokorokuSentence([StudentParagraph] $In, [int] $To, [int] $Longest) {
+    while ($true) {
+        $from = $In.Ends.Count ? $In.Ends[-1] : 0; if ($To - $from -le $Longest) { return }; $text = $In.Text; $at = 0; $word = 0
+        for ($i = $from + $Longest - 1; $i -gt $from -and !$at; $i--) { if ($text[$i] -cne [char]32) { continue }; if (!$word) { $word = $i }; if ($i - $from -lt $Longest / 3) { break }; if (',;:'.Contains($text[$i - 1]) -or $text[$i - 1] -ceq [char]0x2014) { $at = $i } }
+        if (!$at) { $at = $word ? $word : $from + $Longest - 1 }; Add-KokorokuSentence $In ($at + 1) $false
+    }
+}
+# Finds the sentences whose end is sure: the next word is here and begins with a capital, or nothing comes after.
+function Find-KokorokuSentences([StudentParagraph] $In, [int] $Longest) {
+    if ($In.Buffer.Length -ne $In.Text.Length) { $In.Text = $In.Buffer.ToString() }; $text = $In.Text; $from = $In.Ends.Count ? $In.Ends[-1] : 0
+    foreach ($m in [regex]::Matches($text.Substring($In.Looked), '[.!?\u2026]+["\u201D\u2019'')\]]*(?=\s)')) {
+        $at = $In.Looked + $m.Index; $end = $at + $m.Length; $n = $end; while ($n -lt $text.Length -and !([char]::IsLetterOrDigit($text[$n]))) { $n++ }
+        if ($n -ge $text.Length) { break }; if ([char]::IsLower($text[$n])) { continue }
+        if ($text[$at] -ceq [char]46) { $back = [Math]::Max(0, $at - 8); if ([regex]::IsMatch($text.Substring($back, $at - $back), '(?:^|[^\p{L}])(?:Mr|Mrs|Ms|Dr|Prof|Rev|Hon|Capt|Cmdr|Cdr|Lt|Col|Gen|Maj|Sgt|Cpl|Adm|Ens|St|Gov|Sen|Rep|Messrs|Mme|Mlle|vs|\p{Lu})$')) { continue } }
+        # Marks without a word belong to what follows.
+        $spoken = $false; for ($i = $from; $i -lt $end -and !$spoken; $i++) { $spoken = [char]::IsLetterOrDigit($text[$i]) }; if (!$spoken) { continue }
+        Split-KokorokuSentence $In $end $Longest; Add-KokorokuSentence $In ($end + 1); $from = $end + 1
+    }
+    # Forty more characters than a part has: by then a sentence that ends within it has been found, whatever the pieces were.
+    $rest = $text.Length - $from; if (!$In.Whole) { if ($rest -ge $Longest + 40) { Split-KokorokuSentence $In ($text.Length - 40) $Longest }; $In.Looked = $In.Ends.Count ? $In.Ends[-1] : 0; return }
+    $spoken = $false; for ($i = $from; $i -lt $text.Length -and !$spoken; $i++) { $spoken = [char]::IsLetterOrDigit($text[$i]) }
+    if ($spoken) { Split-KokorokuSentence $In $text.Length $Longest; Add-KokorokuSentence $In $text.Length } elseif ($rest -gt 0 -and $In.Ends.Count -gt $In.Read) { $In.Ends[$In.Ends.Count - 1] = $text.Length }; $In.Looked = $text.Length
+}
+# Reads the next sentences that have enough in view. -Now: also those that have not, for a voice about to run dry. When only the
+# beginning of a sentence is here, its whole words are read as if a comma followed: she holds on, and the rest is read as its
+# continuation. Gives how many.
+function Read-KokorokuTalk([StudentTalk] $Talk, [StudentParagraph] $In, [switch] $Now, [int] $Threads = 1) {
+    Find-KokorokuSentences $In $Talk.Longest; $all = $In.Ends.Count; $a = $In.Read; $held = $false
+    if ($a -ge $all -and $Now -and !$In.Whole) {
+        $from = $all ? $In.Ends[-1] : 0; $stop = $In.Text.Length - 1; while ($stop -ge $from -and ![char]::IsWhiteSpace($In.Text[$stop])) { $stop-- }
+        for ($i = $from; $i -lt $stop -and !$held; $i++) { $held = [char]::IsLetterOrDigit($In.Text[$i]) }
+        if ($held) { Add-KokorokuSentence $In ($stop + 1) $false; $In.Looked = $stop + 1; $all++ }
+    }
+    if ($a -ge $all) { if ($In.Whole) { $In.Settled = $true }; return 0 }
+    $ready = $In.Whole -or $Now ? $all : $all - $Talk.Near; if ($a -ge $ready) { return 0 }
+
+    $begin = { param($k) $k ? $In.Ends[$k - 1] : 0 }; $near = $Talk.Near; $to = $ready - 1; $read = $null
+    # For the first words only what a span needs, about nine seconds of it. How many are read together changes nothing but the time.
+    if (!$In.Frames) { for ($k = $a; $k -lt $to; $k++) { if ($In.Ends[$k] - (& $begin $a) -ge 140) { $to = $k } } }
+    while ($true) {
+        $first = [Math]::Max(0, $a - $near); $last = [Math]::Min($all - 1, $to + $near); $at = & $begin $first; $long = $In.Ends[$last] - $at
+        if ($long -gt $Talk.Most -and $to -gt $a) { $to--; continue }; if ($long -gt $Talk.Most -and $near) { $near--; continue }
+        $place = @{ Before = (Get-KokorokuLastWords $In.Text $at $In.Before); Sentences = $first ? $In.Counts[$first - 1] : $In.Past; Mark = $first ? $In.Marks[$first - 1] : $In.Mark; Open = $first ? $In.Open[$first - 1] : $In.Quoted }
+        $view = $In.Text.Substring($at, $long).Trim()
+        # What ends without a mark of its own goes on.
+        $goes = $In.Counts[$last] -eq ($last ? $In.Counts[$last - 1] : $In.Past) -and !$In.Marks[$last]
+        if ($goes) { $view = [Text.StringBuilder]::new($view).Append([char]44).ToString() }
+        $read = Invoke-KokorokuStages $Talk.System $view @{} $null $false $null @{ Bare = $true } $place; break
+    }
+    # Where each sentence's first word is, by counting letters and figures, which no rule for marks changes.
+    $said = $read.Read.Spoken; $written = [string]$read.Read.Written; $cut = [int[]]::new($last - $first + 2); $cut[-1] = $goes ? $said.To[-1] + 1 : $read.Phones.Length; $w = 0; $seen = 0; $p = 0
+    for ($k = $first + 1; $k -le $last; $k++) {
+        $want = 0; for ($i = $at; $i -lt $In.Ends[$k - 1]; $i++) { if ([char]::IsLetterOrDigit($In.Text[$i])) { $want++ } }
+        while ($p -lt $written.Length -and ($seen -lt $want -or !([char]::IsLetterOrDigit($written[$p])))) { if ([char]::IsLetterOrDigit($written[$p])) { $seen++ }; $p++ }
+        while ($w -lt $said.Said.Count -and $said.Said[$w].SourceStart -lt $p) { $w++ }; if ($w -ge $said.Said.Count) { throw 'A sentence without a word.' }; $cut[$k - $first] = $said.From[$w]
+    }
+    $x = $cut[$a - $first]; $y = $cut[$to - $first + 1]; $ends = $In.Whole -and $to -eq $all - 1
+    # The edges belong to the first sentence and the last.
+    $i0 = $a ? $x + 1 : 0; $i1 = $ends ? $read.Tokens.Length : $y + 1; $t0 = 0; for ($i = 0; $i -lt $i0; $i++) { $t0 += 2 * $read.Durations[$i] }; $n = 0; for ($i = $i0; $i -lt $i1; $i++) { $n += 2 * $read.Durations[$i]; $In.Durations.Add($read.Durations[$i]) }
+    $In.Pitch.AddRange([ArraySegment[float]]::new($read.F0, $t0, $n)); $In.Noise.AddRange([ArraySegment[float]]::new($read.N, $t0, $n)); $In.Frames += $n -shr 1
+    # A paragraph read at one go needs no stream. Its numbers are the same.
+    if (!$a -and $ends) { $In.Numbers.AddRange([float[]](Get-StudentTextNumbers $Talk.Decoder.Text $read.Tokens $Threads)); $In.Stream.Ended = $true }
+    else { $In.Numbers.AddRange([float[]](Step-StudentTextStream $In.Stream ([int[]]$read.Tokens[$i0..($i1 - 1)]) -End:$ends)) }; $In.Read = $to + 1; $In.Settled = $ends
+    # What is out of view goes, some sentences at a time.
+    $k = $In.Read - $Talk.Near; if ($k -ge 8 -and !$ends) {
+        $gone = $In.Ends[$k - 1]; $In.Before = Get-KokorokuLastWords $In.Text $gone $In.Before; $In.Mark = $In.Marks[$k - 1]; $In.Quoted = $In.Open[$k - 1]; $In.Past = $In.Counts[$k - 1]
+        $null = $In.Buffer.Remove(0, $gone); $In.Text = $In.Buffer.ToString(); $In.Looked -= $gone; $In.Read -= $k
+        $In.Ends.RemoveRange(0, $k); $In.Marks.RemoveRange(0, $k); $In.Open.RemoveRange(0, $k); $In.Counts.RemoveRange(0, $k); for ($i = 0; $i -lt $In.Ends.Count; $i++) { $In.Ends[$i] -= $gone }
+    }
+    $to - $a + 1
+}
+# Text that is all here, for several workers: its paragraphs, each with the forty words before it. A worker reads one as a talk of its own,
+# Open-KokorokuTalk $system $part.Before, and its pieces are those the whole talk gives. Only At begins at zero in each.
+function Split-KokorokuTalk([string] $Text) {
+    $before = [string[]]::new(0); foreach ($part in [regex]::Split($Text, '\n[^\S\n]*\n\s*')) { if ([string]::IsNullOrWhiteSpace($part)) { continue }; [pscustomobject]@{ Text = $part; Before = $before }; $before = Get-KokorokuLastWords $part $part.Length $before }
+}
+# The next piece of field, or nothing when what is settled doesn't reach far enough. In order: Field, 512 channels by ticks, F0, Style, At, the
+# tick of the talk it begins on, and Rest, whether she comes to rest after it. -Now: the voice is about to run dry, so give what there is
+# here, an unfinished sentence up to its last whole word too, so ask only then. A piece given out is never changed. One call at a time on a talk.
+function Step-KokorokuTalk([StudentTalk] $Talk, [switch] $Now, [int] $Threads = 1) {
+    while ($Talk.Paragraphs.Count) {
+        $in = $Talk.Paragraphs[0]; $to = 0
+        while ($true) {
+            $have = 0; $tokens = [int]($in.Numbers.Count / 512); $sum = $in.Frame; for ($i = 0; $i -lt $tokens; $i++) { $sum += $in.Durations[$i] }; $have = $in.Settled ? $in.Frames : $sum - 12
+            $to = [Math]::Min($in.Made + $Talk.Span, $have); if ($to -eq $in.Made + $Talk.Span -or ($in.Settled -and $in.Stream.Ended)) { break }
+            if ($in.Settled -or !(Read-KokorokuTalk $Talk $in -Now:$Now -Threads $Threads)) {
+                # The last sentence can be read before it is known to be the last. Then what the text step held back comes now.
+                if ($in.Settled) { if (!$in.Stream.Ended) { $in.Numbers.AddRange([float[]](Step-StudentTextStream $in.Stream ([int[]]::new(0)) -End)) } }
+                elseif (!$Now -or $in.Frames -le $in.Made) { return }
+                # All that is settled, though it doesn't fill the span. What follows goes on from there.
+                else { $in.Numbers.AddRange([float[]](Step-StudentTextStream $in.Stream ([int[]]::new(0)) -Flush)); $to = [Math]::Min($in.Made + $Talk.Span, $in.Frames); break }
+            }
+        }
+        if ($to -le $in.Made) { if (!$in.Settled) { return }; $Talk.Paragraphs.RemoveAt(0); continue }
+        $d = $Talk.Decoder; $type = $d.Kernel.Assembly.GetType('StudentPlayPart', $true); $n = $to - $in.Made; $field = [float[]]::new(1024 * $n); $lead = $in.Made - $in.Frame; $tokens = [int]($in.Numbers.Count / 512)
+        $lengths = [int[]]$in.Durations.GetRange(0, $tokens).ToArray(); $frames = 0; foreach ($v in $lengths) { $frames += $v }; $numbers = $in.Numbers.ToArray(); $pitch = $in.Pitch.GetRange(0, 2 * $frames).ToArray(); $noise = $in.Noise.GetRange(0, 2 * $frames).ToArray()
+        $shares = [Math]::Max(1, [Math]::Min($Threads, [int][Math]::Ceiling($n / 36.0))); if (!$d.Desks) { $d.Desks = [Collections.Generic.List[object]]::new() }; while ($d.Desks.Count -lt $shares) { $d.Desks.Add([float[][]]::new(14)) }
+        $jobs = @(for ($i = 0; $i -lt $shares; $i++) { $p = $type::new(); $p.Parts = $d.Parts; $p.Shape = $d.Shape; $p.Text = $numbers; $p.Durations = $lengths; $p.Pitch = $pitch; $p.Noise = $noise; $p.Work = $d.Desks[$i]; $p.Steady = $d.Steady; $p.Frames = $frames; $p.Margin = 12
+            $p.From = $lead + [int][Math]::Floor($n * $i / $shares); $p.To = $lead + [int][Math]::Floor($n * ($i + 1) / $shares); $p.Field = $field; $p.Width = $n; $p.Skip = $lead; $p })
+        Invoke-StudentParts $jobs
+        $made = [pscustomobject]@{ Field = $field; F0 = $in.Pitch.GetRange(2 * $lead, 2 * $n).ToArray(); N = $in.Noise.GetRange(2 * $lead, 2 * $n).ToArray(); Style = $Talk.Style; At = $Talk.Ticks; Rest = $in.Settled -and $to -eq $in.Frames }
+        $in.Made = $to; $Talk.Ticks += 2 * $n
+        # What lies more than twelve frames behind is done with.
+        $drop = 0; $gone = 0; while ($drop -lt $tokens -and $in.Frame + $gone + $in.Durations[$drop] -le $to - 12) { $gone += $in.Durations[$drop]; $drop++ }
+        if ($drop) { $in.Durations.RemoveRange(0, $drop); $in.Numbers.RemoveRange(0, 512 * $drop); $in.Pitch.RemoveRange(0, 2 * $gone); $in.Noise.RemoveRange(0, 2 * $gone); $in.Frame += $gone }
+        if ($made.Rest) { $Talk.Paragraphs.RemoveAt(0) }; return $made
+    }
+}
 function Split-KokorokuText($System, [string] $Text, [int] $Limit = 942) {
     $breaks = [Collections.Generic.List[object]]::new(); $close = '["\u201D\u2019'')\]]*'
     foreach ($m in [regex]::Matches($Text, "[.!?\u2026]+$close(?=\s)|\n\s*\n|[,;:]$close(?=\s)|\u2014$close|\s(?=\S)")) {
@@ -8449,8 +9614,9 @@ function Split-KokorokuText($System, [string] $Text, [int] $Limit = 942) {
                 if ($break.Rank -ge 3) { $sentence = $b } elseif ($break.Rank -eq 2) { $mark = $b } else { $word = $b }
                 if ($size -gt $most) { break }
             }
-            # What is left may be shorter than half a window. Then the end is the place, and not the word before it.
-            $half = $from + $most / 2; $pick = $null -ne $sentence -and ($breaks[$sentence].End -ge $half -or $breaks[$sentence].Rank -eq 4) ? $sentence : $null -ne $mark -and ($breaks[$mark].End -ge $half) ? $mark : $word ?? $mark ?? $sentence
+            # Never inside a sentence while a whole one fits, however short it is. A line break ends nothing, a blank line does. One
+            # sentence too long to fit is cut at a mark, and between words only where no mark reaches half the window.
+            $half = $from + $most / 2; $pick = $null -ne $sentence ? $sentence : $null -ne $mark -and ($breaks[$mark].End -ge $half) ? $mark : $word ?? $mark
             if ($null -eq $pick) { throw "No place to cut at character $from fits $Limit ticks." }; if ($best -and $best.Break -ge $pick) { break }
             $one = & $measure $from $breaks[$pick].End; if (!$one) { $best = [pscustomobject]@{ Break = $pick; One = $null }; break }
             if ($one.Ticks -gt $Limit) { $over = $breaks[$pick].End; if ($best) { break }; $most = [Math]::Max(1, [int](0.97 * $most * $Limit / $one.Ticks)); $most = [Math]::Min($most, $over - $from - 1); continue }
@@ -8519,7 +9685,7 @@ function Get-KokorokuParts($System) {
     foreach ($name in $System.Manifest.Voices.Keys | Sort-Object) { $a = $System.Manifest.Voices[$name]; [pscustomobject]@{ Stage = 'Voice'; Name = $name; Status = $a.Status; Resources = & $here @($a.Resource).Where({ $_ }); InUse = $System.Composition.Voice -ceq $name; Open = $a.Open } }
 }
 
-function Open-Kokoroku([string] $Source, [string] $Assets, [string] $Composition = 'Shipping') {
+function Open-Kokoroku([string] $Source, [string] $Assets, [string] $Composition = 'Preferred') {
     $root = [IO.Path]::GetDirectoryName($Source); $packed = ![IO.File]::Exists("$root/Kokoroku.psd1")
     $cache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
     if ($packed) {
@@ -8532,6 +9698,7 @@ function Open-Kokoroku([string] $Source, [string] $Assets, [string] $Composition
     } else { $manifest = Import-PowerShellDataFile "$root/Kokoroku.psd1" }
     if (!$Assets) { $Assets = $env:KOKOROKU_ASSETS ? $env:KOKOROKU_ASSETS : [IO.Path]::Combine($root, '..', $manifest.Assets) }
     if (!$manifest.Compositions.ContainsKey($Composition)) { throw "No composition $Composition. There are $(@($manifest.Compositions.Keys | Sort-Object) -join ', ')." }
+    foreach ($name in $manifest.VoicePacks.Levels.Keys) { $manifest.Resources["VoiceLevels:$name"] = @{ Pack = $true; In = 'Repository'; File = "student/voice-levels/$name.f32"; SHA256 = $manifest.VoicePacks.Levels[$name]; Kind = 'Relationship' } }
     foreach ($name in $manifest.VoicePacks.SHA256.Keys) { $manifest.Resources["Pack:$name"] = @{ In = 'Assets'; File = "$($manifest.VoicePacks.Folder)/$name.pt"; SHA256 = $manifest.VoicePacks.SHA256[$name]; Kind = 'Voice' }; $manifest.Voices[$name] = @{ Form = 'Pack'; Resource = "Pack:$name"; Status = $manifest.VoicePacks.Status; About = "Kokoro $name"; Open = $manifest.VoicePacks.Open } }
     $all = [ordered]@{}; foreach ($s in 'Pronunciation', 'Relations', 'Timing', 'Pitch', 'Field', 'Voice', 'Generator', 'Gestures') { $all[$s] = $manifest.Compositions[$Composition][$s] ?? 'None' }
     New-KokorokuSystem $manifest $root ([IO.Path]::GetFullPath($Assets)) $Source (Get-FileHash -LiteralPath $Source).Hash $all $cache $packed

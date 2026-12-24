@@ -25,17 +25,16 @@ The rest of this page describes the two earlier tables. The blocker at the end i
 
 ## Run it
 
-Build the package with both optional arguments, then choose at the launcher:
+Build the package with both optional arguments. `Kokoroku.ps1` chooses the table as its `Timing` stage:
 
 ```powershell
 ./student/Build-StudentAcousticField.ps1 -Compiler $psc -RuntimeDirectory $sts -OutputPath $out/StudentTiming.dll -ClassName StudentTiming
 ./student/percepts/Build-HeartPercepts.ps1 -Baseline $baseline -StudentAssembly $student -TimingAssembly $out/StudentTiming.dll -CheckpointPath $checkpoint -OutputDirectory $out/package
-./student/Export-HeartConsole.ps1 -Directory $out/package -TimingCandidate
 ./student/Test-HeartTiming.ps1 -PackagePath $out/package/Kokoroku.dll
-& $out/package/Kokoroku.ps1 -Timing Composition -Text 'Could you pass me the salt, please?'
+(& ./Kokoroku.ps1 -Mode Api -Composition Shipping).With(@{ Timing = 'Composition' }).Voices['Heart'].Speak('Could you pass me the salt, please?')
 ```
 
-`-Timing` is `Shipping` (default), `Context` (5,836 numbers), `Composition` (5,668 numbers) or `Compact` (758). `-Silence` also writes the stated silence into N. Pins, provenance and applicability are in [HeartTiming.psd1](percepts/HeartTiming.psd1). The [fixtures](percepts/timing/fixtures.json) hold values from the acquisition module. Over 721 sequences with each table, the candidate and the acquisition module gave identical frames, durations and silence.
+`Timing` is `Shipping`, `Context` (5,836 numbers), `Composition` (5,668 numbers) or `Compact` (758). Writing the stated silence into N was a switch of the launcher that has been removed. Pins, provenance and applicability are in [HeartTiming.psd1](percepts/HeartTiming.psd1). The [fixtures](percepts/timing/fixtures.json) hold values from the acquisition module. Over 721 sequences with each table, the candidate and the acquisition module gave identical frames, durations and silence.
 
 ## Fresh material
 

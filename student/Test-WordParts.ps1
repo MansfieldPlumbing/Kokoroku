@@ -5,8 +5,10 @@ Words built from known parts against the phonemizer's spelling guess, with each 
 .DESCRIPTION
 Every dictionary word is built with its own entry withheld. Families are divided by their root, so no family counts on both sides;
 only the Kept side scores. A dictionary reading is the reference, and it has mistakes of its own.
+With -ReferencePath, a kernel from before December 24, 2026, it instead checks that both build every word alike: each dictionary word
+passed over as if unknown, and made-up words. -Share 2 -Shares 4 does the third quarter, so that four can run at once.
 #>
-param([Parameter(Mandatory)][string] $PackagePath, [Parameter(Mandatory)][string] $KernelPath, [int] $Every = 6, [string] $MissesPath)
+param([Parameter(Mandatory)][string] $PackagePath, [Parameter(Mandatory)][string] $KernelPath, [int] $Every = 6, [string] $MissesPath, [string] $ReferencePath, [int] $Share = 0, [int] $Shares = 1, [int] $MadeUp = 7440)
 $ErrorActionPreference = 'Stop'; [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
 . "$PSScriptRoot/../Kokoroku.ps1"
 $package = [Reflection.Assembly]::LoadFrom((Resolve-Path $PackagePath).Path); $kernel = [Reflection.Assembly]::LoadFrom((Resolve-Path $KernelPath).Path).GetType('StudentWordParts', $true)
@@ -17,13 +19,43 @@ $script:failed = 0; function Assert-Case([string] $Name, [bool] $Pass) { if (!$P
 function Get-Parts($Word) { if (!$Word.Inner) { return $Word.Text }; $inner = Get-Parts $Word.Inner; if (!$Word.Piece) { return "($inner + $(Get-Parts $Word.Second))" }; $Word.Piece.Before ? "($($Word.Piece.Spelling)- $inner)" : "($inner -$($Word.Piece.Spelling))" }
 function Measure-Best([scriptblock] $Act) { $best = 1e9; foreach ($i in 1..15) { $w = [Diagnostics.Stopwatch]::StartNew(); $null = & $Act; $best = [Math]::Min($best, $w.Elapsed.TotalMilliseconds) }; $best }
 
+if ($ReferencePath) {
+    $hidden = @{ Word = '' }; $pieces = @([IO.File]::ReadAllLines("$PSScriptRoot/word-pieces.csv").Where({ $_ -and $_[0] -cne '#' }))
+    $place = [Func[string, int]]{ param($w) if ($w -ceq $hidden.Word) { return -1 }; $lexicon::Find($w) }.GetNewClosure()
+    $old = [Reflection.Assembly]::LoadFile((Resolve-Path $ReferencePath).Path).GetType('StudentWordParts', $true)::new($pieces -join ';', $place, $lexicon.GetMethod('Capabilities').CreateDelegate([Func[int, int]]), $lexicon.GetMethod('Phones').CreateDelegate([Func[int, int, string]]))
+    # Everything a word says of how it was built, its parts' parts too.
+    function Get-All($Word) { if (!$Word) { return '-' }; "$($Word.Text) $($Word.Sound) $($Word.Pieces) $($Word.Known) $($Word.Rivals) $($Word.Piece ? "$($Word.Piece.Name):$($Word.Piece.Spelling)" : '')$($Word.Inner ? " [$(Get-All $Word.Inner)] [$(Get-All $Word.Second)]" : '')" }
+    $known = [Collections.Generic.List[string]]::new(); $ids = [Collections.Generic.List[int]]::new(); for ($id = 0; $id -lt $lexicon::Count(); $id++) { $w = $lexicon::Form($id); if ($w -cmatch '^[a-z]{3,}$') { $known.Add($w); $ids.Add($id) } }
+    # Known words with one to three pieces put on, by a fixed draw, their joins respelled or not.
+    $draw = [Random]::new(11); $made = [Collections.Generic.List[string]]::new()
+    while ($made.Count -lt $MadeUp) {
+        $w = $known[$draw.Next($known.Count)]
+        foreach ($n in 0..$draw.Next(3)) { $f = $pieces[$draw.Next($pieces.Count)].Split(','); if ($f[2] -ceq 'Before') { $w = $f[1] + $w; continue }; $stem = $f[3] -and $w.EndsWith($f[3]) ? $w.Substring(0, $w.Length - $f[3].Length) : ($w[-1] -ceq 'e' -and 'aeiouy'.Contains($f[1][0]) ? $w.Substring(0, $w.Length - 1) : $w); $w = $stem + $f[1] }
+        if ($w.Length -le 60) { $made.Add($w) }
+    }
+    # And what no list of words has: marks, digits, other letters, nothing at all, and more letters than anything known.
+    $odd = [string[]]('', 'a', 'un', 'ness', "o'clock", 're-entry', 'mp3s', 'naïvely', 'éclairs', 'cafés', 'un happy', 'zzzzness', 'aaaaaaaa', 'antidisestablishmentarianism', ('un' * 90 + 'happy'), ('happy' * 60))
+    $counts = [ordered]@{ Words = 0; Built = 0; Tied = 0; Different = 0 }; $ticks = [long[]]::new(2); $shown = 0
+    foreach ($list in $known, $made, $odd) {
+        for ($i = $Share; $i -lt $list.Count; $i += $Shares) {
+            $w = $list[$i]; if ($w.Length -lt 4 -and $list -isnot [string[]]) { continue }; $isKnown = [object]::ReferenceEquals($list, $known); $hidden.Word = $isKnown ? $w : ''; $words.Hidden = $isKnown ? $ids[$i] : -1; $old.Held.Clear()
+            $t = [Diagnostics.Stopwatch]::GetTimestamp(); $a = $old.Compose($w, '01234', 0); $ticks[0] += [Diagnostics.Stopwatch]::GetTimestamp() - $t; $t = [Diagnostics.Stopwatch]::GetTimestamp(); $b = $words.Compose($w, '01234'); $ticks[1] += [Diagnostics.Stopwatch]::GetTimestamp() - $t
+            $counts.Words++; if ($a) { $counts.Built++; if ($a.Rivals) { $counts.Tied++ } }
+            if ((Get-All $a) -cne (Get-All $b)) { $counts.Different++; if ($shown++ -lt 20) { "$w`n  was $(Get-All $a)`n  now $(Get-All $b)" } }
+        }
+    }
+    $words.Hidden = -1; ($counts.GetEnumerator() | ForEach-Object { "$($_.Key) $($_.Value)" }) -join ', '
+    'each word on this PC, mean, the call from here included: {0:n3} ms before, {1:n3} ms now' -f (1000.0 * $ticks[0] / [Diagnostics.Stopwatch]::Frequency / $counts.Words), (1000.0 * $ticks[1] / [Diagnostics.Stopwatch]::Frequency / $counts.Words)
+    Assert-Case 'every word is built as the reference builds it' ($counts.Words -and !$counts.Different); exit $script:failed
+}
+
 # The witnesses, in a sentence, each through the whole frontend.
 foreach ($word in 'kill', 'killed', 'killing', 'killer', 'killable', 'unkillable', 'unkillability', 'unkillably', 'unkillableness', 'blorptastic') {
-    $sentence = "They said $word again."; $result = $front.Pronounce.Invoke($sentence); $token = @($result.Tokens | Where-Object Word -EQ $word)[0]; $was = @($shipping.Pronounce.Invoke($sentence).Tokens | Where-Object Word -EQ $word)[0]; $parse = $words.Compose($word, '01234', 0)
-    "{0,-15} was {1} ({2}), now {3} ({4}) {5}; build {6:n3} ms, sentence {7:n3} ms" -f $word, $was.Pron, $was.PronunciationSource, $token.Pron, $token.PronunciationSource, $(if ($parse) { Get-Parts $parse }), (Measure-Best { $words.Held.Clear(); $words.Compose($word, '01234', 0) }), (Measure-Best { $words.Held.Clear(); $front.Pronounce.Invoke($sentence) })
+    $sentence = "They said $word again."; $result = $front.Pronounce.Invoke($sentence); $token = @($result.Tokens | Where-Object Word -EQ $word)[0]; $was = @($shipping.Pronounce.Invoke($sentence).Tokens | Where-Object Word -EQ $word)[0]; $parse = $words.Compose($word, '01234')
+    "{0,-15} was {1} ({2}), now {3} ({4}) {5}; build {6:n3} ms, sentence {7:n3} ms" -f $word, $was.Pron, $was.PronunciationSource, $token.Pron, $token.PronunciationSource, $(if ($parse) { Get-Parts $parse }), (Measure-Best { $words.Compose($word, '01234') }), (Measure-Best { $front.Pronounce.Invoke($sentence) })
 }
-Assert-Case 'killable is kill and -able' ((Get-Parts $words.Compose('killable', '01234', 0)) -ceq '(kill -able)')
-foreach ($pair in ('atomic', 'ətˈɑmɪk'), ('historic', 'hɪstˈɔɹɪk'), ('telegrapher', 'təlˈɛɡɹəfəɹ'), ('divinity', 'dɪvˈɪnɪti'), ('editorial', 'ˌɛdɪtˈOɹiəl'), ('algorithmic', 'ˌælɡəɹˈɪðmɪk')) { $words.Held.Clear(); Assert-Case "$($pair[0]) pulls its stress" ($words.Compose($pair[0], '01234', 0).Sound -ceq $pair[1]) }
+Assert-Case 'killable is kill and -able' ((Get-Parts $words.Compose('killable', '01234')) -ceq '(kill -able)')
+foreach ($pair in ('atomic', 'ətˈɑmɪk'), ('historic', 'hɪstˈɔɹɪk'), ('telegrapher', 'təlˈɛɡɹəfəɹ'), ('divinity', 'dɪvˈɪnɪti'), ('editorial', 'ˌɛdɪtˈOɹiəl'), ('algorithmic', 'ˌælɡəɹˈɪðmɪk')) { Assert-Case "$($pair[0]) pulls its stress" ($words.Compose($pair[0], '01234').Sound -ceq $pair[1]) }
 Assert-Case 'unkillability keeps the sound of kill' (@($front.Pronounce.Invoke('They said unkillability again.').Tokens | Where-Object Word -EQ 'unkillability')[0].Pron.Contains('kˌɪl'))
 $same = 0; $plain = 'The photographer left the door open.', 'She said, "Put the onions in first and let them cook until they''re soft."', 'The storm knocked out the power last night.'; foreach ($s in $plain) { $same += $front.Pronounce.Invoke($s).KokoroPhones -ceq $readings.Pronounce.Invoke($s).KokoroPhones }
 # Chat's short forms: the table's, the rule's, and words that only look like them.
@@ -43,10 +75,10 @@ function Get-Root($Word) { while ($Word.Inner) { $Word = $Word.Inner }; $Word.Te
 function Get-Side([string] $Text) { $h = 7; foreach ($c in $Text.ToCharArray()) { $h = ($h * 31 + [int]$c) % 100003 }; $h % 2 }
 $total = 0; $split = 0; $k = 0; $sum = [ordered]@{ Pieces = [int[]]::new(5); Joined = [int[]]::new(5) }; $clock = [double[]]::new(2); $watch = [Diagnostics.Stopwatch]::new(); $miss = [Collections.Generic.List[string]]::new(); $why = @{}
 for ($id = 0; $id -lt $lexicon::Count(); $id++) {
-    $w = $lexicon::Form($id); if ($w -cnotmatch '^[a-z]{3,}$') { continue }; $total++; if ($w.Length -lt 4) { continue }; $b = $words.Compose($w, '01234', 0); if (!$b) { continue }; $split++
+    $w = $lexicon::Form($id); if ($w -cnotmatch '^[a-z]{3,}$') { continue }; $total++; if ($w.Length -lt 4) { continue }; $b = $words.Compose($w, '01234'); if (!$b) { continue }; $split++
     if ((Get-Side (Get-Root $b)) -ne 1 -or ($k++ % $Every)) { continue }
     $held = [string[]]@($(foreach ($r in 0..4) { $lexicon::Phones($id, $r).Split('|') }) | Where-Object { $_ } | Select-Object -Unique); if (!$held.Count) { continue }
-    $words.Held.Clear(); $watch.Restart(); $b = $words.Compose($w, '01234', 0); $clock[0] += $watch.Elapsed.TotalMilliseconds; $watch.Restart(); $guess = @($driver::SoundOut($w, $id)); $clock[1] += $watch.Elapsed.TotalMilliseconds
+    $watch.Restart(); $b = $words.Compose($w, '01234'); $clock[0] += $watch.Elapsed.TotalMilliseconds; $watch.Restart(); $guess = @($driver::SoundOut($w, $id)); $clock[1] += $watch.Elapsed.TotalMilliseconds
     $m = Get-Match $b.Sound $held; $g = $guess.Count ? (Get-Match ($kernel::Lone($guess[0])) $held) : 0; $z = $sum[$b.Piece ? 'Pieces' : 'Joined']; $z[0]++; $z[1] += $m -eq 2; $z[2] += $m -ge 1; $z[3] += $g -eq 2; $z[4] += $g -ge 1
     if (!$m) { $true1 = $kernel::Lone($held[0]); $kind = (Get-Bones $true1) -cne (Get-Bones $b.Sound) ? 'other consonants, so probably the wrong parts' : ((Get-Even $true1).Replace('ˈ', '') -ceq (Get-Even $b.Sound).Replace('ˈ', '') ? 'stress moves' : 'vowels or stress change'); $why[$kind]++; $miss.Add("$kind`t$w`t$(Get-Parts $b)`t$($b.Sound)`t$($held -join ' ')") }
 }
@@ -73,11 +105,11 @@ $class = [ordered]@{ 'not split into known parts' = 0; 'split two ways that soun
 function Add-Time([string] $Name, [scriptblock] $Act) { $w = [Diagnostics.Stopwatch]::StartNew(); $r = & $Act; $time[$Name].Add($w.Elapsed.TotalMilliseconds); , $r }
 # How many of a word's own sounds stand in a sequence (the sound before, itself, the sound after) the voice never measured.
 function Get-Thin([string] $Word) { $r = $front.Pronounce.Invoke("They said $Word again."); $t = @($r.Tokens | Where-Object Word -EQ $Word)[0]; $o = Invoke-StudentTimingCandidate $kernelA $clockA $model $table $front "They said $Word again."; $from = $t.EmissionStart + 1; $to = $from + ([string]$t.Pron).Length; @(@($o.Unsupported | Where-Object { $_ -ge $from -and $_ -lt $to }).Count, ($to - $from)) }
-$null = foreach ($n in $new | Select-Object -First 40) { $words.Held.Clear(); $words.Compose($n.Word, '01234', 0); $driver::SoundOut($n.Word, -1); $lexicon::Find($n.Word); $front.Pronounce.Invoke("They said $($n.Word) again.") }
+$null = foreach ($n in $new | Select-Object -First 40) { $words.Compose($n.Word, '01234'); $driver::SoundOut($n.Word, -1); $lexicon::Find($n.Word); $front.Pronounce.Invoke("They said $($n.Word) again.") }
 foreach ($n in $new) {
-    $null = Add-Time find { $lexicon::Find($n.Word) }; $words.Held.Clear(); $b = Add-Time build { $words.Compose($n.Word, '01234', 0) }; $null = Add-Time guess { $driver::SoundOut($n.Word, -1) }
+    $null = Add-Time find { $lexicon::Find($n.Word) }; $b = Add-Time build { $words.Compose($n.Word, '01234') }; $null = Add-Time guess { $driver::SoundOut($n.Word, -1) }
     if ($null -eq $b -or $b -isnot $kernel.Assembly.GetType('StudentWord')) { $class['not split into known parts']++; continue }; if ($b.Rivals) { $class['split two ways that sound different']++; continue }
-    $words.Held.Clear(); $r = Add-Time sentence { $front.Pronounce.Invoke("They said $($n.Word) again.") }; $null = Add-Time timing { Get-StudentTiming $clockA $table ([string]$r.KokoroPhones) }
+    $r = Add-Time sentence { $front.Pronounce.Invoke("They said $($n.Word) again.") }; $null = Add-Time timing { Get-StudentTiming $clockA $table ([string]$r.KokoroPhones) }
     try { $q = Get-Thin $n.Word; $null = Add-Time rest { Invoke-StudentTimingCandidate $kernelA $clockA $model $table $front "They said $($n.Word) again." }; $o = Get-Thin $n.Root } catch { $class['refused: no evidence for a sound']++; continue }
     $thinNew += $q[0]; $soundsNew += $q[1]; $thinOld += $o[0]; $soundsOld += $o[1]; $class[$q[0] ? 'said, but a sound sequence was never measured' : 'said, every sequence measured']++
 }

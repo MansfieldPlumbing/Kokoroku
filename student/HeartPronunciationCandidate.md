@@ -1,6 +1,6 @@
 # Heart pronunciation candidate
 
-A layer after the existing phonemizer that chooses between readings the phonemizer drops or decides from one neighbouring word. `-Pronunciation Readings` turns it on. Shipping is the default, and its library and launcher still rebuild to their pins. [Timing](HeartTimingCandidate.md) is a separate choice.
+A layer after the existing phonemizer that chooses between readings the phonemizer drops or decides from one neighbouring word. `-Pronunciation Readings` turns it on. Shipping was the default then, and its library and launcher still rebuild to their pins. [Timing](HeartTimingCandidate.md) is a separate choice.
 
 **Recommendation: keep it selectable, and listen before making it the default.** It is right more often on every set, but it gets some words wrong that shipping gets right.
 
@@ -63,9 +63,8 @@ The phonemizer says "said" as "side", "man" as "mon", "began" as "bee-an" and "s
 
 ```powershell
 ./student/percepts/Build-HeartPercepts.ps1 -Baseline $baseline -StudentAssembly $student -TimingAssembly $out/StudentTiming.dll -PronunciationCandidate -CheckpointPath $checkpoint -OutputDirectory $out/package
-./student/Export-HeartConsole.ps1 -Directory $out/package -TimingCandidate -PronunciationCandidate
 ./student/Test-HeartPronunciation.ps1 -PackagePath $out/package/Kokoroku.dll -Candidate
-& $out/package/Kokoroku.ps1 -Pronunciation Readings -Timing Context -Text 'Yes. The bass guitar is on the table.'
+./Kokoroku.ps1 -Mode Speak -Composition Baseline -Text 'Yes. The bass guitar is on the table.' -Out bass.wav
 ```
 
 Opening the table takes 0.7 to 1 second once. A sentence of 94 characters takes 12 ms instead of 1 (Windows x64, PowerShell 7.7, warm mean of 300). The table is 1.55 MB. Android was not tried.

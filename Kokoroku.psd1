@@ -1,5 +1,5 @@
-﻿# What Kokoroku is made of. Kokoroku.ps1 reads this file, and every resource is checked against its digest when it is opened.
-# Status is Production (the released default), Candidate (can be chosen, not the default) or Reference (kept to compare against).
+# What Kokoroku is made of. Kokoroku.ps1 reads this file, and every resource is checked against its digest when it is opened.
+# Status is Production (the default, Preferred), Candidate (can be chosen, not the default) or Reference (kept to compare against).
 # Open says what is still unqualified. Nothing here is a default because it is newer.
 @{
     Schema = 'Kokoroku/1'
@@ -17,13 +17,13 @@
 
     Stages = @{
         Pronunciation = @{
-            Shipping = @{ Status = 'Production'; Needs = @('Package')
+            Shipping = @{ Status = 'Reference'; Needs = @('Package')
                 About = 'The released phonemizer.'
                 Open = 'Says "said" as "side" and other dictionary errors' }
             Readings = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'Retained readings and 237 corrected words over Shipping. Better on every set measured, with named regressions. student/HeartPronunciationCandidate.md'
                 Open = 'Not the default until chosen' }
-            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'SpellerKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections', 'WordFrames')
+            Objects = @{ Status = 'Production'; Needs = @('Package', 'WordPartsKernel', 'SpellerKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections', 'WordFrames')
                 About = 'Readings with corrected words, then names, words as objects, words from their parts or by learned rules, and numbers by their role. student/WordParts.md, student/Learning.md'
                 Open = 'The layers were each checked alone, not together on a sealed set. Slower: plain PowerShell' }
         }
@@ -36,12 +36,12 @@
                 Open = 'Three clips of an earlier version were picked out by one listener. This version is not heard yet' }
         }
         Timing = @{
-            Shipping = @{ Status = 'Production'; Needs = @('Package')
+            Shipping = @{ Status = 'Reference'; Needs = @('Package')
                 About = 'Released duration table.'
                 Open = '' }
-            Context = @{ Status = 'Candidate'; Needs = @('Package')
+            Context = @{ Status = 'Production'; Needs = @('Package')
                 About = 'Durations from phrase context. student/HeartTimingCandidate.md'
-                Open = 'Does not qualify as the default on its sealed set' }
+                Open = 'Chosen by ear. It did not meet the bar on its sealed set' }
             Composition = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'First timing candidate.'
                 Open = 'Pauses after short openings are too long' }
@@ -53,13 +53,13 @@
                 Open = 'Slow. Follows the chosen pack, and Heart for any other voice' }
         }
         Pitch = @{
-            Shipping = @{ Status = 'Production'; Needs = @('Package')
+            Shipping = @{ Status = 'Reference'; Needs = @('Package')
                 About = 'Pitch as acquired.'
                 Open = 'Its jitter is heard as flutter' }
             Steady = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'The same curve without its tick-to-tick jitter. The ear heard no flutter in two blind clips.'
                 Open = '3 to 6 semitones from stock on six sentences' }
-            Learned = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
+            Learned = @{ Status = 'Production'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
                 About = 'Pitch and energy from the contexts of each word, learned from how the original Heart reads. Needs Pronunciation Objects.'
                 Open = 'Heard and liked with its breaths. Its range is narrower than hers' }
             Californian = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
@@ -73,7 +73,7 @@
                 Open = 'As Timing Stock' }
         }
         Field = @{
-            Shipping = @{ Status = 'Production'; Needs = @('Package')
+            Shipping = @{ Status = 'Reference'; Needs = @('Package')
                 About = 'Field step of the released package.'
                 Open = '68% off the original decoder, and the largest difference from stock Heart' }
             Split = @{ Status = 'Candidate'; Needs = @('Package')
@@ -85,7 +85,7 @@
             Balanced = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced')
                 About = 'Small decoder, 35.3% off. Preferred by ear for its size.'
                 Open = 'Judged by ear on Heart only' }
-            Streaming = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced', 'DecoderLevels')
+            Streaming = @{ Status = 'Production'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced', 'DecoderLevels')
                 About = 'Balanced with levels that never move and a text encoder that looks 16 sounds ahead, so nothing in it waits for an end. Preferred by ear with Balanced: no difference on three lines of 4 to 9 seconds, and four of one to three words sound fine. docs/results/front-end-stream-20261221.md'
                 Open = 'A line of a word or two spoken alone comes out about 1.5 dB quieter than Balanced' }
             Economy = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderEconomy')
@@ -107,7 +107,7 @@
             None = @{ Status = 'Production'; Needs = @()
                 About = '"lol" is read as a word.'
                 Open = '' }
-            Laughs = @{ Status = 'Candidate'; Needs = @('LaughShort', 'LaughLong')
+            Laughs = @{ Status = 'Production'; Needs = @('LaughShort', 'LaughLong')
                 About = '"lol" at the edge of a clause is a laugh. student/WordParts.md'
                 Open = 'Two fixed laughs. The rule is hand-written' }
         }
@@ -123,7 +123,13 @@
     VoicePacks = @{
         Folder = 'consolidation/voices/packs'; Status = 'Reference'; Open = 'With Heart''s timing and pitch, so not the stock speaker''s delivery'
         # Middle pitch against Heart's 194.3 Hz, on five sentences said by the original: Emma 182.5, Adam 113.1. A voice not here speaks at Heart's height.
-        Height = @{ bf_emma = 0.939; am_adam = 0.582 }
+        Height = @{ bf_emma = 0.939; am_adam = 0.582; af_alloy = 0.717 }
+        # The generator's levels for a voice: the log variance and then the mean, in deviations, of each of its 9,216 channels, in the phone's
+        # units, over five long passages with row 120 (3,968 ticks). A voice not here has Heart's.
+        Levels = @{
+            Heart = 'DFE7BA6CDB9ECCD67DC03E2A6BCE47618A19DCAFA52C69493A378C11655334C4'
+            af_alloy = '229E9F735AA66D61D37A4A936BD1218524B4CCF893755F13E621C79E3BCDC3E1'
+        }
         SHA256 = @{
             af_alloy = '6D877149DD8B348FBAD12E5845B7E43D975390E9F3B68A811D1D86168BEF5AA3'
             af_aoede = 'C03BD1A4C3716C2D8EAA3D50022F62D5C31CFBD6E15933A00B17FEFE13841CC4'
@@ -188,16 +194,16 @@
         Package = @{ In = 'Assets'; File = 'heart-baseline/package/Kokoroku.dll'; Kind = 'Realization'; SHA256 = '16DE4727CE313AC1019B68DE71E72E9D1BC0CC427403488FBA5F8AADB41E3A50'
             Source = 'Released Heart package: phonemizer, tables, timing tables, readings and the CPU generator of Kokoro 82M v1.0 (Apache-2.0)'
             Producer = 'student/percepts/Build-HeartPercepts.ps1' }
-        WordPartsKernel = @{ Pack = $true; In = 'Assets'; File = 'word-parts/build/StudentWordParts-pull.dll'; Kind = 'Realization'; SHA256 = 'CA371ED30D2897F8366582E644ABFD4C1944E7C6675411B557155A23E98BB4D3'
+        WordPartsKernel = @{ Pack = $true; In = 'Assets'; File = 'word-parts/build/StudentWordParts-tables.dll'; Kind = 'Realization'; SHA256 = 'CC938C8FCAF566A5B9D524C265B12812CFD634A9959689597E5CD0E9127B31F5'
             Source = 'StudentWordParts in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         LearnerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentLearner.dll'; Kind = 'Realization'; SHA256 = '69CAE3A53E3BFC2ED1517F321382DFFE7D35801C1C49E83E0F8D71D484E4C437'
             Source = 'StudentRule and StudentLearner in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = 'DC20E5CB4F320DC0FDEAB65B705CB5F307D838EE41C1DE5BD150F926A25DAB11'
+        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = 'C9C256FB0913207C6B877AFFB7A49AD0A6D50E2964A5305DD0A4C3A16276F8D7'
             Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = 'E1D429DDA8682FE30829693636BDAE92C9A1A0AEE23B93E53D6B143FFF369460'
+        TextKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = '9D317025040B0C67A9BE9CB78BCB21F0346338DBB50CBB835E53CE35DA24B9BC'
             Source = 'StudentTextOperation in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         DecoderFidelity = @{ In = 'Assets'; File = 'small-decoder/HeartDecoderFidelity.bin'; Kind = 'Machinery'; SHA256 = '441987B791F00F61B125E7CF81032AE22D96DE8B83DDA02395FF1508039388B3'
@@ -221,10 +227,10 @@
         SpellerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentSpeller.dll'; Kind = 'Realization'; SHA256 = 'E9D8E980BABD73D832C96C08474A7B8F59AF3FED09CFF15C9DD6B34D2AAFE526'
             Source = 'StudentSpelling and StudentSpeller in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        CurvesKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentCurves.dll'; Kind = 'Realization'; SHA256 = '6418EF539AD85FA4A5F316BA940187EE0536B117A9E9AB9474CB10E683979083'
+        CurvesKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentCurves.dll'; Kind = 'Realization'; SHA256 = '6CC120B2DAAC675792CC635731386A56704CFB4393EECBC1423C94F6AC492494'
             Source = 'StudentCurves in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        MelodyKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentMelody.dll'; Kind = 'Realization'; SHA256 = '9B7F609F8FB11F17A829C1E961F444B136F5C2C5BF15AEDEF23F8A6DEE35E24E'
+        MelodyKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentMelody.dll'; Kind = 'Realization'; SHA256 = '7D273587658B2F5CF403809ED24B0638C16CF9D86DAAD3E801D0D48C7D7322D0'
             Source = 'StudentMelody in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         Melody = @{ Pack = $true; In = 'Repository'; File = 'student/melody/heart.bin'; Kind = 'Relationship'; SHA256 = 'B1F87FD5C65C27EA33408E429101FACA57B47A897DD1E6AA57FB97F7C82C9473'
@@ -276,9 +282,9 @@
         LaughLong = @{ Pack = $true; In = 'Repository'; File = 'student/gestures/laugh-long.f32'; Kind = 'Voice'; SHA256 = '1C84AAB62F769B86F17C8C95189E1663A9EA02D68558DFCCCF1F6E978D21C084'
             Source = 'As LaughShort'
             Producer = 'Assets generator-reach/scripts/lol.py' }
-        HeartLevels = @{ Pack = $true; In = 'Repository'; File = 'student/heart-levels.f32'; Kind = 'Relationship'; SHA256 = 'B65E317B62209B2B2B7297E82796EEB9B8E18B6B1357D0E925AF777F0FBD81AD'
-            Source = 'How each level inside the Hexagon generator follows a sentence''s length, voicing and pitch, from the CPU generator on 164 sentences in the Preferred voice'
-            Producer = 'Assets hexagon-sound, Learn.ps1, Short.ps1, Fit.ps1 and Pack.ps1' }
+        PitchLevels = @{ Pack = $true; In = 'Repository'; File = 'student/voice-levels/pitch.f32'; Kind = 'Relationship'; SHA256 = 'C3343E85FB1BD236B24C778CE7178D0714E03C8A6C887E0D80E764DD30267B89'
+            Source = 'How each level inside the Hexagon generator moves with the pitch and its spread, for the FollowPitch switch. From the CPU generator on 164 sentences in the Preferred voice'
+            Producer = 'The last third of student/heart-levels.f32 at 22f0f0f. Assets hexagon-sound, Learn.ps1, Short.ps1, Fit.ps1 and Pack.ps1' }
         GeneratorStyleKernel = @{ Pack = $true; In = 'Assets'; File = 'generator-style/StudentGeneratorStyle.dll'; Kind = 'Realization'; SHA256 = 'F8B4B43C43F19A25F522CD09CE8CDAB991DA3539914F2E98035A4628D32182EF'
             Source = 'StudentGeneratorStyle in Kokoroku.ps1, compiled by PSC'
             Producer = './student/Build-StudentAcousticField.ps1 -ClassName StudentGeneratorStyle -OutputPath <assets>/generator-style/StudentGeneratorStyle.dll' }
@@ -362,8 +368,11 @@
         @{ Name = 'Names'; File = 'student/Test-Names.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
         @{ Name = 'Occurrences'; File = 'student/Test-Occurrences.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
         @{ Name = 'Numbers'; File = 'student/Test-Numbers.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
+        @{ Name = 'Phrases'; File = 'student/Test-Phrases.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
+        @{ Name = 'WordCorrections'; File = 'student/Test-WordCorrections.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
         @{ Name = 'Passage'; File = 'student/Test-Passage.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
         @{ Name = 'Gestures'; File = 'student/Test-Gestures.ps1'; Arguments = @{}; Covers = 'Gestures Laughs' }
+        @{ Name = 'Talk'; File = 'student/Test-Talk.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Field Streaming' }
         @{ Name = 'Baseline'; File = 'student/Test-HeartBaseline.ps1'; Arguments = @{ PackagePath = 'Package' }; Covers = 'Pitch Steady, Field Split' }
         @{ Name = 'Timing'; File = 'student/Test-HeartTiming.ps1'; Arguments = @{ PackagePath = 'Package' }; Covers = 'Timing Context, Composition, Compact' }
         @{ Name = 'WordParts'; File = 'student/Test-WordParts.ps1'; Arguments = @{ PackagePath = 'Package'; KernelPath = 'WordPartsKernel' }; Covers = 'Pronunciation Objects' }
