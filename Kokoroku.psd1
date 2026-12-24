@@ -212,7 +212,7 @@
         SpellerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentSpeller.dll'; Kind = 'Realization'; SHA256 = 'E9D8E980BABD73D832C96C08474A7B8F59AF3FED09CFF15C9DD6B34D2AAFE526'
             Source = 'StudentSpelling and StudentSpeller in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        CurvesKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentCurves.dll'; Kind = 'Realization'; SHA256 = '6418EF539AD85FA4A5F316BA940187EE0536B117A9E9AB9474CB10E683979083'
+        CurvesKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentCurves.dll'; Kind = 'Realization'; SHA256 = '7A354C7937AD943DC5157EC5E11D18295D181A5673AD17576206A4911146F3DD'
             Source = 'StudentCurves in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         MelodyKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentMelody.dll'; Kind = 'Realization'; SHA256 = '9B7F609F8FB11F17A829C1E961F444B136F5C2C5BF15AEDEF23F8A6DEE35E24E'

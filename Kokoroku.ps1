@@ -785,7 +785,7 @@ function Get-StudentTiming([type] $Kernel, $Table, [string] $Phones, $Place = $n
     $durations = [int[]]::new($count); $silent = [int[]]::new($count); $from = [int[]]::new($count)
     $Kernel::Locate($symbols, 0, $count, $Table.Kinds, $places)
     # 25 is the string's length, always as for 120 to 200 symbols here, and 27 whether the phrase is the first.
-    if ($Place) { $begun = $Place.Sentences -gt 0; for ($at = 0; $at -lt $places.Length; $at += 30) { $places[$at + 25] = 4; if ($begun -and $places[$at + 27] -eq 1) { $places[$at + 27] = 2 } } }
+    if ($Place) { $begun = $Place.Sentences -gt 0; for ($at = 0; $at -lt $places.Length; $at += 30) { $places[$at + 25] = 4; if ($begun -and $places[$at + 27] -eq 1) { $places[$at + 27] = 2 }; if ($Place.Open) { $places[$at + 28] = $places[$at + 28] -bxor 1 } } }
     $Kernel::Sum($places, 30, $Table.Extents, $Table.Program, $Table.Keys, $Table.Effects, $Table.Bias, $frames)
     $Kernel::Clock($places, $frames, $durations, $silent, $from)
     [pscustomobject]@{ Frames = $frames; Durations = $durations; SilentTicks = $silent; SilentFrom = $from }
@@ -5203,10 +5203,12 @@ class StudentContexts {
     }
     # Gaps[i] is what is written between word i - 1 and word i, with the marks before the first and after the last. A word is final once
     # the marks after the next one, or the end of the phrase that may name a speaker, have been read: six words at most.
-    [int[]] Find([string[]] $words, [string[]] $gaps) {
+    [int[]] Find([string[]] $words, [string[]] $gaps) { return $this.Find($words, $gaps, $false) }
+    # Open is whether a quotation was already open before the first word.
+    [int[]] Find([string[]] $words, [string[]] $gaps, [bool] $open) {
         [int] $count = $words.Length
         [int[]] $found = [int[]]::new($count)
-        [bool] $inside = $false
+        [bool] $inside = $open
         [bool] $closed = $false
         [System.Collections.Generic.Dictionary[string, int]] $said = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal)
         for ([int] $i = 0; $i -le $count; $i++) {
@@ -5269,9 +5271,9 @@ function Open-StudentContexts([string] $Text) {
     [StudentContexts]::new($lists.Small, $lists.Reports)
 }
 # The contexts of what the front end read: its words as they were written, where each one's sounds are, and its types.
-function Find-StudentContexts([StudentContexts] $Contexts, $Read) {
+function Find-StudentContexts([StudentContexts] $Contexts, $Read, [bool] $Open = $false) {
     $spoken = Get-StudentWords $Read
-    [pscustomobject]@{ Words = $spoken.Words; From = $spoken.From; To = $spoken.To; Types = $Contexts.Find($spoken.Words, $spoken.Gaps) }
+    [pscustomobject]@{ Words = $spoken.Words; From = $spoken.From; To = $spoken.To; Types = $Contexts.Find($spoken.Words, $spoken.Gaps, $Open) }
 }
 # The words of one passage, made once and asked by every rule: what is said between them, and where each lies in the phones. An edit of
 # the phones moves the words but never makes or drops one, so after it only the places are read again.
@@ -5340,6 +5342,77 @@ class StudentSpoken {
         $this.From = $starts
         $this.To = $ends
         $this.Phones = $now
+    }
+}
+# The motion of StudentProsody without how far through the passage a tick is: always as in the middle of a long one, so that the pitch does
+# not know where the text was cut.
+class StudentMotion {
+    static [float[]] Motion([int[]] $durations, [double[]] $factors, [int[]] $rows, [float[]] $weights) {
+        [int] $count = $durations.Length
+        if ($count -lt 2 -or $count -gt 512 -or $factors.Length -ne 23 * $count -or
+            $rows.Length -ne 8 + 85 * $count -or $weights.Length -lt 2 -or $weights.Length % 2 -ne 0) {
+            throw [ArgumentException]::new('Invalid motion coordinates.')
+        }
+        [int[]] $starts = [int[]]::new($count + 1)
+        for ($i = 0; $i -lt $count; $i++) {
+            if ($durations[$i] -lt 1 -or $durations[$i] -gt 50) { throw [ArgumentException]::new('Invalid duration.') }
+            $starts[$i + 1] = $starts[$i] + 2 * $durations[$i]
+        }
+        [int] $ticks = $starts[$count]
+        [int[]] $owner = [int[]]::new($ticks)
+        for ($i = 0; $i -lt $count; $i++) {
+            for ($t = $starts[$i]; $t -lt $starts[$i + 1]; $t++) { $owner[$t] = $i }
+        }
+        [int[]] $lags = @(-16,-8,-4,-2,-1,0,1,2,4,8,16)
+        [float[]] $result = [float[]]::new(2 * $ticks)
+        [double[]] $values = [double[]]::new(8)
+        $values[0] = 1
+        for ($t = 0; $t -lt $ticks; $t++) {
+            $i = $owner[$t]
+            [int] $block = 8 + 85 * $i
+            [double] $phase = 2.0 * (($t - $starts[$i] + 0.5) / (2 * $durations[$i])) - 1.0
+            $values[1] = $phase
+            $values[2] = $phase * $phase
+            $values[3] = [Math]::Log(1.0 + $durations[$i])
+            $values[4] = 0.5
+            $values[5] = 0.0
+            $values[6] = 0.0
+            $values[7] = $t % 2
+            for ($channel = 0; $channel -lt 2; $channel++) {
+                [double] $sum = $weights[$channel]
+                for ($j = 0; $j -lt 8; $j++) {
+                    if ($rows[$j] -ge 0) { $sum += [double]$weights[2 * $rows[$j] + $channel] * $values[$j] }
+                }
+                for ($j = 0; $j -lt 23; $j++) {
+                    [double] $factor = $factors[23 * $i + $j]
+                    [int] $key = $block + 3 * $j
+                    if ($rows[$key] -ge 0) { $sum += [double]$weights[2 * $rows[$key] + $channel] * $factor }
+                    if ($rows[$key + 1] -ge 0) {
+                        $sum += [double]$weights[2 * $rows[$key + 1] + $channel] * ($factor * $phase)
+                    }
+                    if ($rows[$key + 2] -ge 0) {
+                        $sum += [double]$weights[2 * $rows[$key + 2] + $channel] * ($factor * (1.5 * $phase * $phase - 0.5))
+                    }
+                }
+                for ($j = 0; $j -lt 11; $j++) {
+                    [int] $neighbor = $owner[[Math]::Clamp($t + $lags[$j], 0, $ticks - 1)]
+                    [int] $row = $rows[8 + 85 * $neighbor + 69 + $j]
+                    if ($row -ge 0) { $sum += $weights[2 * $row + $channel] }
+                }
+                for ($j = -1; $j -le 1; $j++) {
+                    $neighbor = $i + $j
+                    if ($neighbor -lt 0 -or $neighbor -ge $count) { continue }
+                    $row = $rows[8 + 85 * $neighbor + 81 + $j]
+                    if ($row -ge 0) { $sum += [double]$weights[2 * $row + $channel] * [Math]::Log(1.0 + $durations[$neighbor]) }
+                }
+                $row = $rows[$block + 83]
+                if ($row -ge 0) { $sum += [double]$weights[2 * $row + $channel] * [Math]::Log(1.0 + $t - $starts[$i]) }
+                $row = $rows[$block + 84]
+                if ($row -ge 0) { $sum += [double]$weights[2 * $row + $channel] * [Math]::Log([double]($starts[$i + 1] - $t)) }
+                $result[$channel * $ticks + $t] = [float]$sum
+            }
+        }
+        return $result
     }
 }
 function Get-StudentWords($Read, [type] $Kind = [StudentSpoken]) {
@@ -7731,7 +7804,7 @@ function Open-KokorokuDecoder($System, [string] $Field) {
     } finally { [Threading.Monitor]::Exit($process) }
 }
 # Place is where the text stands in the talk: Sentences, how many of its paragraph came before, and Mark, what ended the last of them,
-# 3 a full stop, 4 an exclamation, 5 a question. With it nothing in the timing or the melody depends on how long the passage is.
+# 3 a full stop, 4 an exclamation, 5 a question, and Open, whether a quotation is still open. With it nothing in the timing or the melody depends on how long the passage is.
 # Haste is for the first words after a silence: Threads spreads this one passage over that many, Shaped is called with the pitch
 # and the style as soon as they are settled, before the field, and Early with the field and how many of its ticks are made, first at
 # Lead ticks and again at the end. The result is the same without it.
@@ -7776,7 +7849,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
     $contexts = $null
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
-    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones $Place).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read; foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts; if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones $Place).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read ([bool]$Place.Open); foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts; if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { $endings = if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively') { Use-KokorokuPart $System 'QuestionEndings' { [StudentQuestionEndings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'QuestionEndings'))) } }; if ($endings) { Set-StudentQuestionShapes $questions $endings $contexts $phones $Reading } else { Set-StudentQuestionEnds $questions $Reading }; Set-StudentTurnTime $questions $phones $durations }
     # What is leaned on is also held: 175 ms at least, and a question word 250.
     foreach ($lean in $turned) { if (!$contexts) { break }; $have = 0; $vowel = -1; for ($i = $contexts.From[$lean.Word]; $i -le $contexts.To[$lean.Word]; $i++) { $have += $durations[$i + 1]; if ($vowel -lt 0 -and 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($phones[$i]) -ge 0) { $vowel = $i } }; if ($vowel -ge 0 -and $have -lt $lean.Least) { $durations[$vowel + 1] += $lean.Least - $have } }
@@ -7787,7 +7860,10 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     if ($Measure) { return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; Questions = $questions; Contexts = $contexts; Commas = $commas } }
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
     else {
-        $curves = $kernel::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }
+        # Nor is a sound told how far through the passage it stands: 2 to 5 as in the middle of 150.
+        if ($Place) { for ($at = 0; $at -lt $values.Length; $at += 23) { $values[$at + 2] = 0.5; $values[$at + 3] = 1.0 / 75; $values[$at + 4] = 1.0 / 75; $values[$at + 5] = [Math]::Log(151.0) / 5.0 } }
+        $motion = $Place ? (Open-KokorokuKernel $System 'CurvesKernel' 'StudentMotion') : $kernel
+        $curves = $motion::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }
         $ticks = [int]($curves.Length / 2); $pitch = [float[]]::new($ticks); $energy = [float[]]::new($ticks); [Array]::Copy($curves, 0, $pitch, 0, $ticks); [Array]::Copy($curves, $ticks, $energy, 0, $ticks)
     }
     if ($choose.Pitch -ceq 'Steady') { $pitch = $split.Kernel::Smooth($pitch) }
