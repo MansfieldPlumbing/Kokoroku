@@ -5620,7 +5620,7 @@ function Set-StudentLeaned($Turned, $Contexts, [string] $Phones, [int[]] $Durati
 [Flags()] enum StudentDoing {
     Quote = 1; Aside = 2; Break = 4; Repair = 8; Forced = 16; Contrast = 32; Answer = 64; Returns = 128; Again = 256
     Arrives = 512; Known = 1024; Hoped = 2048; Forbidden = 4096; Disbelieved = 8192
-    Loss = 16384; Wrong = 32768; Glad = 65536; Odd = 131072
+    Loss = 16384; Wrong = 32768; Glad = 65536; Odd = 131072; Condition = 262144
 }
 enum StudentClue { Whom; Told; Doer; Denied; Doubtful }
 class StudentReason { [int] $Word; [StudentClue] $Clue; [double] $Share }
@@ -5992,6 +5992,13 @@ class StudentRelations {
                 if (!$known[$i - $a] -or $i -le $answer -or $this.Lean[$i] -or $this.Pressed[$i] -or ($this.Made[$i] -and $this.Made[$i].Lean -gt 0) -or ($is[$i] -band 8388608) -or ($i -gt $a -and ($is[$i - 1] -band 8388608)) -or ($i + 1 -lt $b -and ($is[$i + 1] -band 8388608))) { continue }
                 $r = $this.Row($i, [StudentDoing]::Known); $r.Tempo *= 0.9
             }
+        }
+
+        # If you go, I will stay: the condition is held up until what hangs on it comes. Beside clauses joined by and, readers say it 1.4 and 2.0 semitones higher
+        # and end it higher too (LibriTTS-R, 18 sentences in one set of readers and 19 in another). We already hold it 0.7 higher.
+        if ($this.Ids.Shape($id[$a]) -eq 11) {
+            [int] $c = $a + 3; while ($c -lt $b -and !($marks[$c] -band 1)) { $c++ }
+            if ($c -lt $b - 1 -and ($marks[$c] -band 2)) { $this.Stretch($a, $c, [StudentDoing]::Condition, 1.0, 1.05, 1.0); $this.Stretch($c - 1, $c, [StudentDoing]::Condition, 1.5, 1.0, 1.0) }
         }
 
         $this.Feel($a, $b, $asks)
