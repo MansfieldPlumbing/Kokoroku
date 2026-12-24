@@ -30,12 +30,14 @@ function Get-KokoroFolds {
     $file = Join-Path $EmissionDirectory 'folded-tables.json'; if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw | ConvertFrom-Json }
 }
 # The tables a build needs: the fixture's own, or for a build that folded some, a folded copy beside it. Folding
-# tables that are already folded changes nothing.
+# tables that are already folded changes nothing. A build that leaves out residual pairs has their averages put in first.
 function Get-KokoroBuildTables {
     param([Parameter(Mandatory)][string]$EmissionDirectory, [Parameter(Mandatory)][string]$FixtureDirectory)
     $tables = Join-Path $FixtureDirectory 'tables.bin'; $folds = @(Get-KokoroFolds $EmissionDirectory)
     if (-not $folds.Count) { return $tables }
+    $bytes = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $tables).Path)
+    . (Join-Path $PSScriptRoot 'Kokoro.PairAverages.ps1'); if ($pairs = Get-KokoroPairAverages $EmissionDirectory) { $bytes = Add-KokoroPairAverages $bytes $pairs }
     $path = Join-Path $EmissionDirectory 'folded-tables.bin'
-    [IO.File]::WriteAllBytes($path, (Convert-KokoroFoldedTables ([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $tables).Path)) $folds))
+    [IO.File]::WriteAllBytes($path, (Convert-KokoroFoldedTables $bytes $folds))
     $path
 }

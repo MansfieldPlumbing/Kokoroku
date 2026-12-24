@@ -6,7 +6,7 @@
 # -LibraryCommit: for a library from before its folder said (library-source.clixml). Its checkout then counts as not clean.
 param([Parameter(Mandatory)][string]$Emission,[Parameter(Mandatory)][string]$Fixture,[Parameter(Mandatory)][string]$OutputDirectory,[string]$Psc,[ValidatePattern('^[0-9a-f]{40}$')][string]$LibraryCommit)
 $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot
-. (Join-Path $root 'src/jobs/Kokoro.FoldedTables.ps1'); . (Join-Path $root 'src/jobs/Kokoro.SourceState.ps1')
+. (Join-Path $root 'src/jobs/Kokoro.FoldedTables.ps1'); . (Join-Path $root 'src/jobs/Kokoro.PairAverages.ps1'); . (Join-Path $root 'src/jobs/Kokoro.SourceState.ps1')
 if(Test-Path -LiteralPath $OutputDirectory){ throw 'Choose a new output directory.' }
 if(-not $Psc){ $Psc=Join-Path (Split-Path $root) 'PSC/PSC.ps1' }
 $from=Join-Path $Emission 'library-source.clixml'; $library='libkokoro_generator_tail_skel.so'
@@ -20,6 +20,7 @@ $packed=Get-KokoroSourceState $root
 $files=[ordered]@{ $library=$Emission; 'live-ring.clixml'=$Emission; 'weights.bin'=$Fixture; 'scales.bin'=$Fixture; 'Kokoroku.ps1'=$Fixture; 'Kokoroku.dll'=$Fixture; 'Kokoro.LiveSession.ps1'=(Join-Path $root 'src/runspace'); 'Native.Binding.psm1'=(Join-Path $root 'src/runspace') }
 foreach($name in $files.Keys){ if(-not (Test-Path -LiteralPath (Join-Path $files[$name] $name))){ throw "No $name in $($files[$name])." } }
 $tables=[IO.File]::ReadAllBytes((Resolve-Path -LiteralPath (Join-Path $Fixture 'tables.bin')).Path); $folds=@(Get-KokoroFolds $Emission)
+if($pairs=Get-KokoroPairAverages $Emission){ $tables=Add-KokoroPairAverages $tables $pairs }
 if($folds.Count){ $tables=Convert-KokoroFoldedTables $tables $folds }
 $errors=$null; $tokens=$null; $ast=[Management.Automation.Language.Parser]::ParseFile((Join-Path $root 'src/runspace/Kokoro.LiveInput.ps1'),[ref]$tokens,[ref]$errors); if($errors.Count){ throw $errors[0].Message }
 $out=(New-Item -ItemType Directory -Path $OutputDirectory).FullName
