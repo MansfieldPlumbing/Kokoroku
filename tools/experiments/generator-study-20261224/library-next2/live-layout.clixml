@@ -1,0 +1,1269 @@
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">
+  <Obj RefId="0">
+    <TN RefId="0">
+      <T>System.Collections.Specialized.OrderedDictionary</T>
+      <T>System.Object</T>
+    </TN>
+    <DCT>
+      <En>
+        <S N="Key">SpanFrames</S>
+        <I64 N="Value">23040</I64>
+      </En>
+      <En>
+        <S N="Key">ClosingSpans</S>
+        <I32 N="Value">2</I32>
+      </En>
+      <En>
+        <S N="Key">Builds</S>
+        <Obj N="Value" RefId="1">
+          <TN RefId="1">
+            <T>System.Object[]</T>
+            <T>System.Array</T>
+            <T>System.Object</T>
+          </TN>
+          <LST>
+            <Obj RefId="2">
+              <TNRef RefId="0" />
+              <DCT>
+                <En>
+                  <S N="Key">Frames</S>
+                  <I32 N="Value">169561</I32>
+                </En>
+                <En>
+                  <S N="Key">Tiles</S>
+                  <I32 N="Value">5299</I32>
+                </En>
+                <En>
+                  <S N="Key">Samples</S>
+                  <I32 N="Value">847800</I32>
+                </En>
+                <En>
+                  <S N="Key">OutputBytes</S>
+                  <I64 N="Value">59146240</I64>
+                </En>
+                <En>
+                  <S N="Key">PcmOffset</S>
+                  <I64 N="Value">29982976</I64>
+                </En>
+                <En>
+                  <S N="Key">InputBytes</S>
+                  <I64 N="Value">4575232</I64>
+                </En>
+                <En>
+                  <S N="Key">LoopFirst</S>
+                  <I32 N="Value">2</I32>
+                </En>
+                <En>
+                  <S N="Key">LoopEnd</S>
+                  <I32 N="Value">6</I32>
+                </En>
+                <En>
+                  <S N="Key">Ring</S>
+                  <Obj N="Value" RefId="3">
+                    <TN RefId="2">
+                      <T>Deserialized.System.Management.Automation.PSCustomObject</T>
+                      <T>Deserialized.System.Object</T>
+                    </TN>
+                    <MS>
+                      <Obj N="Levels" RefId="4">
+                        <TNRef RefId="2" />
+                        <MS>
+                          <I64 N="At">2789376</I64>
+                          <I64 N="SlotBytes">446464</I64>
+                          <Obj N="TableAt" RefId="5">
+                            <TN RefId="3">
+                              <T>Deserialized.System.Object[]</T>
+                              <T>Deserialized.System.Array</T>
+                              <T>Deserialized.System.Object</T>
+                            </TN>
+                            <LST>
+                              <I64>0</I64>
+                              <I64>32</I64>
+                              <I64>0</I64>
+                              <I64>32</I64>
+                            </LST>
+                          </Obj>
+                          <Obj N="BanksAt" RefId="6">
+                            <TN RefId="4">
+                              <T>Deserialized.System.Int64[]</T>
+                              <T>Deserialized.System.Array</T>
+                              <T>Deserialized.System.Object</T>
+                            </TN>
+                            <LST>
+                              <I64>128</I64>
+                              <I64>221312</I64>
+                              <I64>331904</I64>
+                              <I64>405632</I64>
+                            </LST>
+                          </Obj>
+                          <Obj N="BankBytes" RefId="7">
+                            <TNRef RefId="3" />
+                            <LST>
+                              <I64>55296</I64>
+                              <I64>27648</I64>
+                              <I64>18432</I64>
+                              <I64>9216</I64>
+                            </LST>
+                          </Obj>
+                          <I32 N="Banks">4</I32>
+                        </MS>
+                      </Obj>
+                      <I32 N="Slots">4</I32>
+                      <I64 N="At">4096</I64>
+                      <I64 N="SlotBytes">462848</I64>
+                      <I64 N="XBytes">458752</I64>
+                      <I64 N="F0Bytes">1664</I64>
+                      <I64 N="SourceInputOffset">2916352</I64>
+                      <I64 N="MailboxAt">0</I64>
+                      <I64 N="PcmAt">1855488</I64>
+                      <I64 N="PcmSlotBytes">233472</I64>
+                      <I64 N="FieldBytes">4623360</I64>
+                      <I64 N="FieldSeeds">2927744</I64>
+                      <I64 N="SeedsAt">460416</I64>
+                      <I64 N="IndexBaseAt">72</I64>
+                      <Obj N="PcmSpans" RefId="8">
+                        <TNRef RefId="3" />
+                        <LST>
+                          <Obj RefId="9">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">0</I32>
+                              <I32 N="T1">691</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="10">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">691</I32>
+                              <I32 N="T1">1411</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="11">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">1411</I32>
+                              <I32 N="T1">2131</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="12">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">2131</I32>
+                              <I32 N="T1">2851</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="13">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">2851</I32>
+                              <I32 N="T1">3571</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="14">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">3571</I32>
+                              <I32 N="T1">4291</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="15">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">4291</I32>
+                              <I32 N="T1">5011</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="16">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">5011</I32>
+                              <I32 N="T1">5299</I32>
+                            </MS>
+                          </Obj>
+                        </LST>
+                      </Obj>
+                      <Obj N="Spans" RefId="17">
+                        <TNRef RefId="3" />
+                        <LST>
+                          <Obj RefId="18">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">0</I32>
+                              <I32 N="XFirst">0</I32>
+                              <I32 N="XEnd">13</I32>
+                              <I32 N="F0First">0</I32>
+                              <I32 N="F0End">404</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="19">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">1</I32>
+                              <I32 N="XFirst">11</I32>
+                              <I32 N="XEnd">25</I32>
+                              <I32 N="F0First">400</I32>
+                              <I32 N="F0End">788</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="20">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">2</I32>
+                              <I32 N="XFirst">23</I32>
+                              <I32 N="XEnd">37</I32>
+                              <I32 N="F0First">784</I32>
+                              <I32 N="F0End">1172</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="21">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">3</I32>
+                              <I32 N="XFirst">35</I32>
+                              <I32 N="XEnd">49</I32>
+                              <I32 N="F0First">1168</I32>
+                              <I32 N="F0End">1556</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="22">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">4</I32>
+                              <I32 N="XFirst">47</I32>
+                              <I32 N="XEnd">61</I32>
+                              <I32 N="F0First">1552</I32>
+                              <I32 N="F0End">1940</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="23">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">5</I32>
+                              <I32 N="XFirst">59</I32>
+                              <I32 N="XEnd">73</I32>
+                              <I32 N="F0First">1936</I32>
+                              <I32 N="F0End">2324</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="24">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">6</I32>
+                              <I32 N="XFirst">71</I32>
+                              <I32 N="XEnd">85</I32>
+                              <I32 N="F0First">2320</I32>
+                              <I32 N="F0End">2708</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="25">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">7</I32>
+                              <I32 N="XFirst">83</I32>
+                              <I32 N="XEnd">89</I32>
+                              <I32 N="F0First">2704</I32>
+                              <I32 N="F0End">2826</I32>
+                            </MS>
+                          </Obj>
+                        </LST>
+                      </Obj>
+                    </MS>
+                  </Obj>
+                </En>
+                <En>
+                  <S N="Key">Spans</S>
+                  <Obj N="Value" RefId="26">
+                    <TNRef RefId="1" />
+                    <LST>
+                      <Obj RefId="27">
+                        <TN RefId="5">
+                          <T>Selected.System.Management.Automation.PSCustomObject</T>
+                          <T>System.Management.Automation.PSCustomObject</T>
+                          <T>System.Object</T>
+                        </TN>
+                        <MS>
+                          <I32 N="Index">0</I32>
+                          <I32 N="J0">0</I32>
+                          <I32 N="J1">15</I32>
+                          <I32 N="K0">0</I32>
+                          <I32 N="K1">174</I32>
+                          <I32 N="C0">0</I32>
+                          <I32 N="C1">124</I32>
+                          <I32 N="G0">0</I32>
+                          <I32 N="G1">700</I32>
+                          <I32 N="T0">0</I32>
+                          <I32 N="T1">691</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="28">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">1</I32>
+                          <I32 N="J0">15</I32>
+                          <I32 N="J1">30</I32>
+                          <I32 N="K0">174</I32>
+                          <I32 N="K1">354</I32>
+                          <I32 N="C0">124</I32>
+                          <I32 N="C1">244</I32>
+                          <I32 N="G0">700</I32>
+                          <I32 N="G1">1420</I32>
+                          <I32 N="T0">691</I32>
+                          <I32 N="T1">1411</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="29">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">2</I32>
+                          <I32 N="J0">30</I32>
+                          <I32 N="J1">45</I32>
+                          <I32 N="K0">354</I32>
+                          <I32 N="K1">534</I32>
+                          <I32 N="C0">244</I32>
+                          <I32 N="C1">364</I32>
+                          <I32 N="G0">1420</I32>
+                          <I32 N="G1">2140</I32>
+                          <I32 N="T0">1411</I32>
+                          <I32 N="T1">2131</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="30">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">3</I32>
+                          <I32 N="J0">45</I32>
+                          <I32 N="J1">60</I32>
+                          <I32 N="K0">534</I32>
+                          <I32 N="K1">714</I32>
+                          <I32 N="C0">364</I32>
+                          <I32 N="C1">484</I32>
+                          <I32 N="G0">2140</I32>
+                          <I32 N="G1">2860</I32>
+                          <I32 N="T0">2131</I32>
+                          <I32 N="T1">2851</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="31">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">4</I32>
+                          <I32 N="J0">60</I32>
+                          <I32 N="J1">75</I32>
+                          <I32 N="K0">714</I32>
+                          <I32 N="K1">894</I32>
+                          <I32 N="C0">484</I32>
+                          <I32 N="C1">604</I32>
+                          <I32 N="G0">2860</I32>
+                          <I32 N="G1">3580</I32>
+                          <I32 N="T0">2851</I32>
+                          <I32 N="T1">3571</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="32">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">5</I32>
+                          <I32 N="J0">75</I32>
+                          <I32 N="J1">90</I32>
+                          <I32 N="K0">894</I32>
+                          <I32 N="K1">1074</I32>
+                          <I32 N="C0">604</I32>
+                          <I32 N="C1">724</I32>
+                          <I32 N="G0">3580</I32>
+                          <I32 N="G1">4300</I32>
+                          <I32 N="T0">3571</I32>
+                          <I32 N="T1">4291</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="33">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">6</I32>
+                          <I32 N="J0">90</I32>
+                          <I32 N="J1">105</I32>
+                          <I32 N="K0">1074</I32>
+                          <I32 N="K1">1254</I32>
+                          <I32 N="C0">724</I32>
+                          <I32 N="C1">844</I32>
+                          <I32 N="G0">4300</I32>
+                          <I32 N="G1">5020</I32>
+                          <I32 N="T0">4291</I32>
+                          <I32 N="T1">5011</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="34">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">7</I32>
+                          <I32 N="J0">105</I32>
+                          <I32 N="J1">111</I32>
+                          <I32 N="K0">1254</I32>
+                          <I32 N="K1">1326</I32>
+                          <I32 N="C0">844</I32>
+                          <I32 N="C1">884</I32>
+                          <I32 N="G0">5020</I32>
+                          <I32 N="G1">5299</I32>
+                          <I32 N="T0">5011</I32>
+                          <I32 N="T1">5299</I32>
+                        </MS>
+                      </Obj>
+                    </LST>
+                  </Obj>
+                </En>
+              </DCT>
+            </Obj>
+            <Obj RefId="35">
+              <TNRef RefId="0" />
+              <DCT>
+                <En>
+                  <S N="Key">Frames</S>
+                  <I32 N="Value">192601</I32>
+                </En>
+                <En>
+                  <S N="Key">Tiles</S>
+                  <I32 N="Value">6019</I32>
+                </En>
+                <En>
+                  <S N="Key">Samples</S>
+                  <I32 N="Value">963000</I32>
+                </En>
+                <En>
+                  <S N="Key">OutputBytes</S>
+                  <I64 N="Value">59146240</I64>
+                </En>
+                <En>
+                  <S N="Key">PcmOffset</S>
+                  <I64 N="Value">29982976</I64>
+                </En>
+                <En>
+                  <S N="Key">InputBytes</S>
+                  <I64 N="Value">4575232</I64>
+                </En>
+                <En>
+                  <S N="Key">LoopFirst</S>
+                  <I32 N="Value">2</I32>
+                </En>
+                <En>
+                  <S N="Key">LoopEnd</S>
+                  <I32 N="Value">7</I32>
+                </En>
+                <En>
+                  <S N="Key">Ring</S>
+                  <Obj N="Value" RefId="36">
+                    <TNRef RefId="2" />
+                    <MS>
+                      <Obj N="Levels" RefId="37">
+                        <TNRef RefId="2" />
+                        <MS>
+                          <I64 N="At">2789376</I64>
+                          <I64 N="SlotBytes">446464</I64>
+                          <Obj N="TableAt" RefId="38">
+                            <TNRef RefId="3" />
+                            <LST>
+                              <I64>0</I64>
+                              <I64>32</I64>
+                              <I64>0</I64>
+                              <I64>32</I64>
+                            </LST>
+                          </Obj>
+                          <Obj N="BanksAt" RefId="39">
+                            <TNRef RefId="4" />
+                            <LST>
+                              <I64>128</I64>
+                              <I64>221312</I64>
+                              <I64>331904</I64>
+                              <I64>405632</I64>
+                            </LST>
+                          </Obj>
+                          <Obj N="BankBytes" RefId="40">
+                            <TNRef RefId="3" />
+                            <LST>
+                              <I64>55296</I64>
+                              <I64>27648</I64>
+                              <I64>18432</I64>
+                              <I64>9216</I64>
+                            </LST>
+                          </Obj>
+                          <I32 N="Banks">4</I32>
+                        </MS>
+                      </Obj>
+                      <I32 N="Slots">4</I32>
+                      <I64 N="At">4096</I64>
+                      <I64 N="SlotBytes">462848</I64>
+                      <I64 N="XBytes">458752</I64>
+                      <I64 N="F0Bytes">1664</I64>
+                      <I64 N="SourceInputOffset">3309568</I64>
+                      <I64 N="MailboxAt">0</I64>
+                      <I64 N="PcmAt">1855488</I64>
+                      <I64 N="PcmSlotBytes">233472</I64>
+                      <I64 N="FieldBytes">5248512</I64>
+                      <I64 N="FieldSeeds">3322496</I64>
+                      <I64 N="SeedsAt">460416</I64>
+                      <I64 N="IndexBaseAt">72</I64>
+                      <Obj N="PcmSpans" RefId="41">
+                        <TNRef RefId="3" />
+                        <LST>
+                          <Obj RefId="42">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">0</I32>
+                              <I32 N="T1">691</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="43">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">691</I32>
+                              <I32 N="T1">1411</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="44">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">1411</I32>
+                              <I32 N="T1">2131</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="45">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">2131</I32>
+                              <I32 N="T1">2851</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="46">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">2851</I32>
+                              <I32 N="T1">3571</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="47">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">3571</I32>
+                              <I32 N="T1">4291</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="48">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">4291</I32>
+                              <I32 N="T1">5011</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="49">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">5011</I32>
+                              <I32 N="T1">5731</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="50">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">5731</I32>
+                              <I32 N="T1">6019</I32>
+                            </MS>
+                          </Obj>
+                        </LST>
+                      </Obj>
+                      <Obj N="Spans" RefId="51">
+                        <TNRef RefId="3" />
+                        <LST>
+                          <Obj RefId="52">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">0</I32>
+                              <I32 N="XFirst">0</I32>
+                              <I32 N="XEnd">13</I32>
+                              <I32 N="F0First">0</I32>
+                              <I32 N="F0End">404</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="53">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">1</I32>
+                              <I32 N="XFirst">11</I32>
+                              <I32 N="XEnd">25</I32>
+                              <I32 N="F0First">400</I32>
+                              <I32 N="F0End">788</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="54">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">2</I32>
+                              <I32 N="XFirst">23</I32>
+                              <I32 N="XEnd">37</I32>
+                              <I32 N="F0First">784</I32>
+                              <I32 N="F0End">1172</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="55">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">3</I32>
+                              <I32 N="XFirst">35</I32>
+                              <I32 N="XEnd">49</I32>
+                              <I32 N="F0First">1168</I32>
+                              <I32 N="F0End">1556</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="56">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">4</I32>
+                              <I32 N="XFirst">47</I32>
+                              <I32 N="XEnd">61</I32>
+                              <I32 N="F0First">1552</I32>
+                              <I32 N="F0End">1940</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="57">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">5</I32>
+                              <I32 N="XFirst">59</I32>
+                              <I32 N="XEnd">73</I32>
+                              <I32 N="F0First">1936</I32>
+                              <I32 N="F0End">2324</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="58">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">6</I32>
+                              <I32 N="XFirst">71</I32>
+                              <I32 N="XEnd">85</I32>
+                              <I32 N="F0First">2320</I32>
+                              <I32 N="F0End">2708</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="59">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">7</I32>
+                              <I32 N="XFirst">83</I32>
+                              <I32 N="XEnd">97</I32>
+                              <I32 N="F0First">2704</I32>
+                              <I32 N="F0End">3092</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="60">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">8</I32>
+                              <I32 N="XFirst">95</I32>
+                              <I32 N="XEnd">101</I32>
+                              <I32 N="F0First">3088</I32>
+                              <I32 N="F0End">3210</I32>
+                            </MS>
+                          </Obj>
+                        </LST>
+                      </Obj>
+                    </MS>
+                  </Obj>
+                </En>
+                <En>
+                  <S N="Key">Spans</S>
+                  <Obj N="Value" RefId="61">
+                    <TNRef RefId="1" />
+                    <LST>
+                      <Obj RefId="62">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">0</I32>
+                          <I32 N="J0">0</I32>
+                          <I32 N="J1">15</I32>
+                          <I32 N="K0">0</I32>
+                          <I32 N="K1">174</I32>
+                          <I32 N="C0">0</I32>
+                          <I32 N="C1">124</I32>
+                          <I32 N="G0">0</I32>
+                          <I32 N="G1">700</I32>
+                          <I32 N="T0">0</I32>
+                          <I32 N="T1">691</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="63">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">1</I32>
+                          <I32 N="J0">15</I32>
+                          <I32 N="J1">30</I32>
+                          <I32 N="K0">174</I32>
+                          <I32 N="K1">354</I32>
+                          <I32 N="C0">124</I32>
+                          <I32 N="C1">244</I32>
+                          <I32 N="G0">700</I32>
+                          <I32 N="G1">1420</I32>
+                          <I32 N="T0">691</I32>
+                          <I32 N="T1">1411</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="64">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">2</I32>
+                          <I32 N="J0">30</I32>
+                          <I32 N="J1">45</I32>
+                          <I32 N="K0">354</I32>
+                          <I32 N="K1">534</I32>
+                          <I32 N="C0">244</I32>
+                          <I32 N="C1">364</I32>
+                          <I32 N="G0">1420</I32>
+                          <I32 N="G1">2140</I32>
+                          <I32 N="T0">1411</I32>
+                          <I32 N="T1">2131</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="65">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">3</I32>
+                          <I32 N="J0">45</I32>
+                          <I32 N="J1">60</I32>
+                          <I32 N="K0">534</I32>
+                          <I32 N="K1">714</I32>
+                          <I32 N="C0">364</I32>
+                          <I32 N="C1">484</I32>
+                          <I32 N="G0">2140</I32>
+                          <I32 N="G1">2860</I32>
+                          <I32 N="T0">2131</I32>
+                          <I32 N="T1">2851</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="66">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">4</I32>
+                          <I32 N="J0">60</I32>
+                          <I32 N="J1">75</I32>
+                          <I32 N="K0">714</I32>
+                          <I32 N="K1">894</I32>
+                          <I32 N="C0">484</I32>
+                          <I32 N="C1">604</I32>
+                          <I32 N="G0">2860</I32>
+                          <I32 N="G1">3580</I32>
+                          <I32 N="T0">2851</I32>
+                          <I32 N="T1">3571</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="67">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">5</I32>
+                          <I32 N="J0">75</I32>
+                          <I32 N="J1">90</I32>
+                          <I32 N="K0">894</I32>
+                          <I32 N="K1">1074</I32>
+                          <I32 N="C0">604</I32>
+                          <I32 N="C1">724</I32>
+                          <I32 N="G0">3580</I32>
+                          <I32 N="G1">4300</I32>
+                          <I32 N="T0">3571</I32>
+                          <I32 N="T1">4291</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="68">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">6</I32>
+                          <I32 N="J0">90</I32>
+                          <I32 N="J1">105</I32>
+                          <I32 N="K0">1074</I32>
+                          <I32 N="K1">1254</I32>
+                          <I32 N="C0">724</I32>
+                          <I32 N="C1">844</I32>
+                          <I32 N="G0">4300</I32>
+                          <I32 N="G1">5020</I32>
+                          <I32 N="T0">4291</I32>
+                          <I32 N="T1">5011</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="69">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">7</I32>
+                          <I32 N="J0">105</I32>
+                          <I32 N="J1">120</I32>
+                          <I32 N="K0">1254</I32>
+                          <I32 N="K1">1434</I32>
+                          <I32 N="C0">844</I32>
+                          <I32 N="C1">964</I32>
+                          <I32 N="G0">5020</I32>
+                          <I32 N="G1">5740</I32>
+                          <I32 N="T0">5011</I32>
+                          <I32 N="T1">5731</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="70">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">8</I32>
+                          <I32 N="J0">120</I32>
+                          <I32 N="J1">126</I32>
+                          <I32 N="K0">1434</I32>
+                          <I32 N="K1">1506</I32>
+                          <I32 N="C0">964</I32>
+                          <I32 N="C1">1004</I32>
+                          <I32 N="G0">5740</I32>
+                          <I32 N="G1">6019</I32>
+                          <I32 N="T0">5731</I32>
+                          <I32 N="T1">6019</I32>
+                        </MS>
+                      </Obj>
+                    </LST>
+                  </Obj>
+                </En>
+              </DCT>
+            </Obj>
+            <Obj RefId="71">
+              <TNRef RefId="0" />
+              <DCT>
+                <En>
+                  <S N="Key">Frames</S>
+                  <I32 N="Value">215641</I32>
+                </En>
+                <En>
+                  <S N="Key">Tiles</S>
+                  <I32 N="Value">6739</I32>
+                </En>
+                <En>
+                  <S N="Key">Samples</S>
+                  <I32 N="Value">1078200</I32>
+                </En>
+                <En>
+                  <S N="Key">OutputBytes</S>
+                  <I64 N="Value">59146240</I64>
+                </En>
+                <En>
+                  <S N="Key">PcmOffset</S>
+                  <I64 N="Value">29982976</I64>
+                </En>
+                <En>
+                  <S N="Key">InputBytes</S>
+                  <I64 N="Value">4575232</I64>
+                </En>
+                <En>
+                  <S N="Key">LoopFirst</S>
+                  <I32 N="Value">2</I32>
+                </En>
+                <En>
+                  <S N="Key">LoopEnd</S>
+                  <I32 N="Value">8</I32>
+                </En>
+                <En>
+                  <S N="Key">Ring</S>
+                  <Obj N="Value" RefId="72">
+                    <TNRef RefId="2" />
+                    <MS>
+                      <Obj N="Levels" RefId="73">
+                        <TNRef RefId="2" />
+                        <MS>
+                          <I64 N="At">2789376</I64>
+                          <I64 N="SlotBytes">446464</I64>
+                          <Obj N="TableAt" RefId="74">
+                            <TNRef RefId="3" />
+                            <LST>
+                              <I64>0</I64>
+                              <I64>32</I64>
+                              <I64>0</I64>
+                              <I64>32</I64>
+                            </LST>
+                          </Obj>
+                          <Obj N="BanksAt" RefId="75">
+                            <TNRef RefId="4" />
+                            <LST>
+                              <I64>128</I64>
+                              <I64>221312</I64>
+                              <I64>331904</I64>
+                              <I64>405632</I64>
+                            </LST>
+                          </Obj>
+                          <Obj N="BankBytes" RefId="76">
+                            <TNRef RefId="3" />
+                            <LST>
+                              <I64>55296</I64>
+                              <I64>27648</I64>
+                              <I64>18432</I64>
+                              <I64>9216</I64>
+                            </LST>
+                          </Obj>
+                          <I32 N="Banks">4</I32>
+                        </MS>
+                      </Obj>
+                      <I32 N="Slots">4</I32>
+                      <I64 N="At">4096</I64>
+                      <I64 N="SlotBytes">462848</I64>
+                      <I64 N="XBytes">458752</I64>
+                      <I64 N="F0Bytes">1664</I64>
+                      <I64 N="SourceInputOffset">3702784</I64>
+                      <I64 N="MailboxAt">0</I64>
+                      <I64 N="PcmAt">1855488</I64>
+                      <I64 N="PcmSlotBytes">233472</I64>
+                      <I64 N="FieldBytes">5873664</I64>
+                      <I64 N="FieldSeeds">3717248</I64>
+                      <I64 N="SeedsAt">460416</I64>
+                      <I64 N="IndexBaseAt">72</I64>
+                      <Obj N="PcmSpans" RefId="77">
+                        <TNRef RefId="3" />
+                        <LST>
+                          <Obj RefId="78">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">0</I32>
+                              <I32 N="T1">691</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="79">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">691</I32>
+                              <I32 N="T1">1411</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="80">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">1411</I32>
+                              <I32 N="T1">2131</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="81">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">2131</I32>
+                              <I32 N="T1">2851</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="82">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">2851</I32>
+                              <I32 N="T1">3571</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="83">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">3571</I32>
+                              <I32 N="T1">4291</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="84">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">4291</I32>
+                              <I32 N="T1">5011</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="85">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">5011</I32>
+                              <I32 N="T1">5731</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="86">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">5731</I32>
+                              <I32 N="T1">6451</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="87">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="T0">6451</I32>
+                              <I32 N="T1">6739</I32>
+                            </MS>
+                          </Obj>
+                        </LST>
+                      </Obj>
+                      <Obj N="Spans" RefId="88">
+                        <TNRef RefId="3" />
+                        <LST>
+                          <Obj RefId="89">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">0</I32>
+                              <I32 N="XFirst">0</I32>
+                              <I32 N="XEnd">13</I32>
+                              <I32 N="F0First">0</I32>
+                              <I32 N="F0End">404</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="90">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">1</I32>
+                              <I32 N="XFirst">11</I32>
+                              <I32 N="XEnd">25</I32>
+                              <I32 N="F0First">400</I32>
+                              <I32 N="F0End">788</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="91">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">2</I32>
+                              <I32 N="XFirst">23</I32>
+                              <I32 N="XEnd">37</I32>
+                              <I32 N="F0First">784</I32>
+                              <I32 N="F0End">1172</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="92">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">3</I32>
+                              <I32 N="XFirst">35</I32>
+                              <I32 N="XEnd">49</I32>
+                              <I32 N="F0First">1168</I32>
+                              <I32 N="F0End">1556</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="93">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">4</I32>
+                              <I32 N="XFirst">47</I32>
+                              <I32 N="XEnd">61</I32>
+                              <I32 N="F0First">1552</I32>
+                              <I32 N="F0End">1940</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="94">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">5</I32>
+                              <I32 N="XFirst">59</I32>
+                              <I32 N="XEnd">73</I32>
+                              <I32 N="F0First">1936</I32>
+                              <I32 N="F0End">2324</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="95">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">6</I32>
+                              <I32 N="XFirst">71</I32>
+                              <I32 N="XEnd">85</I32>
+                              <I32 N="F0First">2320</I32>
+                              <I32 N="F0End">2708</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="96">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">7</I32>
+                              <I32 N="XFirst">83</I32>
+                              <I32 N="XEnd">97</I32>
+                              <I32 N="F0First">2704</I32>
+                              <I32 N="F0End">3092</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="97">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">8</I32>
+                              <I32 N="XFirst">95</I32>
+                              <I32 N="XEnd">109</I32>
+                              <I32 N="F0First">3088</I32>
+                              <I32 N="F0End">3476</I32>
+                            </MS>
+                          </Obj>
+                          <Obj RefId="98">
+                            <TNRef RefId="2" />
+                            <MS>
+                              <I32 N="Span">9</I32>
+                              <I32 N="XFirst">107</I32>
+                              <I32 N="XEnd">113</I32>
+                              <I32 N="F0First">3472</I32>
+                              <I32 N="F0End">3594</I32>
+                            </MS>
+                          </Obj>
+                        </LST>
+                      </Obj>
+                    </MS>
+                  </Obj>
+                </En>
+                <En>
+                  <S N="Key">Spans</S>
+                  <Obj N="Value" RefId="99">
+                    <TNRef RefId="1" />
+                    <LST>
+                      <Obj RefId="100">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">0</I32>
+                          <I32 N="J0">0</I32>
+                          <I32 N="J1">15</I32>
+                          <I32 N="K0">0</I32>
+                          <I32 N="K1">174</I32>
+                          <I32 N="C0">0</I32>
+                          <I32 N="C1">124</I32>
+                          <I32 N="G0">0</I32>
+                          <I32 N="G1">700</I32>
+                          <I32 N="T0">0</I32>
+                          <I32 N="T1">691</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="101">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">1</I32>
+                          <I32 N="J0">15</I32>
+                          <I32 N="J1">30</I32>
+                          <I32 N="K0">174</I32>
+                          <I32 N="K1">354</I32>
+                          <I32 N="C0">124</I32>
+                          <I32 N="C1">244</I32>
+                          <I32 N="G0">700</I32>
+                          <I32 N="G1">1420</I32>
+                          <I32 N="T0">691</I32>
+                          <I32 N="T1">1411</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="102">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">2</I32>
+                          <I32 N="J0">30</I32>
+                          <I32 N="J1">45</I32>
+                          <I32 N="K0">354</I32>
+                          <I32 N="K1">534</I32>
+                          <I32 N="C0">244</I32>
+                          <I32 N="C1">364</I32>
+                          <I32 N="G0">1420</I32>
+                          <I32 N="G1">2140</I32>
+                          <I32 N="T0">1411</I32>
+                          <I32 N="T1">2131</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="103">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">3</I32>
+                          <I32 N="J0">45</I32>
+                          <I32 N="J1">60</I32>
+                          <I32 N="K0">534</I32>
+                          <I32 N="K1">714</I32>
+                          <I32 N="C0">364</I32>
+                          <I32 N="C1">484</I32>
+                          <I32 N="G0">2140</I32>
+                          <I32 N="G1">2860</I32>
+                          <I32 N="T0">2131</I32>
+                          <I32 N="T1">2851</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="104">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">4</I32>
+                          <I32 N="J0">60</I32>
+                          <I32 N="J1">75</I32>
+                          <I32 N="K0">714</I32>
+                          <I32 N="K1">894</I32>
+                          <I32 N="C0">484</I32>
+                          <I32 N="C1">604</I32>
+                          <I32 N="G0">2860</I32>
+                          <I32 N="G1">3580</I32>
+                          <I32 N="T0">2851</I32>
+                          <I32 N="T1">3571</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="105">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">5</I32>
+                          <I32 N="J0">75</I32>
+                          <I32 N="J1">90</I32>
+                          <I32 N="K0">894</I32>
+                          <I32 N="K1">1074</I32>
+                          <I32 N="C0">604</I32>
+                          <I32 N="C1">724</I32>
+                          <I32 N="G0">3580</I32>
+                          <I32 N="G1">4300</I32>
+                          <I32 N="T0">3571</I32>
+                          <I32 N="T1">4291</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="106">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">6</I32>
+                          <I32 N="J0">90</I32>
+                          <I32 N="J1">105</I32>
+                          <I32 N="K0">1074</I32>
+                          <I32 N="K1">1254</I32>
+                          <I32 N="C0">724</I32>
+                          <I32 N="C1">844</I32>
+                          <I32 N="G0">4300</I32>
+                          <I32 N="G1">5020</I32>
+                          <I32 N="T0">4291</I32>
+                          <I32 N="T1">5011</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="107">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">7</I32>
+                          <I32 N="J0">105</I32>
+                          <I32 N="J1">120</I32>
+                          <I32 N="K0">1254</I32>
+                          <I32 N="K1">1434</I32>
+                          <I32 N="C0">844</I32>
+                          <I32 N="C1">964</I32>
+                          <I32 N="G0">5020</I32>
+                          <I32 N="G1">5740</I32>
+                          <I32 N="T0">5011</I32>
+                          <I32 N="T1">5731</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="108">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">8</I32>
+                          <I32 N="J0">120</I32>
+                          <I32 N="J1">135</I32>
+                          <I32 N="K0">1434</I32>
+                          <I32 N="K1">1614</I32>
+                          <I32 N="C0">964</I32>
+                          <I32 N="C1">1084</I32>
+                          <I32 N="G0">5740</I32>
+                          <I32 N="G1">6460</I32>
+                          <I32 N="T0">5731</I32>
+                          <I32 N="T1">6451</I32>
+                        </MS>
+                      </Obj>
+                      <Obj RefId="109">
+                        <TNRef RefId="5" />
+                        <MS>
+                          <I32 N="Index">9</I32>
+                          <I32 N="J0">135</I32>
+                          <I32 N="J1">141</I32>
+                          <I32 N="K0">1614</I32>
+                          <I32 N="K1">1686</I32>
+                          <I32 N="C0">1084</I32>
+                          <I32 N="C1">1124</I32>
+                          <I32 N="G0">6460</I32>
+                          <I32 N="G1">6739</I32>
+                          <I32 N="T0">6451</I32>
+                          <I32 N="T1">6739</I32>
+                        </MS>
+                      </Obj>
+                    </LST>
+                  </Obj>
+                </En>
+              </DCT>
+            </Obj>
+          </LST>
+        </Obj>
+      </En>
+    </DCT>
+  </Obj>
+</Objs>

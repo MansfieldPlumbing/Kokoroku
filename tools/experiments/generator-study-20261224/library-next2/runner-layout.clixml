@@ -1,0 +1,17 @@
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">
+  <Obj RefId="0">
+    <TN RefId="0">
+      <T>System.Management.Automation.PSCustomObject</T>
+      <T>System.Object</T>
+    </TN>
+    <MS>
+      <I64 N="PcmOffset">29982976</I64>
+      <I32 N="Tiles">5299</I32>
+      <I64 N="OutputBytes">59146240</I64>
+      <I32 N="Samples">847800</I32>
+      <I64 N="InputBytes">4575232</I64>
+      <S N="Speech">True</S>
+      <I32 N="Runs">9</I32>
+    </MS>
+  </Obj>
+</Objs>

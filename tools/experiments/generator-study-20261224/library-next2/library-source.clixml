@@ -1,0 +1,22 @@
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">
+  <Obj RefId="0">
+    <TN RefId="0">
+      <T>System.Collections.Specialized.OrderedDictionary</T>
+      <T>System.Object</T>
+    </TN>
+    <DCT>
+      <En>
+        <S N="Key">Commit</S>
+        <S N="Value">533e10191a6c87a579915980ad7762103c44c30f</S>
+      </En>
+      <En>
+        <S N="Key">Clean</S>
+        <B N="Value">true</B>
+      </En>
+      <En>
+        <S N="Key">SHA256</S>
+        <S N="Value">8DA42660FF83727B936D252EB6F8690DC17175D39F63339E80F7B9F6CCD888B4</S>
+      </En>
+    </DCT>
+  </Obj>
+</Objs>

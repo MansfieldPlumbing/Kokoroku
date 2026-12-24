@@ -1,0 +1,129 @@
+Job=kokoro-generator-tail
+Tiles=5299 Runs=15 Samples=847800
+LibrarySHA256=8DA42660FF83727B936D252EB6F8690DC17175D39F63339E80F7B9F6CCD888B4
+UnsignedPdRc=0
+OpenRc=0
+Run=0 RingFeedWaits=4713 RingFeedMs=184.1 RingDone=8 RingLate=0
+CapturePcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=0 SetupEntryTicks=521927 InvokeEntryTicks=303419375 InvokeExitTicks=536900365 OutputExitTicks=553430885 StopwatchFrequency=1000000000 SetupMs=302.897 OutputMs=16.531
+Run=0 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=0 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=0 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=0 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=0 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=0 InvokeRc=0 Stage=7 Done=1 RegionTicks=3260299 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=220.711 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=1 RingFeedWaits=5756 RingFeedMs=212.7 RingDone=8 RingLate=0
+Run=1 SetupEntryTicks=7344 InvokeEntryTicks=5092031 InvokeExitTicks=227975156 OutputExitTicks=235933125 StopwatchFrequency=1000000000 SetupMs=5.085 OutputMs=7.958
+Run=1 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=1 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=1 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=1 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=1 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=1 InvokeRc=0 Stage=7 Done=1 RegionTicks=3061934 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=221.447 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=2 RingFeedWaits=31088 RingFeedMs=233.3 RingDone=8 RingLate=0
+Run=2 SetupEntryTicks=12969 InvokeEntryTicks=6763594 InvokeExitTicks=262174739 OutputExitTicks=264698594 StopwatchFrequency=1000000000 SetupMs=6.751 OutputMs=2.524
+Run=2 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=2 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=2 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=2 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=2 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=2 InvokeRc=0 Stage=7 Done=1 RegionTicks=3064476 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=254.953 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=3 RingFeedWaits=33151 RingFeedMs=179.9 RingDone=8 RingLate=0
+Run=3 SetupEntryTicks=5938 InvokeEntryTicks=12072292 InvokeExitTicks=213351979 OutputExitTicks=215888125 StopwatchFrequency=1000000000 SetupMs=12.066 OutputMs=2.536
+Run=3 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=3 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=3 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=3 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=3 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=3 InvokeRc=0 Stage=7 Done=1 RegionTicks=3060773 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=200.987 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=4 RingFeedWaits=40707 RingFeedMs=170.4 RingDone=8 RingLate=0
+Run=4 SetupEntryTicks=6042 InvokeEntryTicks=3083802 InvokeExitTicks=207854063 OutputExitTicks=210386563 StopwatchFrequency=1000000000 SetupMs=3.078 OutputMs=2.532
+Run=4 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=4 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=4 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=4 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=4 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=4 InvokeRc=0 Stage=7 Done=1 RegionTicks=3066363 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=204.404 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=5 RingFeedWaits=26602 RingFeedMs=168.0 RingDone=8 RingLate=0
+Run=5 SetupEntryTicks=4636 InvokeEntryTicks=3078490 InvokeExitTicks=200422344 OutputExitTicks=202373698 StopwatchFrequency=1000000000 SetupMs=3.074 OutputMs=1.951
+Run=5 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=5 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=5 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=5 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=5 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=5 InvokeRc=0 Stage=7 Done=1 RegionTicks=3078222 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=197.049 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=6 RingFeedWaits=39836 RingFeedMs=167.9 RingDone=8 RingLate=0
+Run=6 SetupEntryTicks=3438 InvokeEntryTicks=3415208 InvokeExitTicks=186528229 OutputExitTicks=188471094 StopwatchFrequency=1000000000 SetupMs=3.412 OutputMs=1.943
+Run=6 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=6 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=6 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=6 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=6 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=6 InvokeRc=0 Stage=7 Done=1 RegionTicks=3103854 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=182.928 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=7 RingFeedWaits=40703 RingFeedMs=172.3 RingDone=8 RingLate=0
+Run=7 SetupEntryTicks=4584 InvokeEntryTicks=2596771 InvokeExitTicks=190796458 OutputExitTicks=192554948 StopwatchFrequency=1000000000 SetupMs=2.592 OutputMs=1.758
+Run=7 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=7 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=7 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=7 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=7 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=7 InvokeRc=0 Stage=7 Done=1 RegionTicks=3111065 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=188.049 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=8 RingFeedWaits=33547 RingFeedMs=167.3 RingDone=8 RingLate=0
+Run=8 SetupEntryTicks=2344 InvokeEntryTicks=1994896 InvokeExitTicks=183765937 OutputExitTicks=186060521 StopwatchFrequency=1000000000 SetupMs=1.993 OutputMs=2.295
+Run=8 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=8 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=8 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=8 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=8 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=8 InvokeRc=0 Stage=7 Done=1 RegionTicks=3152817 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=181.584 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=9 RingFeedWaits=27542 RingFeedMs=168.9 RingDone=8 RingLate=0
+Run=9 SetupEntryTicks=3697 InvokeEntryTicks=2612760 InvokeExitTicks=185865364 OutputExitTicks=188040937 StopwatchFrequency=1000000000 SetupMs=2.609 OutputMs=2.176
+Run=9 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=9 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=9 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=9 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=9 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=9 InvokeRc=0 Stage=7 Done=1 RegionTicks=3179321 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=183.083 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=10 RingFeedWaits=33410 RingFeedMs=171.0 RingDone=8 RingLate=0
+Run=10 SetupEntryTicks=3229 InvokeEntryTicks=2896770 InvokeExitTicks=186845468 OutputExitTicks=188929843 StopwatchFrequency=1000000000 SetupMs=2.894 OutputMs=2.084
+Run=10 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=10 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=10 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=10 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=10 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=10 InvokeRc=0 Stage=7 Done=1 RegionTicks=3216339 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=183.709 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=11 RingFeedWaits=31856 RingFeedMs=178.4 RingDone=8 RingLate=0
+Run=11 SetupEntryTicks=4011 InvokeEntryTicks=2368177 InvokeExitTicks=195891667 OutputExitTicks=198121875 StopwatchFrequency=1000000000 SetupMs=2.364 OutputMs=2.230
+Run=11 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=11 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=11 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=11 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=11 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=11 InvokeRc=0 Stage=7 Done=1 RegionTicks=3216337 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=193.344 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=12 RingFeedWaits=42432 RingFeedMs=174.0 RingDone=8 RingLate=0
+Run=12 SetupEntryTicks=3959 InvokeEntryTicks=2610573 InvokeExitTicks=196439688 OutputExitTicks=202193073 StopwatchFrequency=1000000000 SetupMs=2.607 OutputMs=5.753
+Run=12 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=12 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=12 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=12 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=12 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=12 InvokeRc=0 Stage=7 Done=1 RegionTicks=3251085 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=193.518 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=13 RingFeedWaits=41157 RingFeedMs=179.6 RingDone=8 RingLate=0
+Run=13 SetupEntryTicks=6823 InvokeEntryTicks=3807552 InvokeExitTicks=195886823 OutputExitTicks=198501302 StopwatchFrequency=1000000000 SetupMs=3.801 OutputMs=2.614
+Run=13 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=13 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=13 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=13 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=13 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=13 InvokeRc=0 Stage=7 Done=1 RegionTicks=3263197 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=191.869 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+Run=14 RingFeedWaits=37929 RingFeedMs=182.6 RingDone=8 RingLate=0
+Run=14 SetupEntryTicks=4427 InvokeEntryTicks=2456042 InvokeExitTicks=197075781 OutputExitTicks=199149687 StopwatchFrequency=1000000000 SetupMs=2.452 OutputMs=2.074
+Run=14 Buffer=0 Bytes=4 Allocation=PinnedManagedArray
+Run=14 Buffer=1 Bytes=4575232 Allocation=PinnedManagedArray
+Run=14 Buffer=2 Bytes=37994496 Allocation=PinnedManagedArray
+Run=14 Buffer=3 Bytes=1703936 Allocation=PinnedManagedArray
+Run=14 Buffer=4 Bytes=59146240 Allocation=PinnedManagedArray
+Run=14 InvokeRc=0 Stage=7 Done=1 RegionTicks=3369608 Timer48=0 Timer56=0 Timer64=0 Timer72=0 InvokeMs=194.409 PcmSHA256=04AD571482798E8ADFE0301F9CED661AD0D82293DAB48DEE80E32BBF56269070
+MedianRegionTicks=3152817 MedianRegionMs=164.209 AudioSeconds=35.325
+PayloadUnmapRc=0
+Passed=True

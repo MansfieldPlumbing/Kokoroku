@@ -1,0 +1,3 @@
+cd /c/Dev/tmp/generator-speed-builds; export KOKOROKU_ASSETS=C:/Dev/Kokoroku-Heart-release-assets; P=/c/Dev/Kokoroku-Heart-release-assets/PowerShell-7.7/pwsh.exe; R=C:/Dev/Kokoroku-generator-live-state/tools; O=C:/Dev/tmp/generator-speed-builds
+$P -NoProfile -File $R/Export-LiveGenerator.ps1 -OutputDirectory $O/$1 -Work $O/$1-work > $1.log 2>&1; echo "$1 exit $?"; tail -3 $1.log
+[ -f $1/libkokoro_generator_tail_skel.so ] && $P -NoProfile -File $R/Set-LiveRun.ps1 -Emission $O/$1 -Spans 8 2>&1 | tail -2; sha256sum $1/*.so; grep -a -A1 'Clean<' $1/library-source.clixml; cmp $1/libkokoro_generator_tail_skel.so next2/libkokoro_generator_tail_skel.so && echo SAME-AS-NEXT2; date

@@ -1,0 +1,66 @@
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">
+  <Obj RefId="0">
+    <TN RefId="0">
+      <T>System.Collections.Specialized.OrderedDictionary</T>
+      <T>System.Object</T>
+    </TN>
+    <DCT>
+      <En>
+        <S N="Key">Tiles</S>
+        <I32 N="Value">5299</I32>
+      </En>
+      <En>
+        <S N="Key">InputBytes</S>
+        <I64 N="Value">4575232</I64>
+      </En>
+      <En>
+        <S N="Key">OutputBytes</S>
+        <I64 N="Value">59146240</I64>
+      </En>
+      <En>
+        <S N="Key">Slots</S>
+        <I32 N="Value">4</I32>
+      </En>
+      <En>
+        <S N="Key">At</S>
+        <I64 N="Value">4096</I64>
+      </En>
+      <En>
+        <S N="Key">SlotBytes</S>
+        <I64 N="Value">462848</I64>
+      </En>
+      <En>
+        <S N="Key">XBytes</S>
+        <I64 N="Value">458752</I64>
+      </En>
+      <En>
+        <S N="Key">SeedsAt</S>
+        <I64 N="Value">460416</I64>
+      </En>
+      <En>
+        <S N="Key">PcmAt</S>
+        <I64 N="Value">1855488</I64>
+      </En>
+      <En>
+        <S N="Key">PcmSlotBytes</S>
+        <I64 N="Value">233472</I64>
+      </En>
+      <En>
+        <S N="Key">LevelsAt</S>
+        <I64 N="Value">2789376</I64>
+      </En>
+      <En>
+        <S N="Key">LevelSlotBytes</S>
+        <I64 N="Value">446464</I64>
+      </En>
+      <En>
+        <S N="Key">LoopFirst</S>
+        <I32 N="Value">2</I32>
+      </En>
+      <En>
+        <S N="Key">Closing</S>
+        <I32 N="Value">2</I32>
+      </En>
+    </DCT>
+  </Obj>
+</Objs>

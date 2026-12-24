@@ -1,0 +1,245 @@
+<Objs Version="1.1.0.1" xmlns="http://schemas.microsoft.com/powershell/2004/04">
+  <Obj RefId="0">
+    <TN RefId="0">
+      <T>Deserialized.System.Management.Automation.PSCustomObject</T>
+      <T>Deserialized.System.Object</T>
+    </TN>
+    <MS>
+      <I64 N="Offset">954368</I64>
+      <I64 N="Rest">961536</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="1">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">970752</I64>
+      <I64 N="Rest">977920</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="2">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">987136</I64>
+      <I64 N="Rest">994304</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="3">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1003520</I64>
+      <I64 N="Rest">1010688</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="4">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1019904</I64>
+      <I64 N="Rest">1027072</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="5">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1036288</I64>
+      <I64 N="Rest">1043456</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="6">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1052672</I64>
+      <I64 N="Rest">1059840</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="7">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1069056</I64>
+      <I64 N="Rest">1076224</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="8">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1085440</I64>
+      <I64 N="Rest">1092608</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="9">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1101824</I64>
+      <I64 N="Rest">1108992</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="10">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1118208</I64>
+      <I64 N="Rest">1125376</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="11">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1134592</I64>
+      <I64 N="Rest">1141760</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="12">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1150976</I64>
+      <I64 N="Rest">1158144</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="13">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1167360</I64>
+      <I64 N="Rest">1174528</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="14">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1183744</I64>
+      <I64 N="Rest">1190912</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="15">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1200128</I64>
+      <I64 N="Rest">1207296</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="16">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1216512</I64>
+      <I64 N="Rest">1223680</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="17">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1232896</I64>
+      <I64 N="Rest">1240064</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="18">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">598016</I64>
+      <I64 N="Rest">611328</I64>
+      <I32 N="Channels">256</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="19">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">630784</I64>
+      <I64 N="Rest">644096</I64>
+      <I32 N="Channels">256</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="20">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">663552</I64>
+      <I64 N="Rest">676864</I64>
+      <I32 N="Channels">256</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="21">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">696320</I64>
+      <I64 N="Rest">709632</I64>
+      <I32 N="Channels">256</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="22">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">729088</I64>
+      <I64 N="Rest">742400</I64>
+      <I32 N="Channels">256</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="23">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">761856</I64>
+      <I64 N="Rest">775168</I64>
+      <I32 N="Channels">256</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="24">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1265664</I64>
+      <I64 N="Rest">1272832</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="25">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1282048</I64>
+      <I64 N="Rest">1289216</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="26">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1298432</I64>
+      <I64 N="Rest">1305600</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="27">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1314816</I64>
+      <I64 N="Rest">1321984</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="28">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1331200</I64>
+      <I64 N="Rest">1338368</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+  <Obj RefId="29">
+    <TNRef RefId="0" />
+    <MS>
+      <I64 N="Offset">1347584</I64>
+      <I64 N="Rest">1354752</I64>
+      <I32 N="Channels">128</I32>
+    </MS>
+  </Obj>
+</Objs>

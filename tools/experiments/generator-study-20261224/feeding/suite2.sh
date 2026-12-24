@@ -1,0 +1,4 @@
+cd /c/Dev/tmp/live-generator-check; until grep -q "^session-Long-FollowPitch\|^session-Long -FollowPitch" "$1" && grep -q "^main exit" "$1"; do sleep 10; done
+cd /c/Dev/tmp/gen-edit; P=/c/Dev/Kokoroku-Heart-release-assets/PowerShell-7.7/pwsh.exe; T=C:/Dev/tmp/live-generator-check; F=$T/live-fixture-front; L=$T/suite2-logs; mkdir -p $L; export KOKOROKU_ASSETS=$T/assets-main
+s(){ nice -n 10 $P -NoProfile -File tools/Test-LiveSession.ps1 -Assembly $T/package-final/KokoroLiveInput.dll -Tables $F/tables.bin -Scales $F/scales.bin -Pair $T/pair-8206a70 -Part $1 $2 > "$L/$1$2.log" 2>&1; echo "first-words $1 $2 exit $?: $(tail -1 "$L/$1$2.log" | cut -c1-160)"; }
+( for p in Document Talk; do s $p; s $p -FollowPitch; done ) & ( for p in Voices Failure; do s $p; s $p -FollowPitch; done ) & ( for p in Pieces Long; do s $p; s $p -FollowPitch; done ) & wait; date

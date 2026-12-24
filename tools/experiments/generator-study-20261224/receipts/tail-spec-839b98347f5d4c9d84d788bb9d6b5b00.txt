@@ -1,0 +1,13 @@
+Tiles=5299
+Runs=3
+OutputBytes=59146240
+PcmOffset=29982976
+Samples=847800
+InputBytes=4575232
+CapturePcm=True
+Silent=1
+Live=True
+Workers=3
+Composition=Preferred
+LiveOrigin=0
+LivePlan=NPRN
