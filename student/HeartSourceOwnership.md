@@ -1,5 +1,9 @@
 # Heart toolchain and source ownership review
 
+> History. This page records how the December 19 release was put together. `Export-HeartConsole.ps1`, `HeartConsole.ps1`,
+> `Build-HeartRelease.ps1` and `Test-HeartOnDevice.ps1`, which it names, were removed and are in git at `378e376`. The current way
+> is in [AGENTS.md](../AGENTS.md).
+
 The frontend consolidation on `codex/heart-production-consolidation` gives the shared loaders, input conversion and typed Student class one authored home in [Kokoroku.ps1](../Kokoroku.ps1). The Windows exporter projects the frontend from that file. The Android workstation and probe consume the same file. The closure below records the previous source boundaries at the review base.
 
 Under official PowerShell 7.7.1 and PSC `8b172f98`, the retained STS build reported all seven Student members. The Student DLL, both platform packages and emitted Windows launcher matched all four historical hashes. Each package passed six cases and 30 byte comparisons against the uncalibrated continuation baseline. Logs are under `C:/Dev/Kokoroku-Heart-release-assets/production-consolidation`.
