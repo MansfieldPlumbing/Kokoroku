@@ -216,7 +216,7 @@ function Invoke-HexagonLibrary([string] $Path, [string[]] $Files, [long[]] $Size
         } finally { Pop-Location }
         if ($LASTEXITCODE -eq 124) { throw "The library did not finish in $TimeoutSeconds seconds." }
         $line = @($log) -match 'RUNNER ' | Select-Object -Last 1
-        if ($line -notmatch 'RUNNER returned (-?\d+)') { throw "The library did not return:`n$((@($log) | Select-Object -Last 25) -join "`n")" }
+        if ("$line" -notmatch 'RUNNER returned (-?\d+)') { throw "The library did not return:`n$((@($log) | Select-Object -Last 25) -join "`n")" }
         $result = [int] $Matches[1]
         [void][IO.Directory]::CreateDirectory($Destination)
         for ($i = 0; $i -lt $Sizes.Count; $i++) { Move-Item "$work/output$i.bin" $Destination -Force }
