@@ -5,6 +5,7 @@ Checks the generator in Chatterbox's form against what Chatterbox's own code mad
 .DESCRIPTION
 -Reference is a folder with vocoder.safetensors, and mel, pitch, start, noise, source and sound as .f32 files (channels by
 frames, or samples by harmonics for the noise). Reports the match in decibels: how far the difference is below the sound.
+The source sums the pitch over the whole passage, so rounding in a pitch read here adds up. That sound is held to 55 dB.
 #>
 param([Parameter(Mandatory)][string] $Reference, [string] $Assets, [double] $Least = 90)
 $ErrorActionPreference = 'Stop'; $Reference = (Resolve-Path -LiteralPath $Reference).Path
@@ -18,4 +19,4 @@ $pitch = & $generator { param($m) , (Read-ChatterboxPitch $m) } $mel
 $clock = [Diagnostics.Stopwatch]::StartNew(); $sound = Invoke-ChatterboxGenerator $generator $mel $null $draws; $clock.Stop()
 $again = Invoke-ChatterboxGenerator $generator $mel (& $read pitch) $draws
 $result = [pscustomobject]@{ Seconds = $sound.Length / 24000.0; Pitch = & $match $pitch (& $read pitch); Sound = & $match $sound (& $read sound); SoundWithGivenPitch = & $match $again (& $read sound); TimesRealTime = [Math]::Round($sound.Length / 24.0 / $clock.Elapsed.TotalMilliseconds, 2) }
-$result | Format-List | Out-String | Write-Host; if ([Math]::Min($result.Pitch, [Math]::Min($result.Sound, $result.SoundWithGivenPitch)) -lt $Least) { throw "FAIL_CHATTERBOX The match is below $Least dB." }
+$result | Format-List | Out-String | Write-Host; if ($result.Pitch -lt $Least -or $result.SoundWithGivenPitch -lt $Least -or $result.Sound -lt 55) { throw 'FAIL_CHATTERBOX The generator does not match the reference.' }; 'PASS Chatterbox''s form matches Chatterbox''s own code'

@@ -27,22 +27,23 @@ function ConvertTo-ChatterboxTensorName([string] $Name) {
     'decoder.module.generator.' + $name
 }
 
-# The vocoder's tensors from a safetensors file: eight bytes of length, that much JSON, then the numbers. Only these are read,
+# The vocoder's tensors from a safetensors file: eight bytes of length, that much text naming each tensor's type, shape and place, then the numbers. Only these are read,
 # about 70 MB of the file's gigabyte. Float32 and float16.
 function Read-ChatterboxWeights([string] $Path) {
     $file = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
     try {
         $reader = [IO.BinaryReader]::new($file); $size = $reader.ReadInt64(); if ($size -lt 2 -or $size -gt 100MB) { throw 'This is not a safetensors file.' }
-        $header = [Text.Encoding]::UTF8.GetString($reader.ReadBytes([int]$size)) | ConvertFrom-Json -AsHashtable; $tensors = [ordered]@{}
-        foreach ($name in $header.Keys) {
-            $to = ConvertTo-ChatterboxTensorName $name; if (!$to) { continue }
-            $about = $header[$name]; $first, $last = $about.data_offsets; $file.Position = 8 + $size + $first; $bytes = $reader.ReadBytes([int]($last - $first))
-            $values = switch -CaseSensitive ($about.dtype) {
+        $header = [Text.Encoding]::UTF8.GetString($reader.ReadBytes([int]$size)); $tensors = [ordered]@{}
+        foreach ($entry in [regex]::Matches($header, '"(?<name>[^"]+)"\s*:\s*\{(?<about>[^{}]*)\}')) {
+            $name = $entry.Groups['name'].Value; $to = ConvertTo-ChatterboxTensorName $name; if (!$to) { continue }
+            $about = $entry.Groups['about'].Value; $read = { param($key) if ($about -notmatch "`"$key`"\s*:\s*(?:`"(?<text>\w+)`"|\[(?<list>[\d,\s]*)\])") { throw "$name has no $key." }; $Matches['text'] ? $Matches['text'] : [long[]]@($Matches['list'].Split(',', [StringSplitOptions]'RemoveEmptyEntries, TrimEntries')) }
+            $type = & $read 'dtype'; $first, $last = & $read 'data_offsets'; $file.Position = 8 + $size + $first; $bytes = $reader.ReadBytes([int]($last - $first))
+            $values = switch -CaseSensitive ($type) {
                 'F32' { $v = [float[]]::new($bytes.Length / 4); [Buffer]::BlockCopy($bytes, 0, $v, 0, $bytes.Length); , $v }
                 'F16' { $v = [float[]]::new($bytes.Length / 2); for ($i = 0; $i -lt $v.Length; $i++) { $v[$i] = [float][BitConverter]::ToHalf($bytes, 2 * $i) }; , $v }
-                default { throw "$name holds $($about.dtype), which this does not read." }
+                default { throw "$name holds $type, which this does not read." }
             }
-            $tensors[$to] = @{ Shape = [int[]]$about.shape; Values = $values }
+            $tensors[$to] = @{ Shape = [int[]]@(& $read 'shape'); Values = $values }
         }
     } finally { $file.Dispose() }
     if ($tensors.Count -eq 0) { throw "$Path holds no mel2wav tensors. The vocoder is in Chatterbox's s3gen files." }
