@@ -4402,6 +4402,9 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
                 if ($rule) { $sound = $Learned.Read($lower); if ($sound.IndexOfAny('AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.ToCharArray()) -lt 0) { continue } } else { $sound = $word ? $word.Sound : $was }
                 if ($known) { $sound = Select-StudentStressed (@($sound) + @($was) + @($token.Alternatives)) ([int]$book.Substring(0, 1)) ([int]$book.Substring(1)) }
                 elseif ($law) { $sound = Select-StudentStressed (@($sound) + @($was) + @($token.Alternatives)) (Measure-StudentStress $sound)[1] $law }
+                # Janeway is one name and not Jane and way. The dictionary gives names that end like it one stress: Conway, Galway, Milford, Clemson, Appleton
+                # (40 of 41), where a thing keeps two: doorway, archway.
+                if ($word -and $word.Second -and [char]::IsUpper($token.Word[0]) -and $word.Second.Text -cin 'way', 'ford', 'son', 'ton') { $sound = $sound.Replace('ˌɔɹd', 'əɹd').Replace('ˌʌn', 'ən').Replace('ˌ', '') }
                 $spoken = ConvertTo-StudentSpoken $sound $was; if (!$word -and $spoken -ceq $was) { continue }
             }
             if (([string]$result.KokoroPhones).Substring($token.EmissionStart, $was.Length) -cne $was) { continue }
