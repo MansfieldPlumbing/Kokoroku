@@ -186,6 +186,9 @@ function New-KokoroGenerator60x16RunSteps {
         [ValidateSet('','Futex','Spin')][string]$PoolWait='',
         # With -Source: generate the source noise on the DSP from the seed and scale the input holds where z was.
         [switch]$SeededNoise,
+        # With -InputRingOnly: each slot carries its span's noise seed and scale (after the pitch frames), and the noise's first
+        # sample index is offset by mailbox byte 72; the producer writes both (Get-KokoroStreamSeed).
+        [switch]$StreamSeeds,
         # Backward schedule: weight planes per convolution. 1 keeps only each stage's high weight plane resident (int8
         # weights in the high bytes of the 16-bit weights file), two accumulator groups and the two-group combine.
         [ValidateSet(1,2)][int]$WeightPlanes=2,
@@ -251,6 +254,9 @@ function New-KokoroGenerator60x16RunSteps {
         # the spans that gave up waiting). Before span k the
         # DSP waits, for at most InputRingWaitMs, until produced > k; after span k it publishes done = k + 1. The host
         # refills slot k mod InputRing once done >= k - InputRing + 1 (Layout.InputRing has each span's ranges).
+        # -SpanClock: each span leaves its own times on the mailbox's DSP line, before its done count: 19.2 MHz ticks and core cycles
+        # when its input was there (bytes 160 and 168) and when it was finished (176 and 184), so that waiting is told from work.
+        [switch]$SpanClock,
         [switch]$InputRingMailbox,[ValidateRange(1,60000)][int]$InputRingWaitMs=2000,
         # Voice levels that change inside a stream: per span four banks of K/M/S for all 48 sites and, per channel count, a table of
         # four (first tile, bank), signed tiles from the span's first (SpanTiles k, or 6 SpanTiles k), unused ones 0x7FFFFFFF, in a ring of level slots after the input and PCM slots (InputRingLayout.Levels).
@@ -265,6 +271,11 @@ function New-KokoroGenerator60x16RunSteps {
         # no PCM, so neither buffer grows with the length. The whole field stays with the producer (Layout.InputRing:
         # FieldBytes, SourceInputOffset); its two noise-seed words go to mailbox byte 64.
         [switch]$InputRingOnly,
+        # The producer ends the stream: the span loop runs until r16 reaches the end mark at mailbox byte 8 (the run's
+        # span count; the producer writes it before it releases the span that ends the loop) less the closing spans.
+        # After the loop r16 is kept at mailbox byte 136. New-KokoroGenerator60x16StreamSteps turns the closing spans of
+        # three such builds into code that follows it. KeepRingTags leaves the ring tags on the steps, for that.
+        [switch]$SpanEndFromProducer,[switch]$KeepRingTags,
         # Power lifecycle records and context (src/jobs/Kokoro.HmxConvRun.ps1); the defaults emit exactly as before.
         [string[]]$PowerVotes,[ValidateSet('PerVote','Shared')][string]$PowerContext='PerVote')
 
@@ -370,11 +381,14 @@ function New-KokoroGenerator60x16RunSteps {
     }
     # The 128-channel span front's piece: the 256-channel mean tiles of one x tile (ups[0] makes 10 of each).
     $frontPieceTiles=10
+    if($SpanEndFromProducer -and -not $InputRingOnly){ throw 'The run-time end needs -InputRingOnly.' }
     if($InputRingOnly -and -not $PcmRing){ throw 'The ring-only input needs -PcmRing.' }
     if($PcmRing -and (-not $InputRingMailbox -or $ValidPcmSpans -or $DocumentStream)){ throw 'The PCM ring needs -InputRingMailbox, without -ValidPcmSpans or -DocumentStream.' }
     if($LevelBanks -and -not ($InputRingMailbox -and $RoundedKernels -and $OnePass -and $TallBlocks -and $MatrixThread -and $Brigade -and $HostCoefficients) -or ($LevelBanks -and $ControllerContact)){ throw 'Level banks need -InputRingMailbox and the rounded generator with all its options.' }
     if($JoinedTail -and -not ($Tail -and $WorkspaceWindows -and $RoundedKernels -and $MatrixThread -and $Brigade) -or ($JoinedTail -and ($ValidPcmSpans -or $DocumentStream))){ throw 'The joined tail needs -Tail -WorkspaceWindows and the rounded generator with all its options, without -ValidPcmSpans or -DocumentStream.' }
+    if($SpanClock -and -not $InputRingMailbox){ throw 'The span clock needs -InputRingMailbox.' }
     if($InputRingMailbox -and (-not $InputRing -or $InputRingSelfFeed)){ throw 'The ring mailbox needs -InputRing without -InputRingSelfFeed.' }
+    if($StreamSeeds -and -not $InputRingOnly){ throw '-StreamSeeds needs -InputRingOnly.' }
     if($InputRing -and -not ($SpanSource -and $WorkspaceWindows -and $SeededNoise)){ throw 'The input ring needs -SpanSource -WorkspaceWindows -SeededNoise.' }
     if($WorkspaceWindows -and (-not $spanMode -or $ExportFrontTensors)){ throw 'Workspace windows are a span option without exported front tensors.' }
     # Workspace plan (Layout.Workspace): each tensor one span stage hands to another, with every span's accesses, tiles
@@ -787,7 +801,7 @@ function New-KokoroGenerator60x16RunSteps {
     if($InputRing){
         $ringXBytes=32768L*[long](($ringReads | ForEach-Object { $_.XEnd-$_.XFirst } | Measure-Object -Maximum).Maximum)
         $ringF0Bytes=[long]([math]::Ceiling(4L*[long](($ringReads | ForEach-Object { $_.F0End-$_.F0First } | Measure-Object -Maximum).Maximum)/128)*128)
-        $ringSlotBytes=[long]([math]::Ceiling(($ringXBytes+$ringF0Bytes)/4096)*4096); $ringReg=20
+        $ringSeedBytes=if($StreamSeeds){128L}else{0L}; $ringSlotBytes=[long]([math]::Ceiling(($ringXBytes+$ringF0Bytes+$ringSeedBytes)/4096)*4096); $ringReg=20
         $ringMailboxAt=-1L; $fieldBytes=$totalInput; $fieldSourceIn=$sourceIn
         if($InputRingOnly){
             # The field leaves the input buffer: the mailbox at 0, the slots from 4096. The source finds its seeds, which it
@@ -805,7 +819,7 @@ function New-KokoroGenerator60x16RunSteps {
         $levelRingAt=-1L; $levelSlotBytes=0L; $levelBankBytes=@((18L*12*256),(18L*12*128),(6L*12*256),(6L*12*128)); $levelBanksAt=[long[]]@(128,0,0,0); foreach($q in 1,2,3){ $levelBanksAt[$q]=$levelBanksAt[$q-1]+4*$levelBankBytes[$q-1] }
         if($LevelBanks){ $levelSlotBytes=[long]([math]::Ceiling(($levelBanksAt[3]+4*$levelBankBytes[3])/4096)*4096); $levelRingAt=$totalInput; $totalInput+=$InputRing*$levelSlotBytes }
         $inputRingLayout=[pscustomobject]@{Levels=$(if($LevelBanks){[pscustomobject]@{At=$levelRingAt;SlotBytes=$levelSlotBytes;TableAt=@(0L,32L,0L,32L);BanksAt=$levelBanksAt;BankBytes=$levelBankBytes;Banks=4}}else{$null});Slots=$InputRing;At=$ringAt;SlotBytes=$ringSlotBytes;XBytes=$ringXBytes;F0Bytes=$ringF0Bytes;SourceInputOffset=$fieldSourceIn;MailboxAt=$ringMailboxAt;PcmAt=$pcmRingAt;PcmSlotBytes=$pcmSlotBytes
-            FieldBytes=$(if($InputRingOnly){$fieldBytes}else{0L});FieldSeeds=$(if($InputRingOnly){$fieldSourceIn+$sourceLayout.F0Bytes}else{-1L})
+            FieldBytes=$(if($InputRingOnly){$fieldBytes}else{0L});FieldSeeds=$(if($InputRingOnly){$fieldSourceIn+$sourceLayout.F0Bytes}else{-1L});SeedsAt=$(if($StreamSeeds){$ringXBytes+$ringF0Bytes}else{-1L});IndexBaseAt=$(if($StreamSeeds){$ringMailboxAt+72}else{-1L})
             PcmSpans=@($(if($PcmRing){ foreach($one in $spans){ [pscustomobject]@{T0=$one.T0;T1=$one.T1} } }));Spans=@($ringReads)}
     }
     # Self-feed copies: whole input to span k's slot at a given place, in pieces through VTCM at 0.
@@ -1351,7 +1365,7 @@ function New-KokoroGenerator60x16RunSteps {
             $need=& $spanSourceNeed $span; $srcNeed=$need[0]; $harNeed=$need[1]
             if($srcNeed -gt $sourceDone){
                 if($workspace['Har128'] -and $workspace['Har128'].Windowed){ & $wsCheck 'Har128' $span.Index 'Write' $sourceDone $srcNeed }
-                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -HarOrigin (& $wsOrigin 'Har128' $span.Index) -HarPlaneTiles $har60Tiles -F0Window:$WorkspaceWindows -F0Slot $(if($InputRing){& $ringSlot $span.Index $ringXBytes}else{-1L}) -F0Tag $(if($InputRing){$ringXBytes}else{-1L}) -F0Tagger $(if($InputRing){$ringTag}else{$null}) -F0SlotBase $ringReg -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
+                Add-KokoroHarmonicSource16JobSteps -EmitParallel $parallelEmitter -Steps $s -Calls $calls -Frames $sourceFrames -InputBase 20 -InputOffset $sourceIn -WeightsBase 21 -WeightsOffset $sourceW -TablesBase 22 -TablesOffset $sourceP -HarBase 25 -HarOffset $har60At -HarOrigin (& $wsOrigin 'Har128' $span.Index) -HarPlaneTiles $har60Tiles -F0Window:$WorkspaceWindows -F0Slot $(if($InputRing){& $ringSlot $span.Index $ringXBytes}else{-1L}) -F0Tag $(if($InputRing){$ringXBytes}else{-1L}) -F0Tagger $(if($InputRing){$ringTag}else{$null}) -F0SlotBase $ringReg -SeedSlot $(if($StreamSeeds){& $ringSlot $span.Index ($ringXBytes+$ringF0Bytes)}else{-1L}) -SeedTag $(if($StreamSeeds){$ringXBytes+$ringF0Bytes}else{-1L}) -IndexBaseAt $(if($StreamSeeds){$ringMailboxAt+72}else{-1L}) -SeededNoise:$SeededNoise -ChunkTiles $chunkTilesOfSource -FirstTile $sourceDone -EndTile $srcNeed -State $sourceState -CarryBase 25 -CarrySlot $sourceCarrySlot
                 & $sync; $sourceDone=$srcNeed
             }
             if($harNeed -gt $harDone){
@@ -2695,6 +2709,7 @@ function New-KokoroGenerator60x16RunSteps {
             # A span that gave up waiting counts itself in mailbox byte 132, on the DSP's line.
             $s.Add(@{Op='label';Name=$ringLate}); & $ptr 4 20 ($ringMailboxAt+128); $s.Add(@{Op='load';d=8;s=4;Offset=4}); $s.Add(@{Op='addi';d=8;s=8;i=1}); $s.Add(@{Op='store';s=4;t=8;Offset=4})
             $s.Add(@{Op='label';Name=$ringReady})
+            if($SpanClock){ & $ptr 4 20 ($ringMailboxAt+128); $s.Add(@{Op='hwticks';d=6}); $s.Add(@{Op='store-d';s=4;t=6;Offset=16}); $s.Add(@{Op='upcycle';d=6}); $s.Add(@{Op='store-d';s=4;t=6;Offset=24}) }
         }
         if($InputRing -and $InputRingSelfFeed){
             # The test's producer: span k's field tiles and pitch frames into its slot, through VTCM at 0 in pieces no larger
@@ -2743,7 +2758,10 @@ function New-KokoroGenerator60x16RunSteps {
         if($span.T1 -gt $span.T0 -and -not $joined){ & $tailRange $span.T0 $span.T1 }
         if($InputRingMailbox){
             # Done = k + 1 on the DSP's own line of the mailbox, cleaned so the producer sees it.
-            & $sync; & $ptr 4 20 ($ringMailboxAt+128); & $imm 5 ($span.Index+1); $s.Add(@{Op='store';s=4;t=5;Offset=0}); $s.Add(@{Op='dccleana';s=4}); $s.Add(@{Op='syncht'})
+            & $sync; & $ptr 4 20 ($ringMailboxAt+128)
+            if($SpanClock){ foreach($at in 16,24){ $s.Add(@{Op='load-d';d=6;s=4;Offset=$at}); $s.Add(@{Op='store-d';s=4;t=6;Offset=($at+16)}) }
+                $s.Add(@{Op='hwticks';d=6}); $s.Add(@{Op='store-d';s=4;t=6;Offset=48}); $s.Add(@{Op='upcycle';d=6}); $s.Add(@{Op='store-d';s=4;t=6;Offset=56}) }
+            & $imm 5 ($span.Index+1); $s.Add(@{Op='store';s=4;t=5;Offset=0}); $s.Add(@{Op='dccleana';s=4}); $s.Add(@{Op='syncht'})
         }
         if($InputRing -and $InputRingSelfFeed -and -not $global:RingNoJunk){
             # Junk over the slot once its span is done.
@@ -2860,8 +2878,14 @@ function New-KokoroGenerator60x16RunSteps {
             & $imm 16 $u0
             $spansLoop=& $label; $spansDone=& $label
             $s.Add(@{Op='label';Name=$spansLoop}); & $call 'body_span_uniform'; $s.Add(@{Op='addi';d=16;s=16;i=1})
-            & $imm 15 $u1; $s.Add(@{Op='eq';d=0;s=16;t=15}); $s.Add(@{Op='jump-p';u=0;Label=$spansDone}); & $jump $spansLoop
+            if($SpanEndFromProducer){
+                # End mark less the closing spans; the line is read fresh each time (the producer's).
+                & $ptr 15 20 ($ringMailboxAt+8); $s.Add(@{Op='dcinva';s=15}); $s.Add(@{Op='syncht'}); $s.Add(@{Op='load';d=15;s=15;Offset=0})
+                $s.Add(@{Op='addi';d=15;s=15;i=-($spans.Count-$u1)})
+            } else { & $imm 15 $u1 }
+            $s.Add(@{Op='eq';d=0;s=16;t=15}); $s.Add(@{Op='jump-p';u=0;Label=$spansDone}); & $jump $spansLoop
             $s.Add(@{Op='label';Name=$spansDone})
+            if($SpanEndFromProducer){ & $ptr 15 20 ($ringMailboxAt+136); $s.Add(@{Op='store';s=15;t=16;Offset=0}); $closingFrom=$s.Count; $s.Add(@{Op='label';Name='stream_closing_from'}) }
             if($Source -and $SpanSource){
                 # The loop ran spans u0 .. u1 - 1: the source stands where span u1 - 1 left it (the carry holds the P of its end).
                 $need=& $spanSourceNeed $spans[$u1-1]; $sourceDone=$need[0]; $harDone=$need[1]
@@ -2869,7 +2893,8 @@ function New-KokoroGenerator60x16RunSteps {
             }
         }
         for($spanAt=$u1;$spanAt -lt $spans.Count;$spanAt++){ . $emitSpan $spans[$spanAt] }
-        $spanLoop=[pscustomobject]@{First=$u0;End=$u1}
+        $spanLoop=[pscustomobject]@{First=$u0;End=$u1;ClosingFrom=$(if($SpanEndFromProducer){$closingFrom}else{-1});ClosingTo=$(if($SpanEndFromProducer){$s.Count}else{-1})}
+        if($SpanEndFromProducer -and $u0 -ge $spans.Count){ throw 'The run-time end needs a span loop.' }
     }
     for($section=0;$section -lt $sections.Count;$section++){
     if($section -gt 0){ $chainOffset=$finalOffset; $chainTiles=$tiles; . $bind $section }
@@ -3179,6 +3204,9 @@ function New-KokoroGenerator60x16RunSteps {
         $cp.Add(@{Op='endloop0'});$cp.Add(@{Op='return'})
         $bodies.Add(@('history_copy_croutons',$cp.ToArray()))
     }
+    # The closing spans run on to the end of the job's own code (the bodies follow).
+    # Passes after the span loop move steps, so the closing spans are marked by labels and found again at the end.
+    if($SpanEndFromProducer){ $s.Add(@{Op='label';Name='stream_closing_to'}) }
     foreach($pair in $bodies){$s.Add(@{Op='label';Name=$pair[0]});foreach($step in $pair[1]){$s.Add($step)}}
     if($HvxThreads -gt 1){
         # hvx_worker(r0 = its pool slot): r16 slot, r17 pool block, r18 last sequence seen, r19 zero, r20 body.
@@ -3289,6 +3317,114 @@ $resultLayout.DmaLedger=@($dmaLedger | Group-Object Section,Span,Class | ForEach
         ConstantsBytes=$momentAt;ConstantsParameterBytes=$constantsTableOffset+$momentAt;OutputBytes=$exportOffset;
         MomentSites=$momentSites.ToArray();MomentsBytes=$momentAt;KmBytes=$kmsAt;HostCoefficientsOffset=$(if($HostCoefficients){$hostCoefficientsOffset}else{-1L})}
     # Ring tags are for the span loop only; the assembler takes no extra fields.
-    if($InputRing){ foreach($step in $s){ if($step.ContainsKey('Ring')){ $step.Remove('Ring') } } }
+    if($InputRing -and -not $KeepRingTags){ foreach($step in $s){ if($step.ContainsKey('Ring')){ $step.Remove('Ring') } } }
+    # A merge moves code, so it resolves the calls again: each call's add-pc names its target, its lo/hi are marked.
+    if($KeepRingTags){ foreach($c in $calls){ $c.pc.CallTo=$c.label; $c.low.CallPart=1; $c.high.CallPart=1 } }
+    if($SpanEndFromProducer){
+        $spanLoop.ClosingFrom=-1; $spanLoop.ClosingTo=-1
+        for($q=0;$q -lt $s.Count;$q++){ if($s[$q].Op -ceq 'label'){ if($s[$q].Name -ceq 'stream_closing_from'){ $spanLoop.ClosingFrom=$q }; if($s[$q].Name -ceq 'stream_closing_to'){ $spanLoop.ClosingTo=$q } } }
+        if($spanLoop.ClosingFrom -lt 0 -or $spanLoop.ClosingTo -lt $spanLoop.ClosingFrom){ throw 'The closing spans lost their labels.' }
+    }
     [pscustomobject]@{Steps=$s.ToArray();Layout=$resultLayout}
+}
+
+# One build for any length: the generator with -SpanEndFromProducer at three lengths a span apart, merged. Their steps are
+# the same except in the closing spans (after the loop), where an immediate either steps by a constant per span or is a ring
+# slot; there each becomes a function of r16 as the loop left it (kept at mailbox byte 136). The run's length is then
+# Layout.Frames + Layout.Stream.SpanFrames * (spans - Layout.Spans.Count), its spans the end mark the producer writes.
+function New-KokoroGenerator60x16StreamSteps {
+    param([Parameter(Mandatory)][hashtable]$Options,[object[]]$Built)
+    $o=$Options.Clone(); $o.SpanEndFromProducer=$true; $o.KeepRingTags=$true
+    # -Built: the three builds, a span apart, made beforehand (tools/Export-LiveGenerator.ps1 makes them side by side).
+    $jobs=[Collections.Generic.List[object]]::new(); $jobs.Add($(if($Built){$Built[0]}else{New-KokoroGenerator60x16RunSteps @o}))
+    $first=$jobs[0].Layout; $u1=$first.SpanLoop.End; $loopSpan=$first.Spans[$first.SpanLoop.First]
+    $spanFrames=32L*($loopSpan.T1-$loopSpan.T0)
+    foreach($j in 1,2){ $o.Frames=$Options.Frames+$j*$spanFrames; $jobs.Add($(if($Built){$Built[$j]}else{New-KokoroGenerator60x16RunSteps @o})); if($jobs[$j].Layout.Frames -ne $o.Frames){ throw 'The builds are not a span apart.' } }
+    $A,$B,$C=$jobs[0].Steps,$jobs[1].Steps,$jobs[2].Steps
+    if($A.Count -ne $B.Count -or $A.Count -ne $C.Count){throw 'Builds a span apart emit different instruction counts.'}
+    foreach($job in $jobs[1],$jobs[2]){ if($job.Layout.SpanLoop.ClosingFrom -ne $first.SpanLoop.ClosingFrom -or $job.Layout.SpanLoop.ClosingTo -ne $first.SpanLoop.ClosingTo){throw 'Builds a span apart close at different steps.'} }
+    $from=$first.SpanLoop.ClosingFrom; $to=$first.SpanLoop.ClosingTo; $at=$first.InputRing.MailboxAt+136
+    $same={param($x,$y) $kx=@($x.Keys | Where-Object { $_ -cnotin 'Name','Label','Ring','i','CallTo' } | Sort-Object); $ky=@($y.Keys | Where-Object { $_ -cnotin 'Name','Label','Ring','i','CallTo' } | Sort-Object)
+        if(($kx -join ',') -cne ($ky -join ',')){ return $false }; foreach($k in $kx){ if("$($x[$k])" -cne "$($y[$k])"){ return $false } }; $true }
+    # -VectorPackets spreads some lo/hi pairs over two packets. One that changes with the length is brought together again, alone
+    # and in front of the packet its hi was in; nothing in between or in that packet may name the register. All three builds have
+    # the same packets, so all three get the same move.
+    $names={param($step,[int]$x) foreach($f in 'd','s','t','x','u'){ if($step.ContainsKey($f) -and [long]$step[$f] -eq $x){ return $true } }; $false }
+    $gathered=0
+    for($h=1;$h -lt $A.Count;$h++){
+        if($A[$h].Op -cne 'hi' -or $A[$h].CallPart){ continue }
+        $x=[int]$A[$h].x; $l=$h-1; while($l -gt 0 -and $l -gt $h-12 -and -not ($A[$l].Op -ceq 'lo' -and $A[$l].x -eq $x)){ $l-- }
+        $changes=$A[$h].i -ne $B[$h].i -or $A[$h].i -ne $C[$h].i
+        if($A[$l].Op -cne 'lo' -or $A[$l].x -ne $x){ if($changes){ throw "The hi at step $h has no lo." }; continue }
+        if(-not $changes -and $A[$l].i -eq $B[$l].i -and $A[$l].i -eq $C[$l].i){ continue }
+        if($l -eq $h-1 -and -not $A[$l].Pack -and -not $A[$h].Pack -and -not $A[$l-1].Pack){ continue }
+        $p=$h; while($A[$p-1].Pack){ $p-- }; $e=$h; while($A[$e].Pack){ $e++ }
+        if($p -le $l){ throw "The pair at step $h is in one packet." }
+        for($q=$l;$q -le $e;$q++){ if($A[$q].Op -ceq 'label' -or [int]$A[$q].Pack -eq 2 -or ($q -ne $l -and $q -ne $h -and (& $names $A[$q] $x))){ throw "The pair at step $h cannot be brought together (step $q)." } }
+        foreach($list in $A,$B,$C){
+            $lo=$list[$l].Clone(); $hi=$list[$h].Clone(); $lo.Remove('Pack'); $hi.Remove('Pack')
+            # Where one of the two ended its packet, the step before it does now.
+            foreach($q in $l,$h){ if(-not $list[$q].Pack -and $list[$q-1].Pack){ $list[$q-1]=$list[$q-1].Clone(); $list[$q-1].Pack=0 } }
+            $order=[Collections.Generic.List[object]]::new(); for($q=$l+1;$q -lt $p;$q++){ $order.Add($list[$q]) }; $order.Add($lo); $order.Add($hi); for($q=$p;$q -lt $h;$q++){ $order.Add($list[$q]) }
+            for($q=0;$q -lt $order.Count;$q++){ $list[$l+$q]=$order[$q] } }
+        $gathered++
+    }
+    $out=[Collections.Generic.List[hashtable]]::new(); $moved=0; $body=''
+    for($i=0;$i -lt $A.Count;$i++){
+        $x=$A[$i]
+        if($i -ge $to -and $x.Op -ceq 'label' -and "$($x.Name)" -clike 'body_*'){ $body=[string]$x.Name }
+        if(-not (& $same $x $B[$i]) -or -not (& $same $x $C[$i])){throw "Builds a span apart differ in kind at step $i."}
+        $isPair=$x.Op -ceq 'lo' -and -not $x.CallPart -and $i+1 -lt $A.Count -and $A[$i+1].Op -ceq 'hi' -and $A[$i+1].x -eq $x.x
+        if($isPair){
+            $v=foreach($list in $A,$B,$C){ ([long]$list[$i].i -band 65535) -bor (([long]$list[$i+1].i -band 65535) -shl 16) }
+            if($v[0] -ne $v[1] -or $v[0] -ne $v[2] -or ($x.Ring -and $i -ge $from -and $i -lt $to)){
+                # Past the job's own code only the closing spans' lockstep bodies may change: their threads get r20 as the
+                # input base too, but r14 may be live there, so it is kept in the frame (bytes 48-51, unused) meanwhile.
+                $inBody=$i -ge $to
+                if($i -lt $from){throw "An immediate before the closing spans changes with the length (step $i)."}
+                if($inBody -and -not ($body -cmatch '^body_lockstep_t\d+.*_s(\d+)$' -and [int]$Matches[1] -ge $u1)){throw "An immediate in $body changes with the length (step $i)."}
+                if($x.x -in 14,16,20,29){throw "A closing immediate cannot use r$($x.x)."}
+                if($inBody){ $out.Add(@{Op='store';s=29;t=14;Offset=48}) }
+                # The kept r16 into the immediate's own register.
+                $out.Add(@{Op='lo';x=$x.x;i=($at -band 65535)}); $out.Add(@{Op='hi';x=$x.x;i=($at -shr 16)}); $out.Add(@{Op='add';d=$x.x;s=20;t=$x.x}); $out.Add(@{Op='load';d=$x.x;s=$x.x;Offset=0})
+                if($x.Ring){
+                    $rg=$x.Ring; $d=-1
+                    for($q=0;$q -lt $rg.Slots;$q++){ $fits=$true; for($j=0;$j -lt 3;$j++){ if($v[$j] -ne (($rg.Base+(($u1+$j+$q)%$rg.Slots)*$rg.SlotBytes) -band 0xffffffffL)){ $fits=$false } }; if($fits){ $d=$q; break } }
+                    if($d -lt 0){throw "Ring immediate at step $i is not its slot."}
+                    if($d){ $out.Add(@{Op='addi';d=$x.x;s=$x.x;i=$d}) }
+                    $out.Add(@{Op='lo';x=14;i=(($rg.Slots-1) -band 65535)}); $out.Add(@{Op='hi';x=14;i=0}); $out.Add(@{Op='and';d=$x.x;s=$x.x;t=14})
+                    $out.Add(@{Op='lo';x=14;i=($rg.SlotBytes -band 65535)}); $out.Add(@{Op='hi';x=14;i=($rg.SlotBytes -shr 16)}); $out.Add(@{Op='mpyi';d=$x.x;s=$x.x;t=14})
+                    $base=[long]$rg.Base
+                } else {
+                    $stride=($v[1]-$v[0]) -band 0xffffffffL
+                    if($stride -ne (($v[2]-$v[1]) -band 0xffffffffL)){throw "Closing immediate at step $i does not advance by one stride."}
+                    $out.Add(@{Op='lo';x=14;i=($stride -band 65535)}); $out.Add(@{Op='hi';x=14;i=($stride -shr 16)}); $out.Add(@{Op='mpyi';d=$x.x;s=$x.x;t=14})
+                    $base=($v[0]-$u1*$stride) -band 0xffffffffL
+                }
+                $out.Add(@{Op='lo';x=14;i=($base -band 65535)}); $out.Add(@{Op='hi';x=14;i=($base -shr 16)}); $out.Add(@{Op='add';d=$x.x;s=$x.x;t=14})
+                if($inBody){ $out.Add(@{Op='load';d=14;s=29;Offset=48}) }
+                $i++; $moved++; continue
+            }
+            $y=$x.Clone(); if($y.ContainsKey('Ring')){ $y.Remove('Ring') }; $out.Add($y); $out.Add($A[$i+1]); $i++; continue
+        }
+        if($x.Op -cne 'label' -and -not $x.ContainsKey('Label') -and -not $x.CallPart -and ("$($x.i)" -cne "$($B[$i].i)" -or "$($x.i)" -cne "$($C[$i].i)")){
+            # The one other: the admitted config tile count, which the producer passes as the first build's Tiles.
+            $admission=$x.Op -ceq 'imm' -and [long]$x.i -eq [long]$first.Tiles -and $i+2 -lt $A.Count -and $A[$i+1].Op -ceq 'eq' -and $A[$i+2].Label -ceq 'admitted'
+            if(-not $admission){throw "Builds a span apart differ at step $i ($($x.Op))."} }
+        $y=$x; if($x.ContainsKey('Ring')){ $y=$x.Clone(); $y.Remove('Ring') }; $out.Add($y)
+    }
+    # The calls again, at their new places; the tags go.
+    $labels=@{}; $pcs=[Collections.Generic.Dictionary[object,long]]::new(); $pc=0L; $isa=Get-InstructionSet
+    for($k=0;$k -lt $out.Count;$k++){ $step=$out[$k]; if($step.Op -eq 'label'){ $labels[$step.Name]=$pc }; $pcs[$k]=$pc; $pc+=& $isa.Length $step }
+    for($k=0;$k -lt $out.Count;$k++){ $step=$out[$k]
+        if($step.ContainsKey('CallTo')){
+            if(-not $out[$k+1].CallPart -or -not $out[$k+2].CallPart){throw "The call at step $k lost its immediates."}
+            $delta=[long]([uint32](($labels[$step.CallTo]-$pcs[$k]) -band 0xffffffffL))
+            $out[$k+1]=@{Op='lo';x=$out[$k+1].x;i=($delta -band 65535)}; $out[$k+2]=@{Op='hi';x=$out[$k+2].x;i=($delta -shr 16)}
+            $y=$step.Clone(); $y.Remove('CallTo'); $out[$k]=$y } }
+    foreach($step in $out){ if($step.ContainsKey('CallPart')){throw 'A call immediate was left unresolved.'} }
+    $layout=$first; $stream=[pscustomobject]@{SpanFrames=$spanFrames;ClosingSpans=($first.Spans.Count-$u1);MovedImmediates=$moved;GatheredPairs=$gathered
+        Layouts=@($jobs | ForEach-Object { $_.Layout })}
+    if($layout -is [Collections.IDictionary]){ $layout.Stream=$stream } else { $layout | Add-Member -NotePropertyName Stream -NotePropertyValue $stream }
+    [pscustomobject]@{Steps=$out.ToArray();Layout=$layout}
 }
