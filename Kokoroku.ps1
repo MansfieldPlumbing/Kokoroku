@@ -5420,11 +5420,12 @@ function Open-StudentPhrases($Frontend, [type] $Lexicon) {
         }
         # "That" is weak when it leads into something (I know that he left) and has its weight when it is the thing itself: with nothing
         # after it, or only the particle of its verb (sort that out). In LibriTTS-R readers stress it 42 % of the time before a mark, 4 % before a subject.
+        # The numbers are listed already, so each change goes in at its place: Edit-StudentPhones takes them in order.
         for ($i = 0; $i -lt $tokens.Count; $i++) {
             $t = $tokens[$i]; if ([string]$t.Word -cne 'that' -or [string]$t.Pron -cne 'ðæt') { continue }
             $j = $i + 1; if ($j -lt $tokens.Count -and (& $beside $t $tokens[$j]) -and ([string]$tokens[$j].Word) -cin 'out', 'up', 'down', 'off', 'away', 'back', 'over', 'aside', 'together') { $j++ }
             if ($j -lt $tokens.Count -and (& $beside $tokens[$j - 1] $tokens[$j])) { continue }
-            if (([string]$result.KokoroPhones).Substring($t.EmissionStart, 3) -ceq 'ðæt') { $edits.Add(@([int]$t.EmissionStart, 3, 'ðˈæt')); $t.Resolve('ðˈæt'); $t.PronunciationSource = 'Phrase that stands for a thing' }
+            if (([string]$result.KokoroPhones).Substring($t.EmissionStart, 3) -ceq 'ðæt') { $n = $edits.Count; while ($n -and $edits[$n - 1][0] -gt $t.EmissionStart) { $n-- }; $edits.Insert($n, @([int]$t.EmissionStart, 3, 'ðˈæt')); $t.Resolve('ðˈæt'); $t.PronunciationSource = 'Phrase that stands for a thing' }
         }
         if ($edits.Count) { Edit-StudentPhones $result $edits }
         $result
