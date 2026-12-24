@@ -55,16 +55,17 @@ $s = $System.With('Preferred').Voices['Heart'].Analyze('What does lol mean?'); A
 $s = $System.With('Preferred').Voices['Heart'].Analyze('Major Read read the report.'); Assert-Case 'Read the name and read the verb are two objects' ($s.Words[1].IsProperName() -and !$s.Words[2].IsProperName() -and $s.Words[2].Types -ccontains 'Past')
 
 if (!$Quick) {
+    # Before the repository is loaded beside the package: two copies in one process mix up their classes.
+    foreach ($name in @('Shipping', 'Baseline', 'Preferred') + @($here.Where({ $_.Stage -ceq 'Timing' -and $_.Name -ceq 'Stock' }).Name)) {
+        $c = $System.With($name).Voices['Heart']; $null = $c.Speak($text); $m = foreach ($i in 1..3) { $s = $c.Speak('The photographer left her camera by the door.'); $front = 0.0; foreach ($n in 'Pronunciation', 'Timing', 'Pitch', 'Field') { $front += $s.Milliseconds[$n] }; [pscustomobject]@{ Front = $front; All = $front + $s.Milliseconds.Generator } }
+        $f = ($m.Front | Sort-Object)[1]; $a = ($m.All | Sort-Object)[1]; '{0}: {1:n2} s of speech, front end {2:n0} ms, text to sound {3:n0} ms, {4:n2} times real time on this processor, warm' -f $name, $s.Seconds, $f, $a, (1000 * $s.Seconds / $a)
+    }
     # The older checks take files, so a packed system lends its assembly and the repository lends the rest.
     $repository = $System.Packed ? (& "$PSScriptRoot/Kokoroku.ps1" -Mode Api) : $System
     foreach ($check in $manifest.Checks) {
         $needs = @(foreach ($a in $check.Arguments.Values) { if ($manifest.Resources.ContainsKey($a) -and !$manifest.Resources[$a].Pack -and $System.Check($a) -ceq 'Missing') { $a } }); if ($needs.Count) { Skip-Case "$($check.Name) ($($check.Covers))" "not here: $($needs -join ', ')"; continue }
         $more = @(foreach ($a in $check.Arguments.Keys) { "-$a"; ($check.Arguments[$a] -ceq 'Package' ? $System : $repository).Where($check.Arguments[$a]) })
         $out = @(& $pwsh -NoProfile -File (Join-Path $PSScriptRoot $check.File) @more 2>&1); Assert-Case "$($check.Name) ($($check.Covers))" ($LASTEXITCODE -eq 0) "$($out[-1])"
-    }
-    foreach ($name in @('Shipping', 'Baseline', 'Preferred') + @($here.Where({ $_.Stage -ceq 'Timing' -and $_.Name -ceq 'Stock' }).Name)) {
-        $c = $System.With($name).Voices['Heart']; $null = $c.Speak($text); $m = foreach ($i in 1..3) { $s = $c.Speak('The photographer left her camera by the door.'); $front = 0.0; foreach ($n in 'Pronunciation', 'Timing', 'Pitch', 'Field') { $front += $s.Milliseconds[$n] }; [pscustomobject]@{ Front = $front; All = $front + $s.Milliseconds.Generator } }
-        $f = ($m.Front | Sort-Object)[1]; $a = ($m.All | Sort-Object)[1]; '{0}: {1:n2} s of speech, front end {2:n0} ms, text to sound {3:n0} ms, {4:n2} times real time on this processor, warm' -f $name, $s.Seconds, $f, $a, (1000 * $s.Seconds / $a)
     }
 }
 ''; 'Still open:'
