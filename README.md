@@ -129,6 +129,8 @@ The generator is an integer implementation with activations rounded between laye
 ./Invoke-KokoroDevelopment.ps1 Verify     # every repository check; needs no phone
 ```
 
+[`tools/Invoke-HexagonSimulator.ps1`](tools/Invoke-HexagonSimulator.ps1) checks every packet of a DSP library and runs it without a phone, on Linux, with Qualcomm's assembler and simulator. Those are for testing only and are not part of this repository.
+
 Read [`AGENTS.md`](AGENTS.md) before changing anything. It names the current way to do each job, and the rules for testing on a phone.
 
 Open work:

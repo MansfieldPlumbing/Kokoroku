@@ -18,6 +18,7 @@ This page names the current way to do each job. If a file, a result or your memo
 | Tests | `./Test-Kokoroku.ps1 -Package <folder>`. For the live files, `tools/Test-LiveInput.ps1` and every part of `tools/Test-LiveSession.ps1`, each with and without `-FollowPitch`. |
 | Repository checks | `./Invoke-KokoroDevelopment.ps1`, whose default is `Verify`. |
 | DSP emitter | PSC's `Hexagon` faculty, loaded by `src/hexagon/Kokoro.Psc.ps1`: instructions, packets, merging, the state check and the library writer. `Invoke-HexagonDevelopment.ps1` hands it the jobs in `src/jobs` and the kernels in `src/kernels`. Always today's PSC, never a pinned one. |
+| Check a kernel without the phone | `tools/Invoke-HexagonSimulator.ps1`, on Linux. `Check` tests every packet with Qualcomm's assembler; `Run` runs the library in Qualcomm's simulator. Testing only: never commit Qualcomm's files. Its cycle counts are not phone timings. |
 
 ## Defaults that are still old
 
@@ -57,7 +58,7 @@ A script that a page or comment names and you can't find was removed on purpose.
 - `tools/Invoke-GeneratorTailProbe.ps1` plays its PCM unless given `-Silent`. Pass `-Silent`, and `-ExpectedPcmSHA256` for anything that may change output, so wrong audio never reaches the speaker.
 - Do not promote a candidate to the default without Scott. Bank every gain that stacks.
 - The packer, scheduler and emitter are shared infrastructure, meant for other models on Hexagon. They are in PSC now: fix them there, not in one kernel, and keep speech out of PSC.
-- A vector load or store also occupies one of the four HVX units. The 208x generator has 180 packets that break this; restore an independent assembler check (the pinned `hexagon-llvm-mc`) before a release.
+- A vector load or store also occupies one of the four HVX units. The 208x generator has 180 packets that break this; run `tools/Invoke-HexagonSimulator.ps1 -Mode Check` on a library before a release.
 - The October lighthouse recording is retired. Do not test against it or play it.
 
 ## Before you edit
