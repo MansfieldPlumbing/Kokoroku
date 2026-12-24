@@ -185,7 +185,7 @@
         LearnerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentLearner.dll'; Kind = 'Realization'; SHA256 = '69CAE3A53E3BFC2ED1517F321382DFFE7D35801C1C49E83E0F8D71D484E4C437'
             Source = 'StudentRule and StudentLearner in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = '15DAC88D99AE648B3FFBEA413EEC8C649885E6DB636B8CEC9AC18B779EBDC01F'
+        SmallDecoderKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentSmallDecoder.dll'; Kind = 'Realization'; SHA256 = 'F68D60DA070EB4729B6C97423ABD5113D12F97FBA4007DB4A04D1F52275BE61A'
             Source = 'StudentSmallDecoder in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         TextKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentTextOperation.dll'; Kind = 'Realization'; SHA256 = 'E1D429DDA8682FE30829693636BDAE92C9A1A0AEE23B93E53D6B143FFF369460'
@@ -215,7 +215,7 @@
         CurvesKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentCurves.dll'; Kind = 'Realization'; SHA256 = '7A354C7937AD943DC5157EC5E11D18295D181A5673AD17576206A4911146F3DD'
             Source = 'StudentCurves in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
-        MelodyKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentMelody.dll'; Kind = 'Realization'; SHA256 = '9B7F609F8FB11F17A829C1E961F444B136F5C2C5BF15AEDEF23F8A6DEE35E24E'
+        MelodyKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-speed/build/StudentMelody.dll'; Kind = 'Realization'; SHA256 = '536700BA7789EB92B8D54FB4145448FE53D79E216F2F67B0FAE74A96A2D4E067'
             Source = 'StudentMelody in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         Melody = @{ Pack = $true; In = 'Repository'; File = 'student/melody/heart.bin'; Kind = 'Relationship'; SHA256 = 'B1F87FD5C65C27EA33408E429101FACA57B47A897DD1E6AA57FB97F7C82C9473'

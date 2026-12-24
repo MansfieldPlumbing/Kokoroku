@@ -847,6 +847,8 @@ try {
             $ErrorActionPreference = 'Stop'
             try {
                 . $Script; $system = Open-Kokoroku $Script '' $Composition; if ($VoiceHeight) { $system.Manifest.VoicePacks.Height[$VoiceHeight.Split('=')[0]] = [double]$VoiceHeight.Split('=')[1] }; $kernel = Open-KokorokuKernel $system 'StudentProsody' 'StudentAcousticField'
+                # A package made before the decoder's kernel could lay out tiles is packed one number at a time. The bytes are the same.
+                $tiles = $kernel; $pack = 'PackHeart'; try { $small = Open-KokorokuKernel $system 'SmallDecoderKernel' 'StudentSmallDecoder'; if ($small.GetMethod('Tile')) { $tiles = $small; $pack = 'Tile' } } catch { }
                 if (Get-Command Start-KokorokuStages -ErrorAction Ignore) { Start-KokorokuStages $system } else { $null = Invoke-KokorokuStages $system 'Yes.' }; if ($Tables) { $null = Open-KokorokuGeneratorStyle $system $Tables }
             } finally { $null = $Ready.Signal() }
             foreach ($job in $Jobs.GetConsumingEnumerable()) {
@@ -857,7 +859,7 @@ try {
                     $clock = @{}; $said = $system; $text = $job.Text
                     if ($VoiceTags -and $text -cmatch '^\[voice:([a-z_]+)\] (.*)$') { $text = $Matches[2]; if (!$voices.ContainsKey($Matches[1])) { $voices[$Matches[1]] = Select-Kokoroku $system @{ Voice = $Matches[1] } }; $said = $voices[$Matches[1]] }
                     $made = Invoke-KokorokuStages $said $text $clock; $stage = [Diagnostics.Stopwatch]::StartNew()
-                    $kernel::PackHeart($made.Field, $made.F0, $Scales, $job.Target, 0); $clock['Pack'] = $stage.Elapsed.TotalMilliseconds; $stage.Restart()
+                    $tiles::($pack)($made.Field, $made.F0, $Scales, $job.Target, 0); $clock['Pack'] = $stage.Elapsed.TotalMilliseconds; $stage.Restart()
                     if ($Tables) { $job.Kms = Get-KokorokuGeneratorCoefficients (Open-KokorokuGeneratorStyle $system $Tables) $made.Style ($Steady ? $Steady : $made.F0) ; $clock['Levels'] = $stage.Elapsed.TotalMilliseconds; if ($job.Kms -isnot [byte[]] -or $job.Kms.Length -ne 110592) { throw "The coefficients came back as $($job.Kms.GetType().Name) of $($job.Kms.Length), not byte[110592]" } }
                     if ($cpu0 -ge 0) { try { $job.CpuMs = ([long]([IO.File]::ReadAllText('/proc/thread-self/schedstat').Split(' ')[0]) - $cpu0) / 1e6 } catch { } }
                     $job.Ticks = $made.F0.Length; $job.Style = $made.Style; $job.F0 = $made.F0; $job.Clock = $clock; $job.Ms = $watch.Elapsed.TotalMilliseconds

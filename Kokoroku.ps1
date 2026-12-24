@@ -2319,6 +2319,77 @@ class StudentSmallDecoder {
         return $field
     }
 
+    # What the generator takes in: the field's channels in steps of their scales as halfwords in tiles of 32 channels by 32 ticks, and
+    # the pitch in 1/65536 Hz. The same bytes as StudentAcousticField.PackHeart, which does one number at a time. start is even.
+    static [void] Tile([float[]] $field, [float[]] $pitch, [double[]] $scales, [byte[]] $target, [int] $start) {
+        [int] $n = $pitch.Length
+        if ($n -lt 1 -or $n -gt 942 -or $start -lt 0 -or $start -gt 942 - $n -or ($start -band 1) -ne 0 -or $field.Length -ne 512 * $n -or $scales.Length -ne 512 -or $target.Length -ne 1552128) { throw [ArgumentException]::new('Invalid generator frame range.') }
+        for ([int] $c = 0; $c -lt 512; $c++) { if (-not ($scales[$c] -gt 0.0)) { throw [ArgumentException]::new('Invalid channel scale.') } }
+        for ([int] $c = 0; $c -lt 512; $c += 4) { [StudentSmallDecoder]::TileFour($field, $n, $c, $scales, $target, $start) }
+        for ([int] $i = $n - ($n -band 3); $i -lt $n; $i++) {
+            [int] $t = $start + $i
+            for ([int] $c = 0; $c -lt 512; $c++) {
+                [int] $at = ($t -shr 5) * 32768 + ($c -shr 5) * 2048 + 4 * ($c -band 31) + 64 * ($t -band 30) + 2 * ($t -band 1)
+                [int] $q = 32768 + [Math]::Clamp([int][Math]::Round([double]$field[$c * $n + $i] / $scales[$c]), -32767, 32767)
+                $target[$at] = [byte]($q -band 255)
+                $target[$at + 1] = [byte]($q -shr 8)
+            }
+        }
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            [int] $hz = [int][Math]::Round([double]$pitch[$i] * 65536.0)
+            [int] $offset = 983040 + 4 * ($start + $i)
+            for ([int] $k = 0; $k -lt 4; $k++) { $target[$offset + $k] = [byte](($hz -shr (8 * $k)) -band 255) }
+        }
+    }
+
+    # Four channels from $c on, four ticks at a time as far as fours go. Two ticks of four channels lie side by side in a tile.
+    static [void] TileFour([float[]] $field, [int] $n, [int] $c, [double[]] $scales, [byte[]] $target, [int] $start) {
+        [System.Runtime.Intrinsics.Vector128[double]] $top = [System.Runtime.Intrinsics.Vector128]::Create([double]32767)
+        [System.Runtime.Intrinsics.Vector128[double]] $bottom = [System.Runtime.Intrinsics.Vector128]::Create([double]-32767)
+        [System.Runtime.Intrinsics.Vector128[int]] $middle = [System.Runtime.Intrinsics.Vector128]::Create(32768)
+        [System.Runtime.Intrinsics.Vector128[int]] $pairs = [System.Runtime.Intrinsics.Vector128]::Create(0, 2, 1, 3)
+        [System.Runtime.Intrinsics.Vector128[double]] $s0 = [System.Runtime.Intrinsics.Vector128]::Create($scales[$c])
+        [System.Runtime.Intrinsics.Vector128[double]] $s1 = [System.Runtime.Intrinsics.Vector128]::Create($scales[$c + 1])
+        [System.Runtime.Intrinsics.Vector128[double]] $s2 = [System.Runtime.Intrinsics.Vector128]::Create($scales[$c + 2])
+        [System.Runtime.Intrinsics.Vector128[double]] $s3 = [System.Runtime.Intrinsics.Vector128]::Create($scales[$c + 3])
+        [int] $column = ($c -shr 5) * 2048 + 4 * ($c -band 31)
+        [int] $end = $n - ($n -band 3)
+        [System.Runtime.Intrinsics.Vector128[float]] $most = [System.Runtime.Intrinsics.Vector128[float]]::Zero
+        for ([int] $i = 0; $i -lt $end; $i += 4) {
+            [int] $from = $c * $n + $i
+            [System.Runtime.Intrinsics.Vector128[float]] $x0 = [System.Runtime.Intrinsics.Vector128]::Create($field, $from)
+            $most = [System.Runtime.Intrinsics.Vector128]::Max($most, [System.Runtime.Intrinsics.Vector128]::Abs($x0))
+            [System.Runtime.Intrinsics.Vector128[float]] $x1 = [System.Runtime.Intrinsics.Vector128]::Create($field, $from + $n)
+            $most = [System.Runtime.Intrinsics.Vector128]::Max($most, [System.Runtime.Intrinsics.Vector128]::Abs($x1))
+            [System.Runtime.Intrinsics.Vector128[float]] $x2 = [System.Runtime.Intrinsics.Vector128]::Create($field, $from + 2 * $n)
+            $most = [System.Runtime.Intrinsics.Vector128]::Max($most, [System.Runtime.Intrinsics.Vector128]::Abs($x2))
+            [System.Runtime.Intrinsics.Vector128[float]] $x3 = [System.Runtime.Intrinsics.Vector128]::Create($field, $from + 3 * $n)
+            $most = [System.Runtime.Intrinsics.Vector128]::Max($most, [System.Runtime.Intrinsics.Vector128]::Abs($x3))
+            [System.Runtime.Intrinsics.Vector128[int]] $a = [System.Runtime.Intrinsics.Vector128]::Add([StudentSmallDecoder]::Nearest($x0, $s0, $top, $bottom), $middle)
+            [System.Runtime.Intrinsics.Vector128[int]] $b = [System.Runtime.Intrinsics.Vector128]::Add([StudentSmallDecoder]::Nearest($x1, $s1, $top, $bottom), $middle)
+            [System.Runtime.Intrinsics.Vector128[int]] $d = [System.Runtime.Intrinsics.Vector128]::Add([StudentSmallDecoder]::Nearest($x2, $s2, $top, $bottom), $middle)
+            [System.Runtime.Intrinsics.Vector128[int]] $e = [System.Runtime.Intrinsics.Vector128]::Add([StudentSmallDecoder]::Nearest($x3, $s3, $top, $bottom), $middle)
+            [System.Runtime.Intrinsics.Vector128[int]] $u = [System.Runtime.Intrinsics.Vector128]::Shuffle([System.Runtime.Intrinsics.Vector128]::AsInt32([System.Runtime.Intrinsics.Vector128]::Narrow($a, $b)), $pairs)
+            [System.Runtime.Intrinsics.Vector128[int]] $v = [System.Runtime.Intrinsics.Vector128]::Shuffle([System.Runtime.Intrinsics.Vector128]::AsInt32([System.Runtime.Intrinsics.Vector128]::Narrow($d, $e)), $pairs)
+            [int] $t = $start + $i
+            [int] $at = ($t -shr 5) * 32768 + $column + 64 * ($t -band 30)
+            [System.Runtime.Intrinsics.Vector128]::CopyTo([System.Runtime.Intrinsics.Vector128]::AsByte([System.Runtime.Intrinsics.Vector128]::Create([System.Runtime.Intrinsics.Vector128]::GetLower($u), [System.Runtime.Intrinsics.Vector128]::GetLower($v))), $target, $at)
+            $t += 2
+            $at = ($t -shr 5) * 32768 + $column + 64 * ($t -band 30)
+            [System.Runtime.Intrinsics.Vector128]::CopyTo([System.Runtime.Intrinsics.Vector128]::AsByte([System.Runtime.Intrinsics.Vector128]::Create([System.Runtime.Intrinsics.Vector128]::GetUpper($u), [System.Runtime.Intrinsics.Vector128]::GetUpper($v))), $target, $at)
+        }
+        # A field that is broken, or not a number, is refused. It is never cut down to fit.
+        [double] $least = [Math]::Min([Math]::Min($scales[$c], $scales[$c + 1]), [Math]::Min($scales[$c + 2], $scales[$c + 3]))
+        for ([int] $j = 0; $j -lt 4; $j++) { if (-not ([double][System.Runtime.Intrinsics.Vector128]::GetElement($most, $j) / $least -lt 2147483000.0)) { throw [ArgumentException]::new('Invalid field.') } }
+    }
+    static [System.Runtime.Intrinsics.Vector128[int]] Nearest([System.Runtime.Intrinsics.Vector128[float]] $x, [System.Runtime.Intrinsics.Vector128[double]] $scale, [System.Runtime.Intrinsics.Vector128[double]] $top, [System.Runtime.Intrinsics.Vector128[double]] $bottom) {
+        [System.Runtime.Intrinsics.Vector128[double]] $low = [System.Runtime.Intrinsics.Vector128]::Round([System.Runtime.Intrinsics.Vector128]::Divide([System.Runtime.Intrinsics.Vector128]::WidenLower($x), $scale))
+        [System.Runtime.Intrinsics.Vector128[double]] $high = [System.Runtime.Intrinsics.Vector128]::Round([System.Runtime.Intrinsics.Vector128]::Divide([System.Runtime.Intrinsics.Vector128]::WidenUpper($x), $scale))
+        $low = [System.Runtime.Intrinsics.Vector128]::Max($bottom, [System.Runtime.Intrinsics.Vector128]::Min($top, $low))
+        $high = [System.Runtime.Intrinsics.Vector128]::Max($bottom, [System.Runtime.Intrinsics.Vector128]::Min($top, $high))
+        return [System.Runtime.Intrinsics.Vector128]::ConvertToInt32([System.Runtime.Intrinsics.Vector128]::Narrow($low, $high))
+    }
+
     # A voice's level for one layer: its average, and a few directions taken as far as this sentence's length asks.
     static [float[]] Settle([float[][]] $levels, [int] $at, [int] $directions, [float[]] $shares, [int] $from) {
         [float[]] $sum = [float[]]$levels[$at].Clone()
@@ -6659,7 +6730,8 @@ function Set-StudentReadingPitch([object[]] $Spans, [int[]] $Durations, [float[]
 class StudentMelody {
     [int] $Trees
     [int] $Nodes
-    [byte[]] $Feature      # 255 where a tree ends
+    [byte[]] $Low          # each question's answer: its place in the first 16 of a row, or past them
+    [byte[]] $High         # the same in the last 16
     [byte[]] $Most         # go left up to this value, right above it
     [int] $Answers         # values a leaf holds: one for each quarter of a sound
     [float[]] $Value
@@ -6803,34 +6875,107 @@ class StudentMelody {
         $this.Nodes = [BitConverter]::ToInt32($bytes, $at + 4)
         $this.Answers = [BitConverter]::ToInt32($bytes, $at + 8)
         [float] $step = [BitConverter]::ToSingle($bytes, $at + 12)
+        if ($this.Nodes -ne 127 -or $this.Answers -ne 4) { throw [ArgumentException]::new('The melody needs trees of six questions and four values.') }
         [int] $count = $this.Trees * $this.Nodes
         [int] $from = $at + 16
         $this.Middle = [float[]]::new($this.Answers)
         for ([int] $i = 0; $i -lt $this.Answers; $i++) { $this.Middle[$i] = [BitConverter]::ToSingle($bytes, $from + 4 * $i) }
         $from += 4 * $this.Answers
-        $this.Feature = [byte[]]::new($count)
-        $this.Most = [byte[]]::new($count)
-        $this.Value = [float[]]::new($count * $this.Answers)
-        [Array]::Copy($bytes, $from, $this.Feature, 0, $count)
-        [Array]::Copy($bytes, $from + $count, $this.Most, 0, $count)
-        $from += 2 * $count
-        for ([int] $i = 0; $i -lt $this.Value.Length; $i++) { $this.Value[$i] = $step * [BitConverter]::ToInt16($bytes, $from + 2 * $i) }
-        return $from + 2 * $this.Value.Length
-    }
-    [void] Say([int[]] $rows, [int] $row, [float[]] $out, [int] $to) {
-        [int] $many = $this.Answers
-        for ([int] $k = 0; $k -lt $many; $k++) { $out[$to + $k] = $this.Middle[$k] }
-        [int] $base = 0
+        [int] $values = $from + 2 * $count
+        $this.Low = [byte[]]::new(64 * $this.Trees)
+        $this.High = [byte[]]::new(64 * $this.Trees)
+        $this.Most = [byte[]]::new(64 * $this.Trees)
+        $this.Value = [float[]]::new(256 * $this.Trees)
+        [int[]] $source = [int[]]::new(127)
         for ([int] $t = 0; $t -lt $this.Trees; $t++) {
-            [int] $p = 0
-            [int] $f = $this.Feature[$base]
-            while ($f -ne 255) {
-                if ($rows[$row + $f] -gt $this.Most[$base + $p]) { $p = 2 * $p + 2 } else { $p = 2 * $p + 1 }
-                $f = $this.Feature[$base + $p]
+            # A tree that ends early asks on without a choice, always left, so that every way down has six questions.
+            for ([int] $i = 0; $i -lt 127; $i++) { $source[$i] = $i }
+            for ([int] $i = 0; $i -lt 63; $i++) {
+                [int] $node = $source[$i]
+                [int] $ask = 255
+                if ($node -lt 63 -or $node -ne $i) { $ask = $bytes[$from + 127 * $t + $node] }
+                [int] $o = 64 * $t + $i
+                if ($ask -eq 255) {
+                    $source[2 * $i + 1] = $node
+                    $source[2 * $i + 2] = $node
+                    $this.Low[$o] = 0
+                    $this.High[$o] = 128
+                    $this.Most[$o] = 127
+                } else {
+                    [int] $above = $bytes[$from + $count + 127 * $t + $node]
+                    if ($ask -gt 31 -or $above -gt 127) { throw [ArgumentException]::new('A question the melody does not have.') }
+                    if ($ask -lt 16) { $this.Low[$o] = [byte]$ask; $this.High[$o] = 128 } else { $this.Low[$o] = 128; $this.High[$o] = [byte]($ask - 16) }
+                    $this.Most[$o] = [byte]$above
+                }
             }
-            [int] $leaf = ($base + $p) * $many
-            for ([int] $k = 0; $k -lt $many; $k++) { $out[$to + $k] += $this.Value[$leaf + $k] }
-            $base += $this.Nodes
+            # The place of a sixty-fourth question, which is never asked.
+            $this.Low[64 * $t + 63] = 128
+            $this.High[64 * $t + 63] = 128
+            $this.Most[64 * $t + 63] = 127
+            for ([int] $i = 0; $i -lt 64; $i++) {
+                [int] $leaf = $values + 8 * (127 * $t + $source[63 + $i])
+                for ([int] $k = 0; $k -lt 4; $k++) { $this.Value[256 * $t + 4 * $i + $k] = $step * [BitConverter]::ToInt16($bytes, $leaf + 2 * $k) }
+            }
+        }
+        return $values + 8 * $count
+    }
+    # Sixteen answers against sixteen questions: all bits set where the way is right.
+    static [System.Runtime.Intrinsics.Vector128[byte]] Right([System.Runtime.Intrinsics.Vector128[byte]] $first, [System.Runtime.Intrinsics.Vector128[byte]] $last, [System.Runtime.Intrinsics.Vector128[byte]] $low, [System.Runtime.Intrinsics.Vector128[byte]] $high, [System.Runtime.Intrinsics.Vector128[byte]] $most) {
+        [System.Runtime.Intrinsics.Vector128[byte]] $x = [System.Runtime.Intrinsics.Vector128]::BitwiseOr([System.Runtime.Intrinsics.Vector128]::Shuffle($first, $low), [System.Runtime.Intrinsics.Vector128]::Shuffle($last, $high))
+        return [System.Runtime.Intrinsics.Vector128]::GreaterThan($x, $most)
+    }
+    # Adds every tree to each sound of many, in the trees' order. told holds 32 bytes a sound, and places where its four values are in out. The 63 questions
+    # of a tree are asked at once, then the way down is read from the bits.
+    [void] Say([byte[]] $told, [int[]] $places, [int] $many, [float[]] $out) {
+        [byte[]] $asks0 = $this.Low
+        [byte[]] $asks1 = $this.High
+        [byte[]] $bounds = $this.Most
+        [float[]] $values = $this.Value
+        [bool] $arm = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::IsSupported
+        [System.Runtime.Intrinsics.Vector128[byte]] $bit = [System.Runtime.Intrinsics.Vector128]::AsByte([System.Runtime.Intrinsics.Vector128]::Create(134480385, -2143281136, 134480385, -2143281136))
+        for ([int] $t = 0; $t -lt $this.Trees; $t++) {
+            [int] $b = 64 * $t
+            [int] $leaf = 256 * $t - 252
+            [System.Runtime.Intrinsics.Vector128[byte]] $l0 = [System.Runtime.Intrinsics.Vector128]::Create($asks0, $b)
+            [System.Runtime.Intrinsics.Vector128[byte]] $l1 = [System.Runtime.Intrinsics.Vector128]::Create($asks0, $b + 16)
+            [System.Runtime.Intrinsics.Vector128[byte]] $l2 = [System.Runtime.Intrinsics.Vector128]::Create($asks0, $b + 32)
+            [System.Runtime.Intrinsics.Vector128[byte]] $l3 = [System.Runtime.Intrinsics.Vector128]::Create($asks0, $b + 48)
+            [System.Runtime.Intrinsics.Vector128[byte]] $h0 = [System.Runtime.Intrinsics.Vector128]::Create($asks1, $b)
+            [System.Runtime.Intrinsics.Vector128[byte]] $h1 = [System.Runtime.Intrinsics.Vector128]::Create($asks1, $b + 16)
+            [System.Runtime.Intrinsics.Vector128[byte]] $h2 = [System.Runtime.Intrinsics.Vector128]::Create($asks1, $b + 32)
+            [System.Runtime.Intrinsics.Vector128[byte]] $h3 = [System.Runtime.Intrinsics.Vector128]::Create($asks1, $b + 48)
+            [System.Runtime.Intrinsics.Vector128[byte]] $m0 = [System.Runtime.Intrinsics.Vector128]::Create($bounds, $b)
+            [System.Runtime.Intrinsics.Vector128[byte]] $m1 = [System.Runtime.Intrinsics.Vector128]::Create($bounds, $b + 16)
+            [System.Runtime.Intrinsics.Vector128[byte]] $m2 = [System.Runtime.Intrinsics.Vector128]::Create($bounds, $b + 32)
+            [System.Runtime.Intrinsics.Vector128[byte]] $m3 = [System.Runtime.Intrinsics.Vector128]::Create($bounds, $b + 48)
+            for ([int] $i = 0; $i -lt $many; $i++) {
+                [System.Runtime.Intrinsics.Vector128[byte]] $first = [System.Runtime.Intrinsics.Vector128]::Create($told, 32 * $i)
+                [System.Runtime.Intrinsics.Vector128[byte]] $last = [System.Runtime.Intrinsics.Vector128]::Create($told, 32 * $i + 16)
+                [System.Runtime.Intrinsics.Vector128[byte]] $r0 = [StudentMelody]::Right($first, $last, $l0, $h0, $m0)
+                [System.Runtime.Intrinsics.Vector128[byte]] $r1 = [StudentMelody]::Right($first, $last, $l1, $h1, $m1)
+                [System.Runtime.Intrinsics.Vector128[byte]] $r2 = [StudentMelody]::Right($first, $last, $l2, $h2, $m2)
+                [System.Runtime.Intrinsics.Vector128[byte]] $r3 = [StudentMelody]::Right($first, $last, $l3, $h3, $m3)
+                [ulong] $way = 0
+                if ($arm) {
+                    $r0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise([System.Runtime.Intrinsics.Vector128]::BitwiseAnd($r0, $bit), [System.Runtime.Intrinsics.Vector128]::BitwiseAnd($r1, $bit))
+                    $r2 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise([System.Runtime.Intrinsics.Vector128]::BitwiseAnd($r2, $bit), [System.Runtime.Intrinsics.Vector128]::BitwiseAnd($r3, $bit))
+                    $r0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise($r0, $r2)
+                    $r0 = [System.Runtime.Intrinsics.Arm.AdvSimd+Arm64]::AddPairwise($r0, $r0)
+                    $way = [System.Runtime.Intrinsics.Vector128]::ToScalar([System.Runtime.Intrinsics.Vector128]::AsUInt64($r0))
+                } else {
+                    [ulong] $near = [System.Runtime.Intrinsics.Vector128]::ExtractMostSignificantBits($r0) -bor ([System.Runtime.Intrinsics.Vector128]::ExtractMostSignificantBits($r1) -shl 16)
+                    [ulong] $far = [System.Runtime.Intrinsics.Vector128]::ExtractMostSignificantBits($r2) -bor ([System.Runtime.Intrinsics.Vector128]::ExtractMostSignificantBits($r3) -shl 16)
+                    $way = $near -bor ($far -shl 32)
+                }
+                [int] $p = 1 + [int]($way -band 1)
+                $p = 2 * $p + 1 + [int](($way -shr $p) -band 1)
+                $p = 2 * $p + 1 + [int](($way -shr $p) -band 1)
+                $p = 2 * $p + 1 + [int](($way -shr $p) -band 1)
+                $p = 2 * $p + 1 + [int](($way -shr $p) -band 1)
+                $p = 2 * $p + 1 + [int](($way -shr $p) -band 1)
+                [int] $o = $places[$i]
+                [System.Runtime.Intrinsics.Vector128]::CopyTo([System.Runtime.Intrinsics.Vector128]::Add([System.Runtime.Intrinsics.Vector128]::Create($out, $o), [System.Runtime.Intrinsics.Vector128]::Create($values, $leaf + 4 * $p)), $out, $o)
+            }
         }
     }
     # Four values to a sound, one for each quarter. Voiced sounds only when voiced is true; the rest are NaN.
@@ -6838,14 +6983,21 @@ class StudentMelody {
         [int] $width = [StudentMelody]::Width()
         [int] $n = [int]($rows.Length / $width)
         [float[]] $out = [float[]]::new(4 * $n)
+        [byte[]] $told = [byte[]]::new(32 * $n)
+        [int[]] $places = [int[]]::new($n)
+        [int] $many = 0
         for ([int] $i = 0; $i -lt $n; $i++) {
             [int] $o = $i * $width
             [int] $kind = 0
             if ($rows[$o] -gt 0) { $kind = [StudentMelody]::Kind([int][StudentMelody]::Symbols()[$rows[$o] - 1]) }
             if ($rows[$o] -lt 0 -or ($voiced -and $kind -ge 6)) { for ([int] $q = 0; $q -lt 4; $q++) { $out[4 * $i + $q] = [float]::NaN }; continue }
             $rows[$o + 29] = [Math]::Min(15, $durations[$i + 1])
-            $this.Say($rows, $o, $out, 4 * $i)
+            for ([int] $k = 0; $k -lt $width; $k++) { $told[32 * $many + $k] = [byte]$rows[$o + $k] }
+            for ([int] $q = 0; $q -lt 4; $q++) { $out[4 * $i + $q] = $this.Middle[$q] }
+            $places[$many] = 4 * $i
+            $many++
         }
+        $this.Say($told, $places, $many, $out)
         return $out
     }
     # A curve through the quarters, a value a tick of 1/80 s. Between them it is straight, before the first and after the last level.
