@@ -2,6 +2,12 @@
 
 A word the dictionary lacks was guessed from its spelling, so *unkillability* came out as "un-kyle-ability" although *unkillable* is listed. `StudentWordParts` in [Kokoroku.ps1](../Kokoroku.ps1) builds such a word from known ones: un- + kill + -able + -ability. Pieces are in [word-pieces.csv](word-pieces.csv): spelling, the spelling it replaced, the sound it removes and adds, what it does to stress, and the kinds of word it goes on and makes. The result keeps its parts as objects.
 
+While it looks for the best way, a reading is a number, and its parts are other numbers. It reads the phonemizer's own tables in place and makes no strings. Only the winner is turned into objects and given its sound; two readings that tie, and a piece that removes a sound, also have theirs worked out. What has been answered is kept for the one word, by letters, kinds and depth, because a word asked for deeper down has fewer ways to be built.
+
+`student/Test-WordParts.ps1 -ReferencePath <older kernel>` checks this against the solver before December 24, 2026, whose kernel is `git show 7344bef:assets/word-parts/build/StudentWordParts-pull.dll.1`. On December 24, 2026 both built 100,838 words alike in every part: 93,382 dictionary words passed over as unknown, 7,440 made up and 16 odd ones. A word took 0.08 ms on average against 0.74 ms, call included, on a laptop busy with other work.
+
+The kernel, `StudentWordParts-tables.dll`, was compiled by passing PSC the same classes and switches that `Build-StudentAcousticField.ps1` passes. That script itself has not been run to the end for this kernel, so it is not yet shown that it gives the same file.
+
 `Open-StudentWordParts` wraps a frontend. Only words whose source was the spelling guess change. The shipping voice does not use it.
 
 ## What was there

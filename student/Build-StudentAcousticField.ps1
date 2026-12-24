@@ -10,7 +10,7 @@ param(
     [Parameter(Mandatory)][string] $RuntimeDirectory,
     [Parameter(Mandatory)][string] $OutputPath,
     # StudentTiming is the timing candidate's kernel, StudentFieldSplit the baseline voice's field, StudentWordParts the words built from parts, StudentLearner the reading rules, StudentSmallDecoder and StudentTextOperation the small decoder, StudentGeneratorStyle the Hexagon generator's coefficients.
-    [ValidateSet('StudentAcousticField', 'StudentTiming', 'StudentFieldSplit', 'StudentWordParts', 'StudentLearner', 'StudentSmallDecoder', 'StudentTextOperation', 'StudentGeneratorStyle', 'StudentMelody', 'StudentDiscovery')][string] $ClassName = 'StudentAcousticField'
+    [ValidateSet('StudentAcousticField', 'StudentTiming', 'StudentFieldSplit', 'StudentWordParts', 'StudentLearner', 'StudentSmallDecoder', 'StudentTextOperation', 'StudentGeneratorStyle', 'StudentMelody', 'StudentCurves', 'StudentSpeller', 'StudentDiscovery')][string] $ClassName = 'StudentAcousticField'
 )
 $ErrorActionPreference = 'Stop'
 $compilerPath = (Resolve-Path -LiteralPath $Compiler).Path
@@ -32,6 +32,9 @@ try {
         # PSC emits every class in a source file, so compile the declaration that was inspected.
         $declaration = $unit.Ast.Extent.Text
         if ($ClassName -ceq 'StudentLearner') { $declaration = $api.SelectUnit('StudentRule').Ast.Extent.Text + "`n" + $declaration }
+        if ($ClassName -ceq 'StudentSpeller') { $declaration = $api.SelectUnit('StudentSpelling').Ast.Extent.Text + "`n" + $declaration }
+        $beside = @{ StudentTextOperation = 'StudentTextPart'; StudentSmallDecoder = 'StudentPlayPart'; StudentCurves = 'StudentSpoken', 'StudentMotion', 'StudentKinds', 'StudentBreathing' }[$ClassName]
+        foreach ($other in $beside) { $declaration = $declaration + "`n" + $api.SelectUnit($other).Ast.Extent.Text }
         if ($ClassName -ceq 'StudentWordParts') { $declaration = (@('StudentWordPiece', 'StudentWord' | ForEach-Object { $api.SelectUnit($_).Ast.Extent.Text }) + $declaration) -join "`n" }
     } finally { $runtime.Close() }
 } finally { $api.CloseSession() }

@@ -18,18 +18,20 @@ function Open-KokoroLive($Session) {
     # A desk for each front end thread. A passage takes one; the first words after a silence take all that are free, and the passages
     # after them wait until they have. So sharing never puts more threads to work than there are workers.
     $live.Desks = [Threading.SemaphoreSlim]::new($Session.Workers)
+    # They are ready after one sentence, and warm up on the others while there is nothing to read.
+    $live.Rota = New-KokorokuCrew $Session.Workers
     $live.Crew = @(for ($i = 0; $i -lt $Session.Workers; $i++) {
         $shell = [powershell]::Create(); $space = [runspacefactory]::CreateRunspace($state); $space.Open(); $shell.Runspace = $space
-        $null = $shell.AddScript({ param($Script, $Composition, $Jobs, $Ready, $Heights, $Feed, $Scales, $Wake, $Desks, $Most)
+        $null = $shell.AddScript({ param($Script, $Composition, $Jobs, $Ready, $Heights, $Feed, $Scales, $Wake, $Desks, $Most, $Crew)
             $ErrorActionPreference = 'Stop'
-            try { . $Script; $system = Open-Kokoroku $Script '' $Composition; $voices = @{}; if ($Heights) { foreach ($name in $Heights.Keys) { $system.Manifest.VoicePacks.Height[$name] = [double]$Heights[$name] } }; if (Get-Command Start-KokorokuStages -ErrorAction Ignore) { $null = Start-KokorokuStages $system } else { $null = Invoke-KokorokuStages $system 'Yes.' } } finally { $null = $Ready.Signal() }
+            try { . $Script; $system = Open-Kokoroku $Script '' $Composition; $voices = @{}; if ($Heights) { foreach ($name in $Heights.Keys) { $system.Manifest.VoicePacks.Height[$name] = [double]$Heights[$name] } }; $null = Start-KokorokuStages $system 0 0; $own = @{ Next = 1; Busy = $false } } finally { $null = $Ready.Signal() }
             # A text with more sounds than the front end reads at once is said in two, cut at the sentence end nearest its middle, or else
             # at a comma or a blank; and each of those again if need be. So no words are lost, however long a line somebody gives.
             $stages = { param($who, [string] $line, $first)
                 try { return Invoke-KokorokuStages $who $line @first } catch { $why = $_; if ($line.Length -lt 40 -or $why.Exception.Message -cne 'FAIL_PHONEMIZER') { throw }
                     foreach ($mark in '(?<=[.!?\u2026]["\u201D\u2019'')\]]*)\s+(?=\S)', '(?<=[,;:])\s+(?=\S)', '(?<=\S)\s+(?=\S)') { $at = @([regex]::Matches($line, $mark) | Sort-Object { [Math]::Abs(2 * $_.Index - $line.Length) })[0]; if ($at) { break } }
                     if (!$at) { throw $why }; & $stages $who $line.Substring(0, $at.Index) @{}; & $stages $who $line.Substring($at.Index + $at.Length) @{} } }
-            foreach ($job in $Jobs.GetConsumingEnumerable()) {
+            while ($job = Receive-KokorokuJob $system $Jobs $Crew $own) {
                 if ($job.Dropped) { if ($job.Seated) { $job.Seated.Set() }; continue }
                 if ($job.After) { $job.After.Wait() }; $Desks.Wait(); $seats = 1
                 if ($job.Seated) { while ($seats -lt $Most -and $Desks.Wait(0)) { $seats++ }; $job.Seated.Set() }
@@ -42,7 +44,7 @@ function Open-KokoroLive($Session) {
                     $part = $made.Field; if ($job.Early) { $n = $made.F0.Length; $was = $job.Early.Length / 512; $part = [float[]]::new(512 * ($n - $was)); for ($c = 0; $c -lt 512; $c++) { [Array]::Copy($made.Field, $c * $n + $was, $part, $c * ($n - $was), $n - $was) } }
                     $job.Cells = $Feed::Round($part, $Scales); $job.F0 = $made.F0; $job.Style = $made.Style; if ($more) { $job.More = [Collections.Generic.Queue[object]]::new(); foreach ($next in $more) { $job.More.Enqueue(@{ Cells = $Feed::Round($next.Field, $Scales); F0 = $next.F0 }) } } } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $null = $Desks.Release($seats) }
                 $job.Seats = $seats; $job.Ms = $watch.Elapsed.TotalMilliseconds; $job.Done = $true; $null = $Wake.Set()
-            } }).AddArgument($Session.System).AddArgument($Session.Composition).AddArgument($live.Jobs).AddArgument($ready).AddArgument($Session.Heights).AddArgument($Session.InputType).AddArgument($Session.Scales).AddArgument($live.Wake).AddArgument($live.Desks).AddArgument([int]$Session.Workers)
+            } }).AddArgument($Session.System).AddArgument($Session.Composition).AddArgument($live.Jobs).AddArgument($ready).AddArgument($Session.Heights).AddArgument($Session.InputType).AddArgument($Session.Scales).AddArgument($live.Wake).AddArgument($live.Desks).AddArgument([int]$Session.Workers).AddArgument($live.Rota)
         [pscustomobject]@{ Shell = $shell; Space = $space; Working = $shell.BeginInvoke() } })
     $live.Kokoroku = Open-Kokoroku $Session.System '' $Session.Composition
     $live.Style = Open-KokorokuGeneratorStyle $live.Kokoroku $Session.Tables
