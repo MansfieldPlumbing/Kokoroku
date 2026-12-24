@@ -29,11 +29,11 @@ function Write-Kernels([object[]]$Pairs){ $all=[Collections.Generic.List[Hexagon
     [HexagonStep]::Write($script:Hexagon,"$Work/kernels.bin",$all.ToArray()); $counts | Export-Clixml -LiteralPath "$Work/kernels.clixml" }
 function Read-Kernels{ $all=[Collections.Generic.List[HexagonStep]]::new([HexagonStep]::Read($script:Hexagon,"$Work/kernels.bin")); $counts=Import-Clixml -LiteralPath "$Work/kernels.clixml"; $made=[ordered]@{}; $at=0
     foreach($name in $counts.Keys){ $made[$name]=$all.GetRange($at,$counts[$name]).ToArray(); $at+=$counts[$name] }; $made }
-function Get-Labels([HexagonStep[]]$Steps){ [int]$mark=$script:Hexagon.LabelMark; $marks=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
-    for([int]$n=0;$n -lt $Steps.Length;$n++){ if($Steps[$n].Op -eq $mark){ $marks[$Steps[$n].Name]=$n } }; $marks }
+function Get-Labels([HexagonStep[]]$Program){ [int]$mark=$script:Hexagon.LabelMark; $marks=[Collections.Generic.Dictionary[string,object]]::new([StringComparer]::Ordinal)
+    for([int]$n=0;$n -lt $Program.Length;$n++){ if($Program[$n].Op -eq $mark){ $marks[$Program[$n].Name]=$n } }; $marks }
 # Call distances are left out: the merge works them out again.
-function Test-SameKernel([HexagonStep[]]$One,[HexagonStep[]]$Other){ if($One.Length -ne $Other.Length){ return $false }
-    for($n=0;$n -lt $One.Length;$n++){ $x=$One[$n]; $y=$Other[$n]; if($x.CallPart -and $x.CallPart -eq $y.CallPart -and $x.Op -eq $y.Op -and $x.x -eq $y.x){ continue }; if(-not (Test-HexagonSameStep $x $y) -or $x.Name -cne $y.Name -or $x.Label -cne $y.Label){ return $false } }; $true }
+function Test-SameKernel([HexagonStep[]]$KernelA,[HexagonStep[]]$KernelB){ if($KernelA.Length -ne $KernelB.Length){ return $false }
+    for($n=0;$n -lt $KernelA.Length;$n++){ $x=$KernelA[$n]; $y=$KernelB[$n]; if($x.CallPart -and $x.CallPart -eq $y.CallPart -and $x.Op -eq $y.Op -and $x.x -eq $y.x){ continue }; if(-not (Test-HexagonSameStep $x $y) -or $x.Name -cne $y.Name -or $x.Label -cne $y.Label){ return $false } }; $true }
 function Get-SourceHashes{ $table=[ordered]@{PSC=$script:Psc.SHA256;Options="Slots $Slots $($extra -join ' ')".Trim()}
     foreach($file in @(Get-Item (Join-Path $root 'Invoke-HexagonDevelopment.ps1'))+@(Get-ChildItem (Join-Path $root 'src') -Recurse -File -Filter *.ps1 | Sort-Object FullName)){ $table[[IO.Path]::GetRelativePath($root,$file.FullName).Replace('\','/')]=(Get-FileHash -LiteralPath $file.FullName).Hash }; $table }
 if($Part -ge 0){
