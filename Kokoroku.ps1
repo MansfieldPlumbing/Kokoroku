@@ -772,20 +772,13 @@ function Read-StudentTimingTable([byte[]] $Bytes) {
 # Durations of a padded phone string, and the silence of each symbol. A symbol that the evidence never held is refused.
 # Place is where these phones stand in the talk. With it the tables aren't told how long the string is, and only the talk's own first
 # phrase is a first phrase, so the same words keep their time wherever the text was cut.
-function Get-StudentTiming([type] $Kernel, $Table, [string] $Phones, $Place = $null) {
-    $count = $Phones.Length + 2; $text = [char[]]::new($count); $text[0] = [char]'^'; $Phones.CopyTo(0, $text, 1, $Phones.Length); $text[$count - 1] = [char]'$'
-    $symbols = [int[]]::new($count); $found = 0
-    for ($i = 0; $i -lt $count; $i++) {
-        if (!$Table.Symbols.TryGetValue($text[$i], [ref]$found)) {
-            throw "FAIL_INSUFFICIENT_DATA at token $i (symbol $($text[$i])): no acquired timing"
-        }
-        $symbols[$i] = $found
-    }
+function Get-StudentTiming([type] $Kernel, $Table, [string] $Phones, $Place = $null, [type] $Curves = [StudentCurves]) {
+    $symbols = $Curves::Symbols($Phones, $Table.Symbols); $count = $symbols.Length; $i = [Array]::IndexOf($symbols, -1)
+    if ($i -ge 0) { throw "FAIL_INSUFFICIENT_DATA at token $i (symbol $("^$Phones$"[$i])): no acquired timing" }
     $places = [int[]]::new(30 * $count); $frames = [float[]]::new(2 * $count)
     $durations = [int[]]::new($count); $silent = [int[]]::new($count); $from = [int[]]::new($count)
     $Kernel::Locate($symbols, 0, $count, $Table.Kinds, $places)
-    # 25 is the string's length, always as for 120 to 200 symbols here, and 27 whether the phrase is the first.
-    if ($Place) { $begun = $Place.Mark -ne 6; for ($at = 0; $at -lt $places.Length; $at += 30) { $places[$at + 25] = 4; if ($begun -and $places[$at + 27] -eq 1) { $places[$at + 27] = 2 }; if ($Place.Open) { $places[$at + 28] = $places[$at + 28] -bxor 1 } } }
+    if ($Place) { $Curves::Within($places, $Place.Mark -ne 6, [bool]$Place.Open) }
     $Kernel::Sum($places, 30, $Table.Extents, $Table.Program, $Table.Keys, $Table.Effects, $Table.Bias, $frames)
     $Kernel::Clock($places, $frames, $durations, $silent, $from)
     [pscustomobject]@{ Frames = $frames; Durations = $durations; SilentTicks = $silent; SilentFrom = $from }
@@ -6381,6 +6374,95 @@ class StudentCurves {
         }
     }
 
+    # The digits of a number as ASCII, from at on. Gives the place after them.
+    static [int] Digits([long] $value, [byte[]] $text, [int] $at) {
+        [long] $size = $value
+        if ($value -lt 0) { $text[$at] = 45; $at++; $size = -$value }
+        [long] $unit = 1
+        while ($unit -le 100000000000000000 -and $size -ge 10 * $unit) { $unit = 10 * $unit }
+        while ($unit -gt 0) {
+            [int] $digit = 0
+            while ($size -ge $unit) { $size = $size - $unit; $digit++ }
+            $text[$at] = [byte](48 + $digit)
+            $at++
+            $unit = [long][Math]::Floor([double]$unit / 10.0)
+        }
+        return $at
+    }
+    # StudentReading.Draw, the same number: 0 to 1 from a hash of the seed, the sentence, the word and the kind of draw.
+    static [double] Draw([long] $seed, [int] $sentence, [int] $word, [int] $kind) {
+        [byte[]] $room = [byte[]]::new(64)
+        [int] $n = [StudentCurves]::Digits($seed, $room, 0)
+        $room[$n] = 46
+        $n = [StudentCurves]::Digits($sentence, $room, $n + 1)
+        $room[$n] = 46
+        $n = [StudentCurves]::Digits($word, $room, $n + 1)
+        $room[$n] = 46
+        $n = [StudentCurves]::Digits($kind, $room, $n + 1)
+        [byte[]] $text = [byte[]]::new($n)
+        [Array]::Copy($room, 0, $text, 0, $n)
+        [byte[]] $hash = [System.Security.Cryptography.SHA256]::HashData($text)
+        return [double]([System.BitConverter]::ToUInt64($hash, 0) -shr 11) / 9007199254740992.0
+    }
+    # The accent of each word that has one: a hill over its first stressed vowel. drawn is whether a reading varies them.
+    static [void] Accent([string[]] $words, [int[]] $from, [int[]] $to, [int[]] $types, [System.Collections.Generic.Dictionary[string, double]] $own, [double] $middle, [int[]] $places, [double[]] $adds,
+        [string] $phones, [int[]] $durations, [float[]] $pitch, [float[]] $energy, [bool] $drawn, [long] $seed, [int] $sentence, [double] $share) {
+        [int[]] $starts = [int[]]::new($phones.Length + 1)
+        [int] $sum = 2 * $durations[0]
+        for ([int] $i = 0; $i -lt $phones.Length; $i++) { $starts[$i] = $sum; $sum += 2 * $durations[$i + 1] }
+        $starts[$phones.Length] = $sum
+        [string] $vowels = 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'
+        [double] $before = 0.0
+        for ([int] $w = 0; $w -lt $words.Length; $w++) {
+            [int] $a = $from[$w]
+            [int] $b = $to[$w]
+            [double] $part = 0.0
+            [double] $lean = $middle
+            if ($own.TryGetValue($words[$w].ToLowerInvariant().Replace([char]0x2019, [char]39), [ref] $part)) { $lean = $middle + $part }
+            $lean = [StudentCurves]::Lean($lean, $types[$w], $places, $adds)
+            [double] $extra = 0.0
+            if ($drawn) {
+                [double] $wide = 0.7
+                if ($lean -lt 0.2) { $wide = 0.12 } elseif ($lean -lt 0.6) { $wide = 0.3 } elseif ($lean -lt 1.0) { $wide = 0.55 }
+                $extra = $wide * [Math]::Sqrt(-2.0 * [Math]::Log([Math]::Max(0.000001, [StudentCurves]::Draw($seed, $sentence, $a, 31)))) * [Math]::Cos(2.0 * [Math]::PI * [StudentCurves]::Draw($seed, $sentence, $a, 32))
+                $extra = [Math]::Max(-1.0, [Math]::Min(1.4, $extra))
+                if ($before -gt 0.5 -and $extra -gt 0.0) { $extra = $extra * 0.3 }
+                $before = $extra
+            }
+            [double] $size = $share * (1.08 * ($lean - $middle) + 2.2 * $extra)
+            $size = [Math]::Max(-3.0, [Math]::Min(6.0, $size))
+            if ([Math]::Abs($size) -lt 0.1) { continue }
+            [int] $mark = $phones.IndexOf([char]0x2C8, $a, $b - $a + 1)
+            if ($mark -lt 0) { $mark = $phones.IndexOf([char]0x2CC, $a, $b - $a + 1) }
+            [int] $at = -1
+            for ([int] $i = [Math]::Max($a, $mark); $i -le $b; $i++) { if ($vowels.IndexOf($phones[$i]) -ge 0) { $at = $i; break } }
+            if ($at -lt 0) { continue }
+            [double] $top = 0.5 * ($starts[$at] + $starts[$at + 1]) - 5.0
+            [StudentCurves]::Hill($pitch, $energy, $top, [Math]::Max(0, $starts[$a] - 8), [Math]::Min($pitch.Length - 1, $starts[$b + 1] - 2), $size)
+        }
+    }
+    # The timing table's number for each symbol of a phone string and the two edges around it. -1 for one it does not have.
+    static [int[]] Symbols([string] $phones, [System.Collections.Generic.Dictionary[char, int]] $table) {
+        [int[]] $symbols = [int[]]::new($phones.Length + 2)
+        for ([int] $i = 0; $i -lt $symbols.Length; $i++) {
+            [char] $c = [char]94
+            if ($i -gt 0) { $c = [char]36 }
+            if ($i -gt 0 -and $i -le $phones.Length) { $c = $phones[$i - 1] }
+            [int] $number = 0
+            if (-not $table.TryGetValue($c, [ref] $number)) { $number = -1 }
+            $symbols[$i] = $number
+        }
+        return $symbols
+    }
+    # What StudentTiming.Locate cannot see from one passage. 25 is the string's length, always as for 120 to 200 symbols here, 27 whether
+    # the phrase is the first, and 28 whether a quotation is open.
+    static [void] Within([int[]] $places, [bool] $begun, [bool] $open) {
+        for ([int] $at = 0; $at -lt $places.Length; $at += 30) {
+            $places[$at + 25] = 4
+            if ($begun -and $places[$at + 27] -eq 1) { $places[$at + 27] = 2 }
+            if ($open) { $places[$at + 28] = $places[$at + 28] -bxor 1 }
+        }
+    }
     # What a sound is called in the rules: 0 a letter or a stress, 1 a space, 2 a mark.
     static [int] Sort([char] $c) {
         if ([int]$c -eq 32) { return 1 }
@@ -6794,30 +6876,13 @@ class StudentLeans {
             if ($part.Length -eq 3) { $this.Places.Add([int]$part[1]); $this.Adds.Add([double]::Parse($part[2], $en)) } elseif ($part[0] -ceq 'middle') { $this.Middle = [double]::Parse($part[1], $en) } else { $this.Words[$part[0]] = [double]::Parse($part[1], $en) }
         }
     }
-    # The word's own part. StudentCurves.Lean adds what its places do.
-    [double] Of([string] $word) {
-        [double] $own = 0
-        if ($this.Words.TryGetValue($word.ToLowerInvariant().Replace([char]0x2019, [char]39), [ref]$own)) { return $this.Middle + $own }
-        return $this.Middle
-    }
 }
 # The melody is a mean over many places, and Heart herself is flatter than people: from word to word her peaks spread 2.5 semitones and those of 77
 # readers 4.5. In them a word goes up 2.2 semitones for each unit it is leaned on, against 1.1 in ours. This adds what is missing, as a hill over the
 # stressed vowel that is gone at the edges of the word. Half of the leaning cannot be foretold, because a reader chooses. That half is drawn, wider on
 # words that carry sense than on small ones, and two words side by side are not both lifted.
 function Set-StudentAccents([StudentLeans] $Leans, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy, $Reading, [double] $Share, [type] $Curves = [StudentCurves]) {
-    $places = $Leans.Places.ToArray(); $adds = $Leans.Adds.ToArray(); $starts = [int[]]::new($Phones.Length + 1); $sum = 2 * $Durations[0]; for ($i = 0; $i -lt $Phones.Length; $i++) { $starts[$i] = $sum; $sum += 2 * $Durations[$i + 1] }; $starts[$Phones.Length] = $sum; $before = 0.0
-    for ($w = 0; $w -lt $Contexts.Words.Count; $w++) {
-        $from = $Contexts.From[$w]; $to = $Contexts.To[$w]; $lean = $Curves::Lean($Leans.Of($Contexts.Words[$w]), [int]$Contexts.Types[$w], $places, $adds); $extra = 0.0
-        if ($Reading) {
-            $wide = $lean -lt 0.2 ? 0.12 : $lean -lt 0.6 ? 0.3 : $lean -lt 1.0 ? 0.55 : 0.7
-            $extra = $wide * [Math]::Sqrt(-2.0 * [Math]::Log([Math]::Max(0.000001, $Reading.Draw($from, 31)))) * [Math]::Cos(2.0 * [Math]::PI * $Reading.Draw($from, 32)); $extra = [Math]::Max(-1.0, [Math]::Min(1.4, $extra)); if ($before -gt 0.5 -and $extra -gt 0) { $extra *= 0.3 }; $before = $extra
-        }
-        $size = $Share * (1.08 * ($lean - $Leans.Middle) + 2.2 * $extra); $size = [Math]::Max(-3.0, [Math]::Min(6.0, $size)); if ([Math]::Abs($size) -lt 0.1) { continue }
-        $mark = $Phones.IndexOf([char]0x2C8, $from, $to - $from + 1); if ($mark -lt 0) { $mark = $Phones.IndexOf([char]0x2CC, $from, $to - $from + 1) }; $at = $Phones.IndexOfAny([char[]]'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ', [Math]::Max($from, $mark), $to - [Math]::Max($from, $mark) + 1); if ($at -lt 0) { continue }
-        $top = 0.5 * ($starts[$at] + $starts[$at + 1]) - 5; $left = [Math]::Max(0, $starts[$from] - 8); $right = [Math]::Min($Pitch.Length - 1, $starts[$to + 1] - 2)
-        $Curves::Hill($Pitch, $Energy, $top, $left, $right, $size)
-    }
+    $Curves::Accent($Contexts.Words, $Contexts.From, $Contexts.To, $Contexts.Types, $Leans.Words, $Leans.Middle, $Leans.Places.ToArray(), $Leans.Adds.ToArray(), $Phones, $Durations, $Pitch, $Energy, [bool]$Reading, $Reading ? $Reading.Seed : 0, $Reading ? $Reading.Sentence : 0, $Share)
 }
 # How high and how wide each sentence is said, around the voice's own middle. Between sentences readers differ by 1.8 semitones and she by 0.8, and
 # they say a quotation about 1 higher than what is told.
@@ -8378,7 +8443,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
     $contexts = $null
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
-    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones $Place).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read ([bool]$Place.Open) ([string[]]($Place.Before ?? @())); foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts; if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones $Place (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves')).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read ([bool]$Place.Open) ([string[]]($Place.Before ?? @())); foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts; if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { $endings = if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively') { Use-KokorokuPart $System 'QuestionEndings' { [StudentQuestionEndings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'QuestionEndings'))) } }; if ($endings) { Set-StudentQuestionShapes $questions $endings $contexts $phones $Reading } else { Set-StudentQuestionEnds $questions $Reading }; Set-StudentTurnTime $questions $phones $durations }
     # What is leaned on is also held: 175 ms at least, and a question word 250.
     foreach ($lean in $turned) { if (!$contexts) { break }; $have = 0; $vowel = -1; for ($i = $contexts.From[$lean.Word]; $i -le $contexts.To[$lean.Word]; $i++) { $have += $durations[$i + 1]; if ($vowel -lt 0 -and 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($phones[$i]) -ge 0) { $vowel = $i } }; if ($vowel -ge 0 -and $have -lt $lean.Least) { $durations[$vowel + 1] += $lean.Least - $have } }
