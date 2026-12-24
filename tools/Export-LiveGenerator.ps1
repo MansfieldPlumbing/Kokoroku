@@ -4,7 +4,7 @@
 # Writes the library, folded-tables.json and live-layout.json, which has what the producer needs.
 param([Parameter(Mandatory)][string]$OutputDirectory,[Parameter(Mandatory)][string]$Work,[ValidateSet(2,4,8,16)][int]$Slots=4,[ValidateRange(-1,2)][int]$Part=-1,[switch]$MergeOnly,
     # Generator options that the sound does not change with, not yet in the default build.
-    [switch]$ContinuousCombine,[switch]$FillSetupOnce,[switch]$JoinedTail,[switch]$MatrixLockApi)
+    [switch]$ContinuousCombine,[switch]$ContinuousFront,[switch]$FillSetupOnce,[switch]$JoinedTail,[switch]$MatrixLockApi,[switch]$LiveState)
 $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnostics.Stopwatch]::StartNew()
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'
 . (Join-Path $root 'Invoke-HexagonDevelopment.ps1')
@@ -12,11 +12,16 @@ $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnosti
 $options=@{Frames=169561;BatchTiles=4;HvxThreads=4;AdaInMode='Constants';Tail=$true;Front=$true;Whole=$true;Source=$true;Schedule='Backward';SpanTiles=120
     SeededNoise=$true;WeightPlanes=1;ResidentSourceChannels=@(128,256);AsyncWeights=$true;HostCoefficients=$true;VectorPackets=$true;PowerVotes=@('HvxPower','CoreMax','HmxPower')
     SpanSource=$true;WorkspaceWindows=$true;SpinLimitMs=1000;InputRing=$Slots;InputRingMailbox=$true;PcmRing=$true;InputRingOnly=$true;LevelBanks=$true;StreamSeeds=$true;InputRingWaitMs=60000;SpanClock=$true}
-$extra=@('ContinuousCombine','FillSetupOnce','JoinedTail','MatrixLockApi' | Where-Object { $PSBoundParameters[$_] }); foreach($name in $extra){ $options[$name]=$true }
+$extra=@('ContinuousCombine','ContinuousFront','FillSetupOnce','JoinedTail','MatrixLockApi','LiveState' | Where-Object { $PSBoundParameters[$_] }); foreach($name in $extra){ $options[$name]=$true }
 $plain=[Text.Json.JsonSerializerOptions]::new()
 if($Part -ge 0){
     $o=$options.Clone(); $o.Frames+=23040*$Part; $o.SpanEndFromProducer=$true; $o.KeepRingTags=$true
     $job=New-KokoroGenerator60x16RunSteps @o; "Steps after $([int]$clock.Elapsed.TotalSeconds) s"
+    if($LiveState){ . (Join-Path $root 'src/jobs/Kokoro.LiveStateCheck.ps1')   # a state that misses something stops the build here
+        # Each of the three builds checks some of the sections: the merge accepts them only if their code is the same.
+        $mine=@(@('_c128'),@('_c256','_n256'),@('_n128'))[$Part]
+        Test-KokoroLiveState -Steps $job.Steps -Map $job.Layout.LiveState -Sections $mine; "Live state checked after $([int]$clock.Elapsed.TotalSeconds) s"
+        $kept=[Collections.Generic.List[hashtable]]::new(); foreach($step in $job.Steps){ if(-not ($step.Op -ceq 'label' -and $step.Name.StartsWith('live_'))){ $kept.Add($step) } }; $job.Steps=$kept }
     $file=[IO.StreamWriter]::new("$Work/steps$Part.jsonl")
     try{ foreach($step in $job.Steps){ $d=[Collections.Generic.Dictionary[string,object]]::new(); foreach($k in $step.Keys){ $v=$step[$k]; if($v -is [hashtable]){ $n=[Collections.Generic.Dictionary[string,object]]::new(); foreach($q in $v.Keys){ $n[$q]=$v[$q] }; $v=$n } elseif($v -is [switch]){ $v=[bool]$v }; $d[$k]=$v }; $file.WriteLine([Text.Json.JsonSerializer]::Serialize($d,$d.GetType(),$plain)) } } finally { $file.Dispose() }
     [pscustomobject]$job.Layout | Export-Clixml -Depth 8 "$Work/layout$Part.xml"; "Written after $([int]$clock.Elapsed.TotalSeconds) s"; return

@@ -217,6 +217,8 @@ function New-KokoroGenerator60x16RunSteps {
         # The combines of the sections with folded groups as one pipeline over a tile (Kokoro.PlaneCombineContinuous.ps1): the
         # same bytes in about half the packets. Joins whichever rounded build it is named with; off by default.
         [switch]$ContinuousCombine,
+        # The same for the three-group combines of the fronts and the noise.
+        [switch]$ContinuousFront,
         # The fill's constants are set once per job, by its first branch, in packets. Needs -ContinuousFill; off by default.
         [switch]$FillSetupOnce,
         # The 128-channel lockstep sections run their matrix work on a thread of its own, with six tiles on the go.
@@ -268,6 +270,9 @@ function New-KokoroGenerator60x16RunSteps {
         [switch]$LevelBanks,
         # In looped spans the tail joins the 128-channel section's free-running region: two more stages per tile, in VTCM.
         [switch]$JoinedTail,
+        # Between spans a section's rings move only the tiles its next step still reads. The first span saves the whole state,
+        # so its weights, records and tables stand in the slot from then on; later saves leave them there.
+        [switch]$LiveState,
         # The matrix lock changes hands through compute_resource_hmx_lock and _unlock with the wrapper's context, not raw QuRT
         # traps, which are checked only on V73 and V75. The context is at byte 60 of the pool's words 512 to 575.
         [switch]$MatrixLockApi,
@@ -1091,8 +1096,8 @@ function New-KokoroGenerator60x16RunSteps {
     $dmaClass={param([int]$destBase,[long]$destOff,[int]$srcBase,[long]$srcOff)
         $slot=if(Test-Path variable:stateSlot){$stateSlot}else{-1L}
         if($srcBase -eq 21){'Weights'} elseif($srcBase -eq 22){'Parameters'}
-        elseif($destBase -eq 18 -and $srcBase -eq 25 -and $srcOff -eq $slot){'StateRestore'}
-        elseif($destBase -eq 25 -and $srcBase -eq 18 -and $destOff -eq $slot){'StateSave'}
+        elseif($destBase -eq 18 -and $srcBase -eq 25 -and $slot -ge 0 -and $srcOff -ge $slot -and $srcOff -lt $slot+$stateBytes){'StateRestore'}
+        elseif($destBase -eq 25 -and $srcBase -eq 18 -and $slot -ge 0 -and $destOff -ge $slot -and $destOff -lt $slot+$stateBytes){'StateSave'}
         elseif($destBase -eq 18){'TensorIn'} else {'TensorOut'} }
     # DMA dest <- src, length bytes; r24 holds two 64-byte aligned descriptor slots in DDR.
     # $dmaQueue: transfers queued and not yet waited for (emission order is program order, loop bodies included). A
@@ -2628,15 +2633,42 @@ function New-KokoroGenerator60x16RunSteps {
         & $sync; & $dma 25 ($r0Slot+$c0*[long]$tileBytes) 18 $F.Sum ($n*[long]$tileBytes)
         if($ValidPcmSpans){ $s.Add(@{Op='label';Name=$noiseEnd}) }
     }
+    # The bound section's state between spans, step $j the next to run. -LiveState moves these parts (VTCM offset, bytes):
+    # the two tiles a convolution reads back, the one tile a residual reads back, the progress words, and on the way in
+    # the constants. The level banks are loaded after the state and are no part of it.
+    $liveSections=[ordered]@{}
+    $liveParts={param([int]$j,[switch]$Constants)
+        $slot=($batch*[long]$j) % $ringTiles; $read=if($tall){0L}else{($slot+$ringTiles-1) % $ringTiles}
+        if($sectionSchedule -eq 'Chunked'){ if(-not $tall){ throw 'The live state is worked out for tall blocks.' }; ,@($tileRegions.History,(6L*$historyBytes)) }
+        else { foreach($plane in $(if($noLowRings){,'High'}else{'High','Low'})){ for($st=0;$st -lt 6;$st++){ for($b=0;$b -lt $branches;$b++){ ,@(($fillAt["$plane.$st"]+$b*$fillBytes+$slot*$tileBytes),$guardBytes) } } } }
+        ,@(($tileRegions.Input+$read*$tileBytes),[long]$tileBytes)
+        for($b=0;$b -lt 2*$branches;$b++){ ,@(($tileRegions.Levels+$b*$ringBytes+$read*$tileBytes),[long]$tileBytes) }
+        if($Constants){ $from=if($LevelBanks){$tileRegions.Records}else{$tileRegions.Kms}; ,@($from,($stateFrom+$stateBytes-$from)) }
+        elseif($sectionSchedule -eq 'Backward'){ ,@($tileRegions.Progress,128L) } }
+    $moveParts={param([object[]]$parts,[switch]$Save)
+        foreach($part in $parts){
+            if($part[0] -lt $stateFrom -or $part[0]+$part[1] -gt $stateFrom+$stateBytes){ throw 'A live part lies outside the state.' }
+            if($dmaQueue.InFlight -eq 4){ & $dmaWait }
+            $away=$stateSlot+$part[0]-$stateFrom
+            if($Save){ & $dmaQueued 25 $away 18 $part[0] $part[1] } else { & $dmaQueued 18 $part[0] 25 $away $part[1] } }
+        & $dmaWait }
+    # With -LiveState, labels at both ends of the code Test-KokoroLiveState runs, and the storage it needs to know.
+    $liveMark={param([string]$at) if($LiveState){ $s.Add(@{Op='label';Name="live_$at$($sfx)_$($span.Index)"}); $reach=@{}
+        for($branch=0;$branch -lt $branches;$branch++){ for($st=0;$st -lt 6;$st++){ $side=$(if($st % 2){1}else{1+$st})*($sectionKernels[$branch]-1)/2; $delay=& $tapDelay $branch $st
+            $reach["b${branch}_s$st"]=@([long][math]::Floor((-$side-$delay)/32),[long][math]::Floor(($side-$delay+31)/32)) } }
+        $liveSections[$sfx]=[ordered]@{StateFrom=[long]$stateFrom;StateBytes=[long]$stateBytes;Slot=[long]$stateSlot;Tile=[long]$tileBytes;Planes=[long]$planesStride;Kms=[long]$kmsBytes;Ring=[long]$ringBytes;JoinPlanes=65536L;JoinLow=$(if($tileRegions.Contains('TailSpectrum')){[long]($tileRegions.TailSpectrumLow-$tileRegions.TailSpectrum)}else{0L});Reach=$reach} } }
+    $stateIn={param([int]$j) & $liveMark 'in'; if($LiveState){ & $moveParts @(& $liveParts $j -Constants) } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes }; & $sync }
+    # Steps $first to $j - 1 have run. The run that began the section saves everything.
+    $stateOut={param([int]$first,[int]$j) & $sync; if($LiveState -and $first -gt 0){ & $moveParts @(& $liveParts $j) -Save } else { & $dma 25 $stateSlot 18 $stateFrom $stateBytes }; if($first -gt 0){ & $liveMark 'out' } }
     # A computed source's steps in a span: noise_convs over its tiles, then noise_res steps from its saved state.
     $sourceSpan={param([int]$c0,[int]$c1,[int]$j0,[int]$j1,[int]$stepCount,[switch]$Generic)
         if($c1 -gt $c0){ & $spanNoise $c0 $c1 }
         if($j1 -gt $j0){
-            if($j0 -eq 0){ . $sectionInit } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes; & $sync }
+            if($j0 -eq 0){ . $sectionInit } else { & $stateIn $j0 }
             & $levelLoad $(if($Channels -eq 256){2}else{3}) $span.Index $(if($Generic -and $sectionSchedule -eq 'Backward'){& $runOrigin $j0}else{0})
             # In the span loop a resident source's lockstep run takes its first step at run time, as the 128-channel run does.
             if($Generic -and $sectionSchedule -eq 'Backward'){ . $backwardRun $j0 $j1 $runName -Runtime } else { . $sectionRun $j0 $j1 $runName }
-            if($j1 -lt $stepCount){ & $sync; & $dma 25 $stateSlot 18 $stateFrom $stateBytes }
+            if($j1 -lt $stepCount){ & $stateOut $j0 $j1 } elseif($j0 -gt 0){ & $liveMark 'out' }
         }
     }
     # The tail over output tiles t0 .. t1 - 1 of the bound section's final tensor.
@@ -2745,10 +2777,10 @@ function New-KokoroGenerator60x16RunSteps {
         & $mark 'Boundary' 'Front256'
         if($span.D1 -gt $span.D0){ & $spanFront0 $span.D0 $span.D1; if($StopAfterSpanStage -eq 'Front256'){ $spanStopped=$true; return } }
         if($span.J1 -gt $span.J0){
-            if($span.J0 -eq 0){ . $sectionInit } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes; & $sync }
+            if($span.J0 -eq 0){ . $sectionInit } else { & $stateIn $span.J0 }
             & $levelLoad 0 $span.Index
             . $sectionRun $span.J0 $span.J1 $runName
-            if($span.J1 -lt $slowSteps){ & $sync; & $dma 25 $stateSlot 18 $stateFrom $stateBytes }
+            if($span.J1 -lt $slowSteps){ & $stateOut $span.J0 $span.J1 } elseif($span.J0 -gt 0){ & $liveMark 'out' }
             if($StopAfterSpanStage -eq 'Section256'){ $spanStopped=$true; return }
         }
         if($sections.Count -lt 2){ return }
@@ -2763,11 +2795,11 @@ function New-KokoroGenerator60x16RunSteps {
         if($span.S1 -gt $span.S0){ & $spanFront1 $span.S0 $span.S1; if($StopAfterSpanStage -eq 'Front128'){ $spanStopped=$true; return } }
         $joined=$false
         if($span.K1 -gt $span.K0){
-            if($span.K0 -eq 0){ . $sectionInit } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes; & $sync }
+            if($span.K0 -eq 0){ . $sectionInit } else { & $stateIn $span.K0 }
             & $levelLoad 1 $span.Index $(if($Generic -and $sectionSchedule -eq 'Backward'){& $runOrigin $span.K0}else{0})
             $tailJoin=$JoinedTail -and $Generic -and $sectionSchedule -eq 'Backward' -and $span.T1 -gt $span.T0; if($tailJoin){ & $joinPrime }; $joined=$tailJoin
             if($Generic -and $sectionSchedule -eq 'Backward'){ . $backwardRun $span.K0 $span.K1 $runName -Runtime; $tailJoin=$false } else { . $sectionRun $span.K0 $span.K1 $runName }
-            if($span.K1 -lt $fastSteps){ & $sync; & $dma 25 $stateSlot 18 $stateFrom $stateBytes }
+            if($span.K1 -lt $fastSteps){ & $stateOut $span.K0 $span.K1 } elseif($span.K0 -gt 0){ & $liveMark 'out' }
             if($StopAfterSpanStage -eq 'Section128'){ $spanStopped=$true; return }
         }
         if($span.T1 -gt $span.T0 -and -not $joined){ & $tailRange $span.T0 $span.T1 }
@@ -3082,7 +3114,7 @@ function New-KokoroGenerator60x16RunSteps {
     if($ContinuousCombine -and $foldHere){ $bodies.Add(@("body_combine_conv$sfx",@(New-KokoroPlaneCombineContinuousSteps -Mode Conv -Channels $Channels -PlaneStride $planeStride -LabelPrefix "combineconv$sfx"))) }
     else { $bodies.Add(@("body_combine_conv$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Conv -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineconv$sfx")))) }
     # ups.0 convolves both weight planes: with one resblock weight plane its combine is the three-group form.
-    if($front10 -and $WeightPlanes -eq 1){ $bodies.Add(@("body_combine_front$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -Mode Conv -Channels $Channels -Groups 3 -Group3Shifts -PlaneStride $frontStride -LabelPrefix "combinefront$sfx")))) }
+    if($front10 -and $WeightPlanes -eq 1){ $bodies.Add(@("body_combine_front$sfx",@(if($ContinuousFront){ New-KokoroPlaneCombineContinuousSteps -Mode Conv -Channels $Channels -Groups 3 -PlaneStride $frontStride -LabelPrefix "combinefront$sfx" } else { & $packets @(New-KokoroPlaneCombineSteps -Mode Conv -Channels $Channels -Groups 3 -Group3Shifts -PlaneStride $frontStride -LabelPrefix "combinefront$sfx") }))) }
     $bodies.Add(@("body_combine_residual$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -OnePass:$onePassHere -Mode Residual -Channels $Channels @combineGroups -PlaneStride $planeStride -LabelPrefix "combineresidual$sfx"))))
     if($sectionSchedule -ne 'Layer'){
         # This section's thread programs (body_lockstep_t<k><suffix>_s<run>).
@@ -3090,7 +3122,7 @@ function New-KokoroGenerator60x16RunSteps {
             if($JoinedTail -and $sfx -ceq '_c128'){ $s=[Collections.Generic.List[hashtable]]::new(); $tailJoin=$true; & $matrixProgram; $tailJoin=$false; $bodies.Add(@("body_matrix${sfx}_j",$s.ToArray())) }; $s=$mainSteps; $marksOff=$false }
         if($sectionSchedule -eq 'Backward'){ foreach($pair in $lockstepBodies){ if($pair[0] -cmatch "^body_lockstep_t\d+$([regex]::Escape($sfx))_s"){ $bodies.Add($pair) } } }
         # A computed source's noise_convs convolves both weight planes: its sum is the three-group combine.
-        if($sec.Source){ $bodies.Add(@("body_combine_noise$sfx",@(& $packets @(New-KokoroPlaneCombineSteps -Mode Residual -Channels $Channels -Groups 3 -Group3Shifts -PlaneStride $frontStride -ZeroResidual -LabelPrefix "combinenoise$sfx")))) }
+        if($sec.Source){ $bodies.Add(@("body_combine_noise$sfx",@(if($ContinuousFront){ New-KokoroPlaneCombineContinuousSteps -Mode Residual -Channels $Channels -Groups 3 -PlaneStride $frontStride -LabelPrefix "combinenoise$sfx" } else { & $packets @(New-KokoroPlaneCombineSteps -Mode Residual -Channels $Channels -Groups 3 -Group3Shifts -PlaneStride $frontStride -ZeroResidual -LabelPrefix "combinenoise$sfx") }))) }
         # A body over three branches: the inner body for branch 0 with the caller's r0 to r5, then for branches 1 and 2
         # with each argument advanced by its branch stride (bytes; 0 keeps it). Arguments live in the frame between calls.
         $branchBodies={param([string]$name,[string]$inner,[long[]]$strides)
@@ -3169,7 +3201,7 @@ function New-KokoroGenerator60x16RunSteps {
         $bodies.Add(@('body_conv_front_up_early',@(New-KokoroHmxConvPlanesSteps -LowByteOnlyGroup3 -InputChannels 256 -OutputChannels 256 -Kernel 3 -Dilation 1 -WeightPlanes 2 -PlaneStride $frontStride -ActivePanels (0..15) -LabelPrefix 'g16fu_early')))
 
         $bodies.Add(@('body_conv_front_up_late',@(New-KokoroHmxConvPlanesSteps -LowByteOnlyGroup3 -InputChannels 256 -OutputChannels 256 -Kernel 3 -Dilation 1 -WeightPlanes 2 -PlaneStride $frontStride -ActivePanels (8..23) -LabelPrefix 'g16fu_late')))
-        $bodies.Add(@('body_combine_conv256',@(& $packets @(New-KokoroPlaneCombineSteps -Mode Conv -Channels 256 -Groups 3 -Group3Shifts -PlaneStride $frontStride -LabelPrefix 'combine256'))))
+        $bodies.Add(@('body_combine_conv256',@(if($ContinuousFront){ New-KokoroPlaneCombineContinuousSteps -Mode Conv -Channels 256 -Groups 3 -PlaneStride $frontStride -LabelPrefix 'combine256' } else { & $packets @(New-KokoroPlaneCombineSteps -Mode Conv -Channels 256 -Groups 3 -Group3Shifts -PlaneStride $frontStride -LabelPrefix 'combine256') })))
         foreach($phasePair in $(if($RoundedKernels){0..2})){
             $bodies.Add(@("body_front_interleave_$phasePair",@(
                 @{Op='asl-i';d=3;s=2;i=4}
@@ -3317,7 +3349,8 @@ function New-KokoroGenerator60x16RunSteps {
     $resultLayout.SourceStreams=@($sourceStreams | Where-Object { $null -ne $_ })
     $resultLayout.Spans=$spans
     $resultLayout.SpanLoop=$spanLoop; $resultLayout.SpanRejections=$spanRejections.ToArray()
-$resultLayout.DmaLedger=@($dmaLedger | Group-Object Section,Span,Class | ForEach-Object { $first=$_.Group[0]; [pscustomobject]@{Section=$first.Section;Span=$first.Span;Class=$first.Class;Transfers=[long]($_.Group | Measure-Object Count -Sum).Sum;Bytes=[long]($_.Group | Measure-Object Bytes -Sum).Sum} })
+if($LiveState){ $resultLayout.LiveState=[ordered]@{Pool=[long]$poolOffset;List=[long]$listOffset;Threads=$HvxThreads;LoopSpan=$(if($spanLoop){[int]$spanLoop.First}else{-1});Sections=$liveSections} }
+    $resultLayout.DmaLedger=@($dmaLedger | Group-Object Section,Span,Class | ForEach-Object { $first=$_.Group[0]; [pscustomobject]@{Section=$first.Section;Span=$first.Span;Class=$first.Class;Transfers=[long]($_.Group | Measure-Object Count -Sum).Sum;Bytes=[long]($_.Group | Measure-Object Bytes -Sum).Sum} })
     # Each section's tensors in the workspace: its input after the front (fronted sections) and its output.
     $resultLayout.Sections=@(for($i=0;$i -lt $sections.Count;$i++){ . $bind $i
         [pscustomobject]@{Section=$i;Channels=$Channels;Tiles=$tiles;Bytes=$tensorBytes;InputWorkspaceOffset=$(if($Front){$r0Slot}else{-1L});FinalWorkspaceOffset=$finalOffset;SourceOf=$(if($sec.Source){[int]$sec.Of}else{-1});Schedule=$sectionSchedule;StateBytes=$(if($spanMode -and $sectionSchedule -ne 'Layer'){[long]$stateBytes}else{0L})
