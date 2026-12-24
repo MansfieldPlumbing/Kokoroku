@@ -2,7 +2,7 @@
 # back by the restore before the run, and what the restore brings must be what the last save sent, or what no run writes.
 # The restore and save transfers are read from the emitted code; the runs are the thread simulators' (pullsim, banksim2).
 import sys,json,collections,random
-Z='C:/Users/Scott/AppData/Local/Temp/claude/s/861943806184/scratchpad'; sys.path.insert(0,Z)
+Z='<scratch folder>'; sys.path.insert(0,Z)
 f=sys.argv[1]; only=sys.argv[2] if len(sys.argv)>2 else ''; info=json.load(open(f+'.info.json',encoding='utf-8-sig')); joined='all' in f
 M=0xffffffff; V=0x10000000; G=1024
 import pullsim, banksim2 as B
