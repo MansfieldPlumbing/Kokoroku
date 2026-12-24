@@ -5,9 +5,11 @@
 #
 # A convolution's output can pass 16 bits with an average in it. Halvings says how often a channel's output is halved to make room:
 # every window one place up, and the ratio that follows doubled, so the result keeps its scale.
+# The tables without the voice levels at their end, which may be anybody's.
+function Get-KokoroTablesHash([byte[]]$Tables) { [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData([IO.MemoryStream]::new($Tables, 0, $Tables.Length - 110592))) }
 function Add-KokoroPairAverages {
     param([Parameter(Mandatory)][byte[]]$Tables, [Parameter(Mandatory)][object]$Pairs)
-    if ([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($Tables)) -cne $Pairs.TablesSHA256) { throw 'The averages were worked out for other tables, or these tables already have them.' }
+    if ((Get-KokoroTablesHash $Tables) -cne $Pairs.TablesSHA256) { throw 'The averages were worked out for other tables, or these tables already have them.' }
     $out = [byte[]]$Tables.Clone()
     $window = { param([int]$l) [math]::Pow(2, $l + 15) + $(if ($l -ge 1) { [math]::Pow(2, $l - 1) } else { 0 }) }
     foreach ($place in $Pairs.Places) {
