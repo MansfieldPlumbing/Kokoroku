@@ -7228,6 +7228,34 @@ function Get-StudentQuestionStop([string] $Phones, [int[]] $Starts, [float[]] $E
     if ($Last -lt $To) { $next = $Phones[$Last + 1]; $stop = [Math]::Min($stop, $Starts[$Last + 1] + ($next -ceq [char]'ɹ' ? ($Last + 1 -eq $To ? 10 : 24) : 'mnŋl'.IndexOf($next) -ge 0 ? 6 : 'zvdðbɡʒʤ'.IndexOf($next) -ge 0 ? 2 : 0)) }
     [Math]::Min($Starts[$To + 1], [Math]::Max($stop, $Starts[$Last] + 6))
 }
+# What on earth are you doing with that? The question word and what is sworn by after it say the one who asks can not believe it. A reader's voice
+# jumps on earth, runs low under everything that follows, and leaves that low line for the last word that carries the sense. End says how: Rise, Half or
+# Fall. Read off one reader for one line, so a trial. Returns where: the question, the word sworn by, the last word.
+function Find-StudentAmazed([object[]] $Questions, $Contexts) {
+    $whom = [string[]]('what', 'who', 'where', 'why', 'how', 'when'); $by = @{ on = @('earth'); the = @('hell', 'deuce', 'devil', 'heck', 'dickens'); in = @('hell', 'heaven', 'god') }
+    foreach ($q in $Questions) {
+        if ($null -eq $q.Shape) { continue }; for ($w = $q.Open; $w + 3 -lt $q.Lead; $w++) {
+            if ($Contexts.Words[$w].ToLowerInvariant() -cnotin $whom) { continue }; $a = $Contexts.Words[$w + 1].ToLowerInvariant(); $b = $Contexts.Words[$w + 2].ToLowerInvariant(); $at = $by.ContainsKey($a) -and $b -cin $by[$a] ? $w + 2 : $a -ceq 'in' -and $b -ceq 'the' -and $Contexts.Words[$w + 3] -ceq 'world' ? $w + 3 : -1
+            if ($at -gt 0) { [pscustomobject]@{ Question = $q; Ask = $w; By = $at; Last = $q.Lead }; break }
+        }
+    }
+}
+function Get-StudentStressed([string] $Phones, $Contexts, [int] $Word) { $vowels = [char[]]'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'; $mark = $Phones.IndexOf([char]0x2C8, $Contexts.From[$Word], $Contexts.To[$Word] - $Contexts.From[$Word] + 1); $Phones.IndexOfAny($vowels, [Math]::Max($mark, $Contexts.From[$Word])) }
+function Set-StudentAmazedVoice($Amazed, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy, [string] $End) {
+    $starts = [int[]]::new($Phones.Length + 1); $sum = [Math]::Max(0, 2 * $Durations[0] - 5); for ($i = 0; $i -lt $Phones.Length; $i++) { $starts[$i] = $sum; $sum += 2 * $Durations[$i + 1] }; $starts[$Phones.Length] = $sum
+    foreach ($m in $Amazed) {
+        $q = $m.Question; $ask = Get-StudentStressed $Phones $Contexts $m.Ask; $by = Get-StudentStressed $Phones $Contexts $m.By; $v = Get-StudentStressed $Phones $Contexts $m.Last; $before = Get-StudentStressed $Phones $Contexts ($m.Last - 1); if ($ask -lt 0 -or $by -lt 0 -or $v -lt 0 -or $before -lt 0) { continue }
+        $last = [Math]::Max($v, $Phones.LastIndexOfAny([char[]]'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ', $q.To)); $stop = [Math]::Min($Pitch.Length, (Get-StudentQuestionStop $Phones $starts $Energy $last $q.To)); $begin = $starts[$ask]
+        #          asks, sworn by, after it, middle, word before, on the last, its middle, its end
+        $high = $End -ceq 'Rise' ? @(3.0, 7.5, 0.0, -3.0, -3.0, 2.0, 3.8, 5.5) : $End -ceq 'Half' ? @(3.0, 6.5, 0.0, -2.0, -2.2, -0.5, 0.8, 3.0) : @(3.0, 8.0, 1.0, -1.5, -0.5, 1.5, -2.5, -7.0)
+        $on = $starts[$v]; $after = $starts[$Contexts.From[$m.By + 1]] + 4; $x = [double[]]@($starts[$ask], (0.5 * ($starts[$by] + $starts[$by + 1])), $after, (0.5 * ($after + $starts[$before])), (0.5 * ($starts[$before] + $starts[$before + 1])), $on, ($on + 0.5 * ($stop - $on)), ($stop - 1))
+        for ($k = 1; $k -lt 8; $k++) { $x[$k] = [Math]::Max($x[$k], $x[$k - 1] + 1) }; $loud = [Math]::Min(7.0, [Math]::Max(5.8, $Energy[$on + 1])); $fall = $End -ceq 'Fall'
+        for ($t = $begin; $t -lt [Math]::Min($Pitch.Length, $starts[$q.To + 1]); $t++) {
+            if ($t -ge $on -and !$fall) { if ($t -lt $stop) { $Energy[$t] = [Math]::Max($Energy[$t], $loud - 1.5 * ($t - $on) / [double][Math]::Max(1, $stop - $on)) } else { $Energy[$t] = [Math]::Min($Energy[$t], [Math]::Max(-9.0, 3 - 1.2 * ($t - $stop + 1))) } }
+            if ($Pitch[$t] -lt 40) { continue }; $k = 0; while ($k -lt 6 -and $t -gt $x[$k + 1]) { $k++ }; $y = [Math]::Max(0.0, [Math]::Min(1.0, ($t - $x[$k]) / ($x[$k + 1] - $x[$k]))); $Pitch[$t] = 196.7 * [Math]::Pow(2.0, ($high[$k] + ($high[$k + 1] - $high[$k]) * (0.5 * $y + 0.5 * $y * $y * (3.0 - 2.0 * $y))) / 12.0)
+        }
+    }
+}
 # Says a question as its shape has it. What comes before the word that carries the sense keeps its own melody and is moved to the height of the shape.
 function Set-StudentQuestionVoice([object[]] $Questions, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy) {
     $vowels = [char[]]'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'; $starts = [int[]]::new($Phones.Length + 1); $sum = [Math]::Max(0, 2 * $Durations[0] - 5); for ($i = 0; $i -lt $Phones.Length; $i++) { $starts[$i] = $sum; $sum += 2 * $Durations[$i + 1] }; $starts[$Phones.Length] = $sum
@@ -8221,6 +8249,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
     elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read; foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts ($relate -and $relations ? $relations.Calls : $null); if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { $endings = if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively') { Use-KokorokuPart $System 'QuestionEndings' { [StudentQuestionEndings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'QuestionEndings'))) } }; if ($endings) { Set-StudentQuestionShapes $questions $endings $contexts $phones $Reading } else { Set-StudentQuestionEnds $questions $Reading }; Set-StudentTurnTime $questions $phones $durations }
+    $amazed = if ($relate -and $endings) { @(Find-StudentAmazed $questions $contexts) }; foreach ($m in $amazed) { $v = Get-StudentStressed $phones $contexts $m.By; if ($v -ge 0) { $durations[$v + 1] += 1 }; $v = Get-StudentStressed $phones $contexts $m.Last; if ($v -ge 0) { $durations[$v + 1] += 2 } }
     # What is leaned on is also held: 175 ms at least, and a question word 250.
     foreach ($lean in $turned) { if (!$contexts) { break }; $have = 0; $vowel = -1; for ($i = $contexts.From[$lean.Word]; $i -le $contexts.To[$lean.Word]; $i++) { $have += $durations[$i + 1]; if ($vowel -lt 0 -and 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($phones[$i]) -ge 0) { $vowel = $i } }; if ($vowel -ge 0 -and $have -lt $lean.Least) { $durations[$vowel + 1] += $lean.Least - $have } }
     $openings = @(if ($ours -and $contexts -and $choose.Pitch -cne 'Stock') { Find-StudentOpenings $contexts $phones }); if ($openings) { Set-StudentOpeningTime $openings $durations }; if ($ours -and $contexts) { Set-StudentTagTime $contexts $phones $durations }
@@ -8242,6 +8271,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian') { if ($lone) { Set-StudentLoneReplies $lone $contexts $phones $durations $pitch $Reading } else { Set-StudentLoneFalls $contexts $phones $durations $pitch } }
     if ($questions) { if ($endings) { Set-StudentQuestionVoice $questions $contexts $phones $durations $pitch $energy; $plain = $questions.Where({ !$_.Shape }); if ($plain) { Set-StudentAskingHeight $plain $phones $durations $pitch $Reading } } else { Set-StudentRises $questions $phones $durations $pitch $energy $contexts $Reading ($choose.Pitch -ceq 'Californian') } }
     if ($Hesitations) { Set-StudentClimbs $Hesitations.Asked.Where({ $_.At -ge 0 -and !$Hesitations.Done.Contains($_) }) $durations $pitch $energy; foreach ($h in $Hesitations.Asked) { if ($h.At -ge 0) { $null = $Hesitations.Done.Add($h) } } }
+    if ($amazed) { Set-StudentAmazedVoice $amazed $contexts $phones $durations $pitch $energy ($env:KOKOROKU_AMAZED ? $env:KOKOROKU_AMAZED : 'Half') }
     if ($openings) { Set-StudentOpeningVoice $openings $durations $pitch $energy }
     if ($choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts) { Set-StudentVoicing (Use-KokorokuPart $System 'Voicing' { [StudentVoicing]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'VoiceRules'))) }) $phones $durations $pitch $ticksKernel }
     # Every rule above speaks at Heart's height. Another voice says the same melody at its own, by the ratio of the two middles.
