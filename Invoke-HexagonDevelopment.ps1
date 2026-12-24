@@ -1021,113 +1021,8 @@ function New-HexagonProbeSteps {
 }
 
 $script:HexagonToolsRoot=Join-Path $PSScriptRoot 'tools'
-# Graph models lowered by src/lower/Lower-Model.ps1. Each is PowerShell text parsed into an AST and never invoked;
-# parsing the text on its own keeps the source line numbers recorded in lowered.json.
-$script:KernelModels=[ordered]@{
-    'Kokoro.R0Sub0'=@'
-# Elementwise graph used by the R0Sub0 HVX benchmark specialization.
-# Constants are explicit inputs so the backend cannot reassociate floating-point operations.
-param($z, $gain, $shift, $mask, $alpha, $inverseAlpha, $one, $cubic)
-$scaled = Mul $z $gain
-$affine = Add $scaled $shift
-$y = Mul $affine $mask
-$u = Mul $y $alpha
-$u2 = Mul $u $u
-$cubicTerm = Mul $u2 $cubic
-$polynomial = Add $one $cubicTerm
-$sine = Mul $u $polynomial
-$sine2 = Mul $sine $sine
-$correction = Mul $sine2 $inverseAlpha
-$output = Add $y $correction
-'@
-    'Kokoro.Affine'=@'
-# AdaIN affine subgraph from generator.resblocks.3.adain1.0.
-# Input is the normalized channel-first tensor. Gain already includes 1+gamma.
-# Normalization, the output mask, Snake and convolution are outside this subgraph.
-param($normalized, $gain, $shift)
-$scaled = Mul $normalized $gain
-$output = Add $scaled $shift
-'@
-    'Kokoro.ConvTile'=@'
-# The caller supplies a channel-first tile with one sample of halo on each side.
-# Existing weights are [tap,input-channel,output-channel], without repacking.
-param($halo, $weight, $bias)
-$dot = Conv1D $halo $weight -Kernel 3 -Stride 1 -Dilation 1
-$output = Add $dot $bias
-'@
-}
 # Kernel records retain the existing builder arguments and artifact contracts.
 $script:Kernels=@(
-    @{ Names=@('KokoroR0Sub0'); Build={
-    $nodes=@(& (Join-Path $script:HexagonToolsRoot '..\src\lower\Lower-Model.ps1') -Model ([scriptblock]::Create($script:KernelModels['Kokoro.R0Sub0'])))
-    $weights=Get-Content $WeightManifest -Raw | ConvertFrom-Json
-    $weightPath=Join-Path (Split-Path $WeightManifest) 'r0_static.bin'
-    if((Get-FileHash $weightPath).Hash -ne $weights.Sha256 -or (Get-Item $weightPath).Length -ne $weights.Bytes) { throw 'Existing weights fail their manifest' }
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.R0Sub0.ps1')
-    $steps=@(New-KokoroR0Sub0Steps -Nodes $nodes -Frames 7681 -Channels $weights.Channels -WeightBytes $weights.Bytes -Weights $weights.Values)
-    $symbol='kokoro_r0sub0_skel_handle_invoke'; $soname='libkokoro_r0sub0_skel.so'
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'lowered.json') ([Text.Encoding]::UTF8.GetBytes(($nodes | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
-} }
-    @{ Names=@('KokoroAffine','KokoroConvTile'); Build={
-    $modelName=if($Kernel -eq 'KokoroAffine'){'Kokoro.Affine'}else{'Kokoro.ConvTile'}
-    $nodes=@(& (Join-Path $script:HexagonToolsRoot '..\src\lower\Lower-Model.ps1') -Model ([scriptblock]::Create($script:KernelModels[$modelName])))
-    $weights=Get-Content $WeightManifest -Raw | ConvertFrom-Json
-    $weightPath=Join-Path (Split-Path $WeightManifest) 'r0_static.bin'
-    if((Get-FileHash $weightPath).Hash -ne $weights.Sha256 -or (Get-Item $weightPath).Length -ne $weights.Bytes) { throw 'Existing weights fail their manifest' }
-    if($Kernel -eq 'KokoroAffine') {
-        . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.Affine.ps1')
-        $steps=@(New-KokoroAdaInAffineSteps -Nodes $nodes -Channels $weights.Channels -GainOffset $weights.Values.'adain1.0.gain'.Offset -ShiftOffset $weights.Values.'adain1.0.shift'.Offset -WeightBytes $weights.Bytes)
-        $symbol='kqnn_affine_skel_handle_invoke'; $soname='libkqnn_affine_skel.so'
-    } else {
-        if(($weights.Values.'convs1.0.weight'.Shape -join ',') -ne '1,3,128,128' -or
-            ($weights.Values.'convs1.0.bias'.Shape -join ',') -ne '128') { throw 'Unexpected convolution weight layout' }
-        . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.ConvTile.ps1')
-        $steps=@(New-KokoroConvTileSteps -Nodes $nodes -Channels $weights.Channels -WeightOffset $weights.Values.'convs1.0.weight'.Offset -BiasOffset $weights.Values.'convs1.0.bias'.Offset -WeightBytes $weights.Bytes)
-        $symbol='kokoro_conv_skel_handle_invoke'; $soname='libkokoro_conv_skel.so'
-    }
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'lowered.json') ([Text.Encoding]::UTF8.GetBytes(($nodes | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
-} }
-    @{ Names=@('KokoroAdaIn'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AdaIn.ps1')
-    $steps=@(New-KokoroAdaInSteps -Frames $AdaInFrames -Channels $AdaInChannels)
-    $symbol='kokoro_adain_skel_handle_invoke'; $soname='libkokoro_adain_skel.so'
-} }
-    @{ Names=@('KokoroAdaInResBlock'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AdaIn.ps1')
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AdaInResBlock.ps1')
-    $steps=@(New-KokoroAdaInResBlockSteps -Frames $AdaInFrames -VectorConvolution:$AdaInVectorConvolution)
-    $symbol='kokoro_adain_resblock_skel_handle_invoke'; $soname='libkokoro_adain_resblock_skel.so'
-} }
-    @{ Names=@('KokoroAlbertSoftmax3'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AlbertSoftmax3.ps1')
-    $steps=@(New-KokoroAlbertSoftmax3Steps)
-    $symbol='kokoro_albert_softmax3_skel_handle_invoke'; $soname='libkokoro_albert_softmax3_skel.so'
-} }
-    @{ Names=@('KokoroAlbertAttention3'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AlbertAttention3.ps1')
-    $steps=if ($RegionBody) { @(New-KokoroAlbertAttention3Steps -RegionBody -LabelPrefix 'encoded_context' -DomainFailureLabel 'encoding_domain') } else { @(New-KokoroAlbertAttention3Steps) }
-    $symbol='kokoro_albert_attention3_skel_handle_invoke'; $soname='libkokoro_albert_attention3_skel.so'
-} }
-    @{ Names=@('KokoroAlbertAttentionOutput3'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AlbertAttentionOutput3.ps1')
-    $steps=if ($RegionBody) { @(New-KokoroAlbertAttentionOutput3Steps -RegionBody -LabelPrefix 'encoded_output' -DomainFailureLabel 'encoding_domain') } else { @(New-KokoroAlbertAttentionOutput3Steps) }
-    $symbol='kokoro_albert_attention_output3_skel_handle_invoke'; $soname='libkokoro_albert_attention_output3_skel.so'
-} }
-    @{ Names=@('KokoroAlbertConnectedAttention3'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AlbertConnectedAttention3.ps1')
-    $steps=@(New-KokoroAlbertConnectedAttention3Steps)
-    $symbol='kokoro_albert_connected_attention3_skel_handle_invoke'; $soname='libkokoro_albert_connected_attention3_skel.so'
-} }
-    @{ Names=@('KokoroHmxLock'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\hexagon\Kokoro.HmxLockProbe.ps1')
-    $steps=@(New-KokoroHmxLockSteps)
-    $symbol='kokoro_hmx_lock_skel_handle_invoke'; $soname='libkokoro_hmx_lock_skel.so'
-} }
-    @{ Names=@('KokoroHmxMatrix'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\hexagon\Kokoro.HmxMatrixProbe.ps1')
-    $steps=@(New-KokoroHmxMatrixSteps)
-    $symbol='kokoro_hmx_matrix_skel_handle_invoke'; $soname='libkokoro_hmx_matrix_skel.so'
-} }
     @{ Names=@('KokoroAdaInStatistics'); Build={
     . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AdaInStatistics.ps1')
     $steps=@(New-KokoroAdaInStatisticsSteps -Channels $IntegerChannels)
@@ -1142,11 +1037,6 @@ $script:Kernels=@(
     . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AdaInInteger.ps1')
     $steps=@(New-KokoroAdaInIntegerAffineSteps -Channels $IntegerChannels)
     $symbol='kokoro_adain_integer_affine'; $soname='libkokoro_adain_integer_affine.so'
-} }
-    @{ Names=@('KokoroAdaInSnakeInteger'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AdaInSnakeInteger.ps1')
-    $steps=@(New-KokoroAdaInSnakeIntegerSteps)
-    $symbol='kokoro_adain_snake_integer'; $soname='libkokoro_adain_snake_integer.so'
 } }
     @{ Names=@('KokoroAdaInSnakeTurns'); Build={
     . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.AdaInSnakeTurns.ps1')
@@ -1167,30 +1057,6 @@ $script:Kernels=@(
     . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.HmxConv.ps1')
     $steps=@(New-KokoroHmxConvSteps -InputChannels $ConvChannels -OutputChannels $ConvChannels -Kernel $ConvKernel -Dilation $ConvDilation -OutputPlanes:$ConvOutputPlanes)
     $symbol='kokoro_hmx_conv'; $soname='libkokoro_hmx_conv.so'
-} }
-    @{ Names=@('KokoroLeakyReluInteger'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.LeakyReluInteger.ps1')
-    $steps=@(New-KokoroLeakyReluIntegerSteps -Channels $IntegerChannels)
-    $symbol='kokoro_leaky_relu_integer'; $soname='libkokoro_leaky_relu_integer.so'
-} }
-    @{ Names=@('KokoroBranchAverageInteger'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.BranchAverageInteger.ps1')
-    $steps=@(New-KokoroBranchAverageIntegerSteps -Channels $IntegerChannels)
-    $symbol='kokoro_branch_average_integer'; $soname='libkokoro_branch_average_integer.so'
-} }
-    @{ Names=@('KokoroGenerator60xRun'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.Generator60xRun.ps1')
-    $run=New-KokoroGenerator60xRunSteps -Frames $ResBlockFrames -ProfileBreakdown:$ProfileBreakdown -BypassAdaInCoefficients:$BypassAdaInCoefficients -BypassStatisticsAndCoefficients:$BypassStatisticsAndCoefficients -BypassHmxCompute:$BypassHmxCompute
-    $steps=@($run.Steps)
-    $symbol='kokoro_resblock_run_skel_handle_invoke'; $soname='libkokoro_resblock_run_skel.so'
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'runner-layout.json') ([Text.Encoding]::UTF8.GetBytes(($run.Layout | ConvertTo-Json))) -AllowOverwrite:$Force
-} }
-    @{ Names=@('KokoroGeneratorTailRun'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.GeneratorTailRun.ps1')
-    $run=New-KokoroGeneratorTailRunSteps -Frames $ResBlockFrames
-    $steps=@($run.Steps)
-    $symbol='kokoro_generator_tail_skel_handle_invoke'; $soname='libkokoro_generator_tail_skel.so'
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'runner-layout.json') ([Text.Encoding]::UTF8.GetBytes(($run.Layout | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
 } }
     @{ Names=@('KokoroGeneratorStage16TailRun'); Build={
     . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.Generator60x16Run.ps1')
@@ -1274,48 +1140,6 @@ $script:Kernels=@(
     $symbol='kokoro_generator_tail_skel_handle_invoke'; $soname='libkokoro_generator_tail_skel.so'
     # Decoder layouts travel with the typed emission artifact.
 } }
-    @{ Names=@('KokoroAlbertLinear16Run'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.Albert16Run.ps1')
-    $run=New-KokoroAlbertLinear16RunSteps -InputChannels $AlbertInputChannels -OutputChannels $AlbertOutputChannels -Tokens $AlbertTokens
-    $steps=@($run.Steps)
-    $symbol='kokoro_generator_tail_skel_handle_invoke'; $soname='libkokoro_generator_tail_skel.so'
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'runner-layout.json') ([Text.Encoding]::UTF8.GetBytes(($run.Layout | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
-} }
-    @{ Names=@('KokoroAlbertLayerNorm16Run'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.Albert16Run.ps1')
-    $run=New-KokoroAlbertLayerNorm16RunSteps -Channels $AlbertInputChannels -Tokens $AlbertTokens
-    $steps=@($run.Steps)
-    $symbol='kokoro_generator_tail_skel_handle_invoke'; $soname='libkokoro_generator_tail_skel.so'
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'runner-layout.json') ([Text.Encoding]::UTF8.GetBytes(($run.Layout | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
-} }
-    @{ Names=@('KokoroAlbertGelu16Run'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.Albert16Run.ps1')
-    $run=New-KokoroAlbertGelu16RunSteps -Channels $AlbertInputChannels -Tokens $AlbertTokens
-    $steps=@($run.Steps)
-    $symbol='kokoro_generator_tail_skel_handle_invoke'; $soname='libkokoro_generator_tail_skel.so'
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'runner-layout.json') ([Text.Encoding]::UTF8.GetBytes(($run.Layout | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
-} }
-    @{ Names=@('KokoroAlbertAttention16Run'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.Albert16Run.ps1')
-    $run=New-KokoroAlbertAttention16RunSteps -Tokens $AlbertTokens
-    $steps=@($run.Steps)
-    $symbol='kokoro_generator_tail_skel_handle_invoke'; $soname='libkokoro_generator_tail_skel.so'
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'runner-layout.json') ([Text.Encoding]::UTF8.GetBytes(($run.Layout | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
-} }
-    @{ Names=@('KokoroAlbertEmbed16Run'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.Albert16Run.ps1')
-    $run=New-KokoroAlbertEmbed16RunSteps -Tokens $AlbertTokens
-    $steps=@($run.Steps)
-    $symbol='kokoro_generator_tail_skel_handle_invoke'; $soname='libkokoro_generator_tail_skel.so'
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'runner-layout.json') ([Text.Encoding]::UTF8.GetBytes(($run.Layout | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
-} }
-    @{ Names=@('KokoroAlbert16Run'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.Albert16Run.ps1')
-    $run=New-KokoroAlbert16RunSteps -Tokens $AlbertTokens -StopAfter $AlbertStopAfter -SharedWindows:$AlbertSharedWindows
-    $steps=@($run.Steps)
-    $symbol='kokoro_generator_tail_skel_handle_invoke'; $soname='libkokoro_generator_tail_skel.so'
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'runner-layout.json') ([Text.Encoding]::UTF8.GetBytes(($run.Layout | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
-} }
     @{ Names=@('KokoroGeneratorTail16Run'); Build={
     . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.GeneratorTail16Run.ps1')
     $run=New-KokoroGeneratorTail16RunSteps -Frames $ResBlockFrames -DumpLogits:$TailDumpLogits
@@ -1355,14 +1179,6 @@ $script:Kernels=@(
     $steps=@($run.Steps)
     $symbol='kokoro_resblock_run_skel_handle_invoke'; $soname='libkokoro_resblock_run_skel.so'
     if($phoneHarness){ $symbol='kokoro_generator_tail_skel_handle_invoke'; $soname='libkokoro_generator_tail_skel.so' }
-    Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'runner-layout.json') ([Text.Encoding]::UTF8.GetBytes(($run.Layout | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
-} }
-    @{ Names=@('KokoroGenerator60xResidentRun'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.Generator60xResidentRun.ps1')
-    $pmu=if($ResidentPmuEvents){@{PmuEvents=$ResidentPmuEvents}}else{@{}}
-    $run=New-KokoroGenerator60xResidentRunSteps -Frames $ResBlockFrames -CostProbePasses $ResidentCostProbePasses -CostProbeTurnsBody:$ResidentCostProbeTurnsBody -HvxThreads $ResidentHvxThreads -BatchTiles $ResidentBatchTiles -CompactOutput:$ResidentCompactOutput @pmu
-    $steps=@($run.Steps)
-    $symbol='kokoro_resblock_run_skel_handle_invoke'; $soname='libkokoro_resblock_run_skel.so'
     Write-NewOrIdenticalFile (Join-Path $OutputDirectory 'runner-layout.json') ([Text.Encoding]::UTF8.GetBytes(($run.Layout | ConvertTo-Json -Depth 6))) -AllowOverwrite:$Force
 } }
     @{ Names=@('KokoroResBlockRun'); Build={
@@ -1430,12 +1246,6 @@ $script:Kernels=@(
     $steps=@(New-KokoroAdaInTurnsCoefficientsSteps -Channels $ConvChannels)
     $symbol='kokoro_adain_turns_coefficients'; $soname='libkokoro_adain_turns_coefficients.so'
 } }
-    @{ Names=@('KokoroGeneratorTemplate1Run'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.GeneratorTemplate1Run.ps1')
-    $run=New-KokoroGeneratorTemplate1RunSteps -Channels $ConvChannels -InputChannels $TemplateInputChannels -Upsample:$TemplateUpsample -ConnectedMain:$TemplateConnectedMain -Profile:$TemplateProfile -Kernel $ConvKernel -Dilation $ConvDilation -Tiles $ConvTiles -Branches $TemplateBranches -AddResidual:$TemplateAddResidual -StoreResidual:$TemplateStoreResidual -Shape $TemplateShape -BlockFrames $TemplateBlockFrames -InitialFrameOffset $TemplateInitialFrameOffset
-    $steps=@($run.Steps)
-    $symbol='kokoro_generator_tail_skel_handle_invoke'; $soname='libkokoro_generator_tail_skel.so'
-} }
     @{ Names=@('KokoroHmxConvRun'); Build={
     . (Join-Path $script:HexagonToolsRoot '..\src\jobs\Kokoro.HmxConvRun.ps1')
     $run=New-KokoroHmxConvRunSteps -Channels $ConvChannels -Kernel $ConvKernel -Dilation $ConvDilation -Tiles $ConvTiles
@@ -1461,23 +1271,6 @@ $script:Kernels=@(
     . (Join-Path $script:HexagonToolsRoot '..\src\hexagon\Kokoro.DmaCopy.ps1')
     $steps=@(New-KokoroDmaCopySteps)
     $symbol='kokoro_dma_copy'; $soname='libkokoro_dma_copy.so'
-} }
-    @{ Names=@('KokoroDmaBench'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\hexagon\Kokoro.DmaBenchProbe.ps1')
-    $steps=@(New-KokoroDmaBenchSteps)
-    $symbol='kokoro_dma_bench_skel_handle_invoke'; $soname='libkokoro_dma_bench_skel.so'
-} }
-    @{ Names=@('KokoroVtcmQuery'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\hexagon\Kokoro.VtcmQueryProbe.ps1')
-    $steps=@(New-KokoroVtcmQuerySteps)
-    $symbol='kokoro_vtcm_query_skel_handle_invoke'; $soname='libkokoro_vtcm_query_skel.so'
-} }
-    @{ Names=@('KokoroLinearTile'); Build={
-    . (Join-Path $script:HexagonToolsRoot '..\src\kernels\Kokoro.LinearTile.ps1')
-    $steps=@(New-KokoroLinearTileSteps -Rows $LinearRows `
-        -InputChannels $LinearInputChannels -OutputChannels $LinearOutputChannels `
-        -VectorOutputTiles:$LinearVectorOutputTiles)
-    $symbol='kokoro_linear_skel_handle_invoke'; $soname='libkokoro_linear_skel.so'
 } }
     @{ Names=@('Probe'); Build={
     $steps=@(New-HexagonProbeSteps)

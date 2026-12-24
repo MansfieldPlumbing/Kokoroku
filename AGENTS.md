@@ -1,43 +1,73 @@
-# Kokoroku
+# Kokoroku: read this first
+
+This is Kokoroku, its own speech system. It is written in PowerShell, compiled by PSC, and speaks through a generator emitted from PowerShell for the Hexagon DSP. Its voice comes from the Kokoro-82M model, credited in `NOTICE` and `THIRD_PARTY_NOTICES.md`. This is not stock Kokoro. Don't bring in its Python package, PyTorch, ONNX or espeak. `Stock` here is only a reference to compare against.
+
+This page names the current way to do each job. If a file, a result or your memory says otherwise, this page wins. When you replace something, remove the old one and change this page in the same commit.
+
+## The current way
+
+| Job | Use |
+|---|---|
+| Text to speech, front end | `Kokoroku.ps1`, composition `Preferred`. `Kokoroku.psd1` lists every stage, resource and digest. |
+| Voices | `Kokoroku.psd1` `Voices`. Heart is the default. A new voice needs Scott's ear. |
+| Generator | The live generator: one call from start to stop, any length. On branch `live-generator`: `tools/Export-LiveGenerator.ps1`, then `tools/Set-LiveRun.ps1`. |
+| Feeding it | On `live-generator`: `src/runspace/Kokoro.LiveSession.ps1` and `Kokoro.LiveInput.ps1`. |
+| Voice levels | Live levels, which follow the speech. Never one set for each passage or cut of the text. Design: [the stream contract](docs/results/generator-stream-contract-20261221.md). |
+| Phone run | On `live-generator`: `tools/Invoke-GeneratorTailProbe.ps1 -Live -Composition Preferred -Silent`. |
+| Build the pair | `./Restore-KokorokuAssets.ps1`, then `./Build-Kokoroku.ps1 -OutputDirectory <folder>`. |
+| Tests | `./Test-Kokoroku.ps1 -Package <folder>`. For the live files, `tools/Test-LiveInput.ps1` and `tools/Test-LiveSession.ps1` on their branch. |
+| Repository checks | `./Invoke-KokoroDevelopment.ps1`, whose default is `Verify`. |
+| DSP emitter | `Invoke-HexagonDevelopment.ps1`, with the jobs in `src/jobs` and the kernels in `src/kernels`. |
+
+`live-generator` is not in main yet. Take live work from that branch, not from what main still has.
+
+## Defaults that are still old
+
+Name the current choice yourself until these change:
+
+- `Kokoroku.ps1` picks `Shipping`, the December 18 front end, when no composition is given. Pass `-Composition Preferred`.
+- `student/Invoke-HeartUtterance.ps1` uses one level set for each passage (`-LevelMode Passage`) and runs the generator by windows.
+- `hexagon-sound/Generator-default.dll` in the assets is the 208x window generator, not the live one.
+
+## Kept only to compare against
+
+These are never a starting point. Each stays until its replacement is proven.
+
+- The 208x window generator: `tools/experiments/generator-throughput-20261119/Export-ExperimentGenerator.ps1 -ResidentPayloads -ValidPcmSpans -DocumentStream`. Its library's SHA-256 starts `29E08729`.
+- The full-precision generator, `Android-Resident-Generator.dll` in the assets.
+- Compositions `Shipping` and `Baseline`.
+- The original model: composition `Stock`, `tools/Invoke-KokoroPrecomputedDecoder.ps1`, `tools/Kokoro.TextEncoder.psm1`, `src/frontend` and `src/runspace/Torch.Checkpoint.psm1`.
+
+A script that a page or comment names and you can't find was removed on purpose. The history has it: `git show 378e376:<path>`. Don't bring it back or build on it. The dated files in `docs/results` and `student/*.md` are records, not instructions.
+
+## Rules
 
 - Listen to Scott. Follow applicable NIST standards.
 - PowerShell is our SDK and runtime. Author shipping logic in typed PowerShell and compile through PSC. Preserve STS contracts. Do not add C#, Python, PyTorch or a second compiler to the shipping path.
-- Ship speech from arbitrary text. The target is one `Kokoroku.ps1` and one managed `Kokoroku.dll` per platform. Preserve the working Heart audio while closing gaps. A target is not a claim that we already meet it.
+- Ship speech from arbitrary text. The target is one `Kokoroku.ps1` and one managed `Kokoroku.dll` per platform. A target is not a claim that we already meet it.
+- Quality comes before speed. A speedup gives the same sound to the byte, or Scott hears it first.
+- Extend the existing path. Avoid parallel implementations and new harnesses.
 
 ## The generator
 
 - The Hexagon generator stays depth-first and is the same generator on every device. Do not change its schedule, arithmetic or layout to make room for a smaller chip, and do not swap in a layer-first or approximate generator.
-- Open work, 4 MiB VTCM phones such as the SM8635 (Hexagon v75, moto razr 2024+): the program loads, but the generator asks for 7.6 MiB of VTCM and the smallest layout from existing settings is 5.4 MiB. Support needs a 4 MiB layout of the same generator with identical audio, qualified against the PC, and only with Scott's go-ahead. `tools/Invoke-GeneratorTailProbe.ps1 -Soc SM8635` and `student/Invoke-HeartUtterance.ps1 -Soc SM8635` already target that chip.
+- Open work, 4 MiB VTCM phones such as the SM8635 (Hexagon v73, moto razr 2024+): the program loads, but the generator asks for 7.6 MiB of VTCM and the smallest layout from existing settings is 5.4 MiB. Support needs a 4 MiB layout of the same generator with identical audio, qualified against the PC, and only with Scott's go-ahead. `tools/Invoke-GeneratorTailProbe.ps1 -Soc SM8635` and `student/Invoke-HeartUtterance.ps1 -Soc SM8635` already target that chip.
 
 ## Testing the generator
 
-- Judge a candidate on text Scott can choose, end to end: `student/Invoke-HeartUtterance.ps1 -Text ... -GeneratorAssembly ...` with a Kokoroku pair built from the current `Kokoroku.ps1`. A whole chapter covers every window length. Check its PCM against the control's before timing counts.
-- The lighthouse fixture is retired. Do not test against it or play it.
+- One agent at a time changes generator code. Ask before you start.
+- Judge a candidate on text Scott can choose, end to end, with a pair built from the current `Kokoroku.ps1`. Check its PCM against the control's before timing counts.
 - `tools/Invoke-GeneratorTailProbe.ps1` plays its PCM unless given `-Silent`. Pass `-Silent`, and `-ExpectedPcmSHA256` for anything that may change output, so wrong audio never reaches the speaker.
-- Keep experiments as patches in `tools/experiments/generator-throughput-20261119/` with `parents.json`. Do not promote one to the default without Scott. Bank every gain that stacks; keep an either/or as a preserved specimen.
+- Do not promote a candidate to the default without Scott. Bank every gain that stacks.
 - The packer, scheduler and emitter are shared infrastructure, meant for other models on Hexagon. Fix them there, not in one kernel.
-- A vector load or store also occupies one of the four HVX units. The shipping generator has 180 packets that break this; restore an independent assembler check (the pinned `hexagon-llvm-mc`) before a release.
-- Results so far: `docs/results/generator-150x-study-sm8550-20261221.md`.
+- A vector load or store also occupies one of the four HVX units. The 208x generator has 180 packets that break this; restore an independent assembler check (the pinned `hexagon-llvm-mc`) before a release.
+- The October lighthouse recording is retired. Do not test against it or play it.
 
-## Start with the actual checkout
+## Before you edit
 
-1. Check `git status --short --branch`, `git rev-parse --show-toplevel HEAD` and `git worktree list --porcelain`. Identify the requested branch, uncommitted work and existing assets before editing. Never assume the current directory, main and the latest working candidate coincide.
-2. For Heart, check for `codex/heart-preview` and `student/HeartOnDevice.md`. The candidate has lived in a separate worktree with uncommitted source. If absent, identify the revision you can verify. Never overwrite local work, switch someone else's branch or silently substitute an older implementation.
-3. Follow the requested operation from its caller to the code and resources it actually uses. Read the nearest existing test and result first. If Scott recalls a faster or working path, check history and artifact identity before rebuilding or benchmarking.
-
-## Where to look
-
-| Responsibility | Start here |
-|---|---|
-| Desktop release | `student/HeartConsole.ps1` and `student/Export-HeartConsole.ps1`. Edit renderer and preview operations in `Kokoroku.ps1`, then regenerate the console. The older decoder imports the shared operations. |
-| Student | `Kokoroku.ps1` owns the shared frontend and typed numerical kernels. `student/Build-StudentAcousticField.ps1` shows PSC integration. |
-| Model and packaging | `student/percepts/Heart.psd1` and `Build-HeartPercepts.ps1`. Preserve acquired coefficients, witness data, hashes and reference audio. Never assume ignored build assets are disposable. |
-| Android candidate | `student/HeartOnDevice.md`, `student/Invoke-HeartUtterance.ps1` and `student/Test-HeartOnDevice.ps1` when present. Trace through `tools/Invoke-GeneratorTailProbe.ps1` into `src/runspace/KokoroGeneratorTailProbe.ps1`. |
-| Resident generator | `docs/results/generator-coreclr-residency-sm8550-20261120.md`. Verify the managed generator, resident payloads and shared workspace in the receipt. A warm session still invokes FastRPC. |
-
-## Use PSC economically
-
-Use a clean PowerShell 7.7 session and the matching PSC revision. For relationships start with one file, reuse the retained project and refresh after edits. Example from the Heart root with PSC beside the checkout (adjust its path as needed).
+1. Check `git status --short --branch`, `git rev-parse --show-toplevel HEAD` and `git worktree list --porcelain`. Identify the requested branch and any uncommitted work. Never overwrite local work or switch someone else's branch.
+2. Follow the requested operation from its caller to the code and resources it actually uses. If Scott recalls a faster or working path, check history and artifact identity before rebuilding or benchmarking.
+3. For relationships use PSC, with PSC beside the checkout, in a clean PowerShell 7.7 session:
 
 ```powershell
 $psc = & ../PSC/PSC.ps1 -Mode Api
@@ -48,12 +78,10 @@ try {
 } finally { $psc.CloseSession() }
 ```
 
-Follow bound edges. Check unresolved calls against generated bindings, delegates and loading sites before declaring code unused. Respect PSC's own AGENTS.md when inspecting PSC. Report compiler friction with the smallest reproducer to Scott for PSC Astra. Continue independent product work.
+Check unresolved calls against generated bindings, delegates and loading sites before declaring code unused. Respect PSC's own AGENTS.md.
 
 ## What counts as done
 
-- Extend the existing path. Keep acquisition and qualification outside deployment. Avoid parallel implementations, new harnesses and broad cleanup unless the task requires them. Preserve a reference until its replacement passes.
-- Share arithmetic and layout contracts across targets. Preserve wide FP32, signed N, accumulation order and explicit insufficient-data behavior. For changes to precision, excitation, style, padding or rounding, state which outputs may change. Keep exact and approximate results separate.
-- For frontend changes run `student/Test-StudentAcousticField.ps1` against the uncalibrated baseline when available. For a generator comparison, regenerate inputs from text and check packed bytes, style coefficients, noise draws and valid sample counts. Matching inputs alone cannot establish PCM or listening parity.
-- Label timings by device, revision, input, cold/warm state and measured boundary. Separate DSP, host invocation and text-to-PCM. Never add nested times or present prepared inputs, hybrid estimates or historical receipts as live end-to-end results.
-- Verify the requested path. State what ran, what remains blocked and the next concrete action. Update the existing handoff for material changes. Keep reports short. Do not publish without Scott's authorization.
+- For changes to precision, excitation, style, padding or rounding, state which outputs may change. Keep exact and approximate results separate. Matching inputs alone cannot establish PCM or listening parity.
+- Label timings by device, revision, input, cold or warm state and measured boundary. Separate DSP, host invocation and text to PCM. Never present prepared inputs, estimates or old receipts as live end-to-end results.
+- State what ran, what remains blocked and the next concrete action. Keep reports short. Do not publish without Scott's authorization.
