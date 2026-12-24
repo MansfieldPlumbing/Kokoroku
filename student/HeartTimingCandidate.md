@@ -31,7 +31,7 @@ Build the package with both optional arguments. `Kokoroku.ps1` chooses the table
 ./student/Build-StudentAcousticField.ps1 -Compiler $psc -RuntimeDirectory $sts -OutputPath $out/StudentTiming.dll -ClassName StudentTiming
 ./student/percepts/Build-HeartPercepts.ps1 -Baseline $baseline -StudentAssembly $student -TimingAssembly $out/StudentTiming.dll -CheckpointPath $checkpoint -OutputDirectory $out/package
 ./student/Test-HeartTiming.ps1 -PackagePath $out/package/Kokoroku.dll
-(& ./Kokoroku.ps1 -Mode Api).With(@{ Timing = 'Composition' }).Voices['Heart'].Speak('Could you pass me the salt, please?')
+(& ./Kokoroku.ps1 -Mode Api -Composition Shipping).With(@{ Timing = 'Composition' }).Voices['Heart'].Speak('Could you pass me the salt, please?')
 ```
 
 `Timing` is `Shipping`, `Context` (5,836 numbers), `Composition` (5,668 numbers) or `Compact` (758). Writing the stated silence into N was a switch of the launcher that has been removed. Pins, provenance and applicability are in [HeartTiming.psd1](percepts/HeartTiming.psd1). The [fixtures](percepts/timing/fixtures.json) hold values from the acquisition module. Over 721 sequences with each table, the candidate and the acquisition module gave identical frames, durations and silence.

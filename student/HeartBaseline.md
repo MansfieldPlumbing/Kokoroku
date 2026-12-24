@@ -1,6 +1,6 @@
 # Heart baseline voice
 
-One selectable voice that joins what was acquired after the December 18 release: `-Voice Baseline`. Shipping stays the default.
+One selectable voice that joins what was acquired after the December 18 release: `-Voice Baseline`. Shipping stayed the default until December 23, when Preferred became it.
 
 | Part | Shipping | Baseline |
 | --- | --- | --- |

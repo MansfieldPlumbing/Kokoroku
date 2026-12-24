@@ -1,6 +1,6 @@
 # Heart pronunciation candidate
 
-A layer after the existing phonemizer that chooses between readings the phonemizer drops or decides from one neighbouring word. `-Pronunciation Readings` turns it on. Shipping is the default, and its library and launcher still rebuild to their pins. [Timing](HeartTimingCandidate.md) is a separate choice.
+A layer after the existing phonemizer that chooses between readings the phonemizer drops or decides from one neighbouring word. `-Pronunciation Readings` turns it on. Shipping was the default then, and its library and launcher still rebuild to their pins. [Timing](HeartTimingCandidate.md) is a separate choice.
 
 **Recommendation: keep it selectable, and listen before making it the default.** It is right more often on every set, but it gets some words wrong that shipping gets right.
 

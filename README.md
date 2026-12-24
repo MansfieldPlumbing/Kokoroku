@@ -23,7 +23,7 @@ Set-Location Kokoroku
 ../Kokoroku-pair/Kokoroku.ps1 -Mode Speak -Text 'The little bird flew home.' -Out ../hello.wav
 ```
 
-The two files in `../Kokoroku-pair` are the whole PC release: copy them together into any writable folder. `-Composition Preferred` selects the preferred voice timing and pitch; `Shipping` is the default.
+The two files in `../Kokoroku-pair` are the whole PC release: copy them together into any writable folder. They speak with the composition `Preferred`, the current front end. `-Composition` names another: `Shipping` is the December 18 one.
 
 To speak on a phone, follow [Speak on the phone from a fresh clone](student/HeartOnDevice.md#speak-on-the-phone-from-a-fresh-clone). The phone must have the debug build of the `dev.mansfieldplumbing.kokoro` app, be attached over USB, and be unlocked. The PC still prepares each passage's coefficients; the phone runs every stage from the text analysis through the generator.
 
