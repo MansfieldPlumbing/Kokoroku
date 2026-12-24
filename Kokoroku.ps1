@@ -770,7 +770,9 @@ function Read-StudentTimingTable([byte[]] $Bytes) {
 }
 
 # Durations of a padded phone string, and the silence of each symbol. A symbol that the evidence never held is refused.
-function Get-StudentTiming([type] $Kernel, $Table, [string] $Phones) {
+# Place is where these phones stand in the talk. With it the tables aren't told how long the string is, and only the talk's own first
+# phrase is a first phrase, so the same words keep their time wherever the text was cut.
+function Get-StudentTiming([type] $Kernel, $Table, [string] $Phones, $Place = $null) {
     $count = $Phones.Length + 2; $text = [char[]]::new($count); $text[0] = [char]'^'; $Phones.CopyTo(0, $text, 1, $Phones.Length); $text[$count - 1] = [char]'$'
     $symbols = [int[]]::new($count); $found = 0
     for ($i = 0; $i -lt $count; $i++) {
@@ -782,6 +784,8 @@ function Get-StudentTiming([type] $Kernel, $Table, [string] $Phones) {
     $places = [int[]]::new(30 * $count); $frames = [float[]]::new(2 * $count)
     $durations = [int[]]::new($count); $silent = [int[]]::new($count); $from = [int[]]::new($count)
     $Kernel::Locate($symbols, 0, $count, $Table.Kinds, $places)
+    # 25 is the string's length, always as for 120 to 200 symbols here, and 27 whether the phrase is the first.
+    if ($Place) { $begun = $Place.Sentences -gt 0; for ($at = 0; $at -lt $places.Length; $at += 30) { $places[$at + 25] = 4; if ($begun -and $places[$at + 27] -eq 1) { $places[$at + 27] = 2 } } }
     $Kernel::Sum($places, 30, $Table.Extents, $Table.Program, $Table.Keys, $Table.Effects, $Table.Bias, $frames)
     $Kernel::Clock($places, $frames, $durations, $silent, $from)
     [pscustomobject]@{ Frames = $frames; Durations = $durations; SilentTicks = $silent; SilentFrom = $from }
@@ -6535,9 +6539,11 @@ function Open-StudentMelody($System) {
 }
 # Puts the learned melody where the voice is on, and its energy on the sounds. Which ticks are voiced, and the marks between
 # words, stay as they were. What was learned is what she does on average, so it moves less than she does; Range widens it.
-function Set-StudentMelody($Melody, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy, [double] $Range = 1, [type] $Curves = [StudentCurves]) {
+function Set-StudentMelody($Melody, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy, [double] $Range = 1, [type] $Curves = [StudentCurves], $Place = $null) {
     if (!$Contexts.From.Count) { return }
     $rows = $Melody.Kernel::Ask($Phones, $Contexts.From, $Contexts.To, $Contexts.Types)
+    # 20 counts the sentences since the paragraph began, and 10 is the mark before the phrase: the one that ended the sentence before.
+    if ($Place.Sentences -gt 0) { $wide = $Melody.Kernel::Width(); for ($at = 0; $at -lt $rows.Length; $at += $wide) { if ($rows[$at] -gt 0) { $rows[$at + 20] = [Math]::Min(4, $rows[$at + 20] + $Place.Sentences); if ($rows[$at + 10] -eq 6) { $rows[$at + 10] = $Place.Mark } } } }
     $semitones = $Melody.Kernel::Curve($Melody.Pitch.Quarters($rows, $Durations, $true), $Durations, $Pitch.Length)
     $level = $Melody.Kernel::Curve($Melody.Energy.Quarters($rows, $Durations, $false), $Durations, $Pitch.Length)
     $Curves::Sing($rows, $Melody.Kernel::Width(), $Durations, $semitones, $level, $Melody.Middle, $Range, $Pitch, $Energy)
@@ -7724,10 +7730,12 @@ function Open-KokorokuDecoder($System, [string] $Field) {
         [pscustomobject]@{ Kernel = $shared.Kernel; Parts = [float[][]]$shared.Parts.Clone(); Shape = $shared.Shape; Directions = $shared.Directions; Levels = $shared.Levels; Shares = $shared.Shares; Hold = [float[][]]::new(16); Work = [float[][]]::new(14); Desks = $null; Tiled = $shared.Tiled; Steady = $shared.Steady; Sounds = $shared.Sounds; Text = $shared.Text }
     } finally { [Threading.Monitor]::Exit($process) }
 }
+# Place is where the text stands in the talk: Sentences, how many of its paragraph came before, and Mark, what ended the last of them,
+# 3 a full stop, 4 an exclamation, 5 a question. With it nothing in the timing or the melody depends on how long the passage is.
 # Haste is for the first words after a silence: Threads spreads this one passage over that many, Shaped is called with the pitch
 # and the style as soon as they are settled, before the field, and Early with the field and how many of its ticks are made, first at
 # Lead ticks and again at the end. The result is the same without it.
-function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false, $Reading = $null, $Haste = $null) {
+function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false, $Reading = $null, $Haste = $null, $Place = $null) {
     $choose = $System.Composition; $watch = [Diagnostics.Stopwatch]::StartNew(); $lap = { param($n) $Clock[$n] += $watch.Elapsed.TotalMilliseconds; $watch.Restart() }
     $front = Open-KokorokuPronunciation $System $choose.Pronunciation; $package = Open-KokorokuPackage $System
     $kernel = Open-KokorokuKernel $System 'StudentProsody' 'StudentAcousticField'; $model = Use-KokorokuPart $System 'Model' { Open-StudentHeart $package }
@@ -7768,7 +7776,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
     $contexts = $null
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
-    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read; foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts; if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones $Place).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read; foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts; if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { $endings = if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively') { Use-KokorokuPart $System 'QuestionEndings' { [StudentQuestionEndings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'QuestionEndings'))) } }; if ($endings) { Set-StudentQuestionShapes $questions $endings $contexts $phones $Reading } else { Set-StudentQuestionEnds $questions $Reading }; Set-StudentTurnTime $questions $phones $durations }
     # What is leaned on is also held: 175 ms at least, and a question word 250.
     foreach ($lean in $turned) { if (!$contexts) { break }; $have = 0; $vowel = -1; for ($i = $contexts.From[$lean.Word]; $i -le $contexts.To[$lean.Word]; $i++) { $have += $durations[$i + 1]; if ($vowel -lt 0 -and 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($phones[$i]) -ge 0) { $vowel = $i } }; if ($vowel -ge 0 -and $have -lt $lean.Least) { $durations[$vowel + 1] += $lean.Least - $have } }
@@ -7783,7 +7791,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
         $ticks = [int]($curves.Length / 2); $pitch = [float[]]::new($ticks); $energy = [float[]]::new($ticks); [Array]::Copy($curves, 0, $pitch, 0, $ticks); [Array]::Copy($curves, $ticks, $energy, 0, $ticks)
     }
     if ($choose.Pitch -ceq 'Steady') { $pitch = $split.Kernel::Smooth($pitch) }
-    if ($choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts) { $ticksKernel = Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves'; Set-StudentMelody (Use-KokorokuPart $System 'OpenMelody' { Open-StudentMelody $System }) $contexts $phones $durations $pitch $energy $System.Manifest.Stages.Pitch[$choose.Pitch].Range $ticksKernel; Set-StudentDips (Use-KokorokuPart $System 'Dips' { Read-StudentDips ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'EnergyDips'))) }) $phones $durations $energy $ticksKernel }
+    if ($choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts) { $ticksKernel = Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves'; Set-StudentMelody (Use-KokorokuPart $System 'OpenMelody' { Open-StudentMelody $System }) $contexts $phones $durations $pitch $energy $System.Manifest.Stages.Pitch[$choose.Pitch].Range $ticksKernel $Place; Set-StudentDips (Use-KokorokuPart $System 'Dips' { Read-StudentDips ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'EnergyDips'))) }) $phones $durations $energy $ticksKernel }
     if ($spans) { Set-StudentReadingPitch $spans $durations $pitch 196.7 }
     if ($contexts -and $System.Manifest.Stages.Pitch[$choose.Pitch].Accents) { Set-StudentAccents (Use-KokorokuPart $System 'Leans' { [StudentLeans]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'WordLeans'))) }) $contexts $phones $durations $pitch $energy $Reading $System.Manifest.Stages.Pitch[$choose.Pitch].Accents $ticksKernel }
     if ($turned -and $contexts -and $choose.Pitch -cne 'Stock') { Set-StudentLeaned @($turned.Where({ ($contexts.Types[$_.Word] -band 64) -eq 0 })) $contexts $phones $durations $pitch $energy }
