@@ -895,19 +895,20 @@ try {
         # The workers open as the app starts, before any text: each opens the front end and speaks one short word it throws
         # away, so its first passage pays only for itself. The document's clock starts once all are ready.
         $ready = [Threading.CountdownEvent]::new($workers); $readyClock = [Diagnostics.Stopwatch]::StartNew()
+        $crewTurns = (Get-Command New-KokorokuCrew -ErrorAction Ignore) ? (New-KokorokuCrew $workers) : $null    # a package from before has none
         $crew = @(for ($i = 0; $i -lt $workers; $i++) {
         $worker = [powershell]::Create(); $workerSpace = [runspacefactory]::CreateRunspace($workerState); $workerSpace.Open(); $worker.Runspace = $workerSpace
         $null = $worker.AddScript({
-            param($Script, $Composition, $Jobs, $Scales, $Blank, $Tables, $Ready, $VoiceTags, $VoiceHeight)
+            param($Script, $Composition, $Jobs, $Scales, $Blank, $Tables, $Ready, $VoiceTags, $VoiceHeight, $Crew)
             $voices = @{}
             $ErrorActionPreference = 'Stop'
             try {
                 . $Script; $system = Open-Kokoroku $Script '' $Composition; if ($VoiceHeight) { $system.Manifest.VoicePacks.Height[$VoiceHeight.Split('=')[0]] = [double]$VoiceHeight.Split('=')[1] }; $kernel = Open-KokorokuKernel $system 'StudentProsody' 'StudentAcousticField'
                 # A package made before the decoder's kernel could lay out tiles is packed one number at a time. The bytes are the same.
                 $tiles = $kernel; $pack = 'PackHeart'; try { $small = Open-KokorokuKernel $system 'SmallDecoderKernel' 'StudentSmallDecoder'; if ($small.GetMethod('Tile')) { $tiles = $small; $pack = 'Tile' } } catch { }
-                if (Get-Command Start-KokorokuStages -ErrorAction Ignore) { Start-KokorokuStages $system } else { $null = Invoke-KokorokuStages $system 'Yes.' }; if ($Tables) { $null = Open-KokorokuGeneratorStyle $system $Tables }
+                if ($Crew) { Start-KokorokuStages $system 0 0 } else { $null = Invoke-KokorokuStages $system 'Yes.' }; $own = @{ Next = 1; Busy = $false }; if ($Tables) { $null = Open-KokorokuGeneratorStyle $system $Tables }
             } finally { $null = $Ready.Signal() }
-            foreach ($job in $Jobs.GetConsumingEnumerable()) {
+            $job = $null; while ($Crew ? ($job = Receive-KokorokuJob $system $Jobs $Crew $own) : $Jobs.TryTake([ref]$job, -1)) {
                 try {
                     # The thread's own time on a core (schedstat, ns), against the wall clock: waiting for a core shows as the gap.
                     $cpu0 = try { [long]([IO.File]::ReadAllText('/proc/thread-self/schedstat').Split(' ')[0]) } catch { -1L }
@@ -923,7 +924,7 @@ try {
                     try { $job.Core = [int](([IO.File]::ReadAllText('/proc/thread-self/stat') -replace '^.*\) ', '').Split(' ')[36]) } catch { $job.Core = -1 }
                 } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" } finally { $job.Done.Set() }
             }
-        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank).AddArgument($phoneTables).AddArgument($ready).AddArgument($kv.ContainsKey('VoiceTags')).AddArgument([string]$kv.VoiceHeight)
+        }).AddArgument($systemScript).AddArgument([string]$kv.Composition).AddArgument($jobs).AddArgument($heartScales).AddArgument($blank).AddArgument($phoneTables).AddArgument($ready).AddArgument($kv.ContainsKey('VoiceTags')).AddArgument([string]$kv.VoiceHeight).AddArgument($crewTurns)
         [pscustomobject]@{ Shell = $worker; Space = $workerSpace; Working = $worker.BeginInvoke() } })
         $prepare = { param($index, $slot) $job = [hashtable]::Synchronized(@{ Text = $passages[$index]; Index = $index; Input = $inputs[$slot]; Target = $inputs[$slot].Bytes; Done = [Threading.ManualResetEventSlim]::new(); Error = $null }); $jobs.Add($job); $job }
         $render = { param($job)

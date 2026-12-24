@@ -8498,11 +8498,31 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
 
 # Says a few sentences to nobody, so that the rules are compiled before the first words that count. Nothing in them is remembered:
 # what is said afterwards is the same as without. Between them they have a quotation, numbers, a question, stops of every kind and long runs.
-function Start-KokorokuStages($System) {
-    foreach ($line in 'Yes.', 'Well, she said, "Is it really 1984 already?" and he laughed.', 'He gave the red book to her, and she gave the blue one to him; that was all.',
+function Start-KokorokuStages($System, [int] $From = 0, [int] $To = 6) {
+    $lines = 'Yes.', 'Well, she said, "Is it really 1984 already?" and he laughed.', 'He gave the red book to her, and she gave the blue one to him; that was all.',
         'It was cold, and the wind had been blowing since morning, but nobody in the house seemed to mind it very much.', '"No!" cried Anna. "Leave me here, then, if you must go."',
-        'When they reached the bridge at half past ten, the water was so high that they had to turn back.') { $null = Invoke-KokorokuStages $System $line }
-    $null = Invoke-KokorokuStages $System 'It was cold, and the wind had been blowing since morning.' @{} $null $false $null @{ Threads = 2; Lead = 96; Shaped = { }; Early = { } }
+        'When they reached the bridge at half past ten, the water was so high that they had to turn back.'
+    for ($i = $From; $i -le $To; $i++) {
+        if ($i -lt 6) { $null = Invoke-KokorokuStages $System $lines[$i] }
+        else { $null = Invoke-KokorokuStages $System 'It was cold, and the wind had been blowing since morning.' @{} $null $false $null @{ Threads = 2; Lead = 96; Shaped = { }; Early = { } } }
+    }
+}
+
+# What workers that read from one queue share: a turn to warm up, for all but one of them, so that one is always free for text, and how many are at rest.
+function New-KokorokuCrew([int] $Workers) { @{ Turn = [Threading.SemaphoreSlim]::new([Math]::Max(1, $Workers - 1)); Rest = [Threading.SemaphoreSlim]::new($Workers); Workers = $Workers } }
+
+# The next job for a worker that has said Start-KokorokuStages' first line, or nothing once the queue has ended. While no worker has text it says
+# the other lines, one at a time, so text that comes meanwhile goes to the worker that is free. Own is the worker's: @{ Next = 1; Busy = $false }.
+function Receive-KokorokuJob($System, $Jobs, $Crew, $Own) {
+    if ($Own.Busy) { $Own.Busy = $false; $null = $Crew.Rest.Release() }
+    $job = $null; $found = $false
+    while (!$found -and $Own.Next -le 6 -and !$Jobs.IsCompleted) {
+        $found = $Jobs.TryTake([ref]$job, 0); if ($found) { break }
+        if ($Crew.Rest.CurrentCount -eq $Crew.Workers -and $Crew.Turn.Wait(0)) { try { Start-KokorokuStages $System $Own.Next $Own.Next; $Own.Next++ } finally { $null = $Crew.Turn.Release() } }
+        else { $found = $Jobs.TryTake([ref]$job, 5) }
+    }
+    if (!$found) { $found = $Jobs.TryTake([ref]$job, -1) }
+    if ($found) { $Crew.Rest.Wait(); $Own.Busy = $true; $job }
 }
 
 # Text to speech with everything that was decided on the way. Without Sound it stops before the generator.
