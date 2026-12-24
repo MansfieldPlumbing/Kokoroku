@@ -5,8 +5,9 @@
 # This is one synchronous proof job, before persistent dspqueue/DMA integration.
 # Method 2: config {tiles}, input native croutons, six W8 tensors, six 8192-byte
 # parameter records; output telemetry + aligned five-buffer workspace + six coefficients.
+# -WrapperOnly: only what stands before the job, for a generator that brings its own.
 function New-KokoroResBlockRunSteps {
- param([ValidateRange(2,1048576)][int]$Frames=7801,[ValidateSet(3,7,11)][int]$Kernel=3,[switch]$ProfileBreakdown,[switch]$BypassAdaInCoefficients,[switch]$BypassStatisticsAndCoefficients,[switch]$BypassHmxCompute,[string[]]$PowerVotes,[ValidateSet('PerVote','Shared')][string]$PowerContext='PerVote')
+ param([ValidateRange(2,1048576)][int]$Frames=7801,[ValidateSet(3,7,11)][int]$Kernel=3,[switch]$WrapperOnly,[switch]$ProfileBreakdown,[switch]$BypassAdaInCoefficients,[switch]$BypassStatisticsAndCoefficients,[switch]$BypassHmxCompute,[string[]]$PowerVotes,[ValidateSet('PerVote','Shared')][string]$PowerContext='PerVote')
  foreach($file in '../kernels/Kokoro.HmxConv.ps1','Kokoro.HmxConvRun.ps1','../kernels/Kokoro.AdaInStatistics.ps1','../kernels/Kokoro.AdaInInteger.ps1','../kernels/Kokoro.SnakeInteger.ps1','../kernels/Kokoro.ResidualInteger.ps1') { . (Join-Path $PSScriptRoot $file) }
  $tiles=[int][math]::Ceiling($Frames/32); $bytes=$tiles*8192
  $outputBytes=192+5*$bytes+6144
@@ -153,7 +154,9 @@ function New-KokoroResBlockRunSteps {
   if($step.Op -eq 'imm' -and $step.d -eq 1 -and $step.i -eq 8) {$step.i=$tiles}
   $s.Add($step)
  }
- $s.Add(@{Op='label';Name='connected_job'});$s.Add(@{Op='allocframe';Bytes=$(if($ProfileBreakdown){32}else{8})}); & $job; $s.Add(@{Op='dealloc-return'})
+ $s.Add(@{Op='label';Name='connected_job'})
+ if(-not $WrapperOnly){
+ $s.Add(@{Op='allocframe';Bytes=$(if($ProfileBreakdown){32}else{8})}); & $job; $s.Add(@{Op='dealloc-return'})
  foreach($pair in @(
   @('body_stats',@(New-KokoroAdaInStatisticsSteps)),@('body_coeff',@(New-KokoroAdaInIntegerCoefficientsSteps)),
   @('body_affine',@(New-KokoroAdaInIntegerAffineSteps)),@('body_snake',@(New-KokoroSnakeIntegerSteps)),@('body_residual',@(New-KokoroResidualIntegerSteps)),
@@ -162,9 +165,10 @@ function New-KokoroResBlockRunSteps {
   @('body_conv5',@(New-KokoroHmxConvSteps -Kernel $Kernel -Dilation 5 -LabelPrefix 'connected_c5')))) {
   $s.Add(@{Op='label';Name=$pair[0]});foreach($step in $pair[1]) {$s.Add($step)}
  }
+ }
  # Resolve internal PC-relative calls using already-validated add(pc), lo/hi, add, callr.
  $labels=@{};$pcs=[Collections.Generic.Dictionary[object,long]]::new();$pc=0L;$isa=Get-InstructionSet
- foreach($step in $s) {if($step.Op -eq 'label'){$labels[$step.Name]=$pc};$pcs[$step]=$pc;$pc+=& $isa.Length $step}
+ foreach($step in $s) {if($step.Op -eq 'label'){$labels[$step.Name]=$pc};$pcs[$step]=$pc;$pc+=$isa.Bytes[$step.Op]}
  foreach($c in $localCalls) {$delta=[long]([uint32]($labels[$c.label]-$pcs[$c.pc]));$c.low.i=$delta -band 65535;$c.high.i=$delta -shr 16}
  [pscustomobject]@{Steps=$s.ToArray();Layout=[ordered]@{Frames=$Frames;Tiles=$tiles;InputBytes=$bytes;Kernel=$Kernel;WeightBytes=(6*$weightBytes);ParameterBytes=49152;OutputBytes=$outputBytes;WorkspaceBytes=$bytes;VtcmBytes=$base.Layout.VtcmBytes}}
 }

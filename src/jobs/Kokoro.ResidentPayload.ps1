@@ -63,7 +63,7 @@ function Add-KokoroResidentPayloadEntry {
     $s.Add(@{Op='label';Name='resident_return'}); $s.Add(@{Op='dealloc-return'})
     $s.Add(@{Op='label';Name='original_payload_entry'})
     $pc=0L; $callOffset=0L; $isa=Get-InstructionSet
-    foreach($step in $s) { if([object]::ReferenceEquals($step,$callPc)){$callOffset=$pc}; $pc+=& $isa.Length $step }
+    foreach($step in $s) { if([object]::ReferenceEquals($step,$callPc)){$callOffset=$pc}; $pc+=$isa.Bytes[$step.Op] }
     $delta=$pc-$callOffset; $callLo.i=$delta -band 65535; $callHi.i=$delta -shr 16
     foreach($step in $Steps){$s.Add($step)}
     $s.ToArray()

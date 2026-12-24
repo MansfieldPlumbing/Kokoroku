@@ -10,14 +10,14 @@ This page names the current way to do each job. If a file, a result or your memo
 |---|---|
 | Text to speech, front end | `Kokoroku.ps1`. Its default composition is `Preferred`. `Kokoroku.psd1` lists every stage, resource and digest. |
 | Voices | `Kokoroku.psd1` `Voices`. Heart is the default. A new voice needs Scott's ear. |
-| Generator | The live generator: one call from start to stop, any length. `tools/Export-LiveGenerator.ps1`, then `tools/Set-LiveRun.ps1`. The build checks that the state it keeps between spans misses nothing. `tools/New-LivePackage.ps1` puts all it runs with into one folder. |
+| Generator | The live generator: one call from start to stop, any length. `tools/Export-LiveGenerator.ps1`, then `tools/Set-LiveRun.ps1`. The build checks that the state it keeps between spans misses nothing. `tools/New-LivePackage.ps1` puts all it runs with into one folder. To try a change to a kernel, `-KernelsOnly` with the last build's `-Work`: about 14 s instead of a minute. |
 | Feeding it | `src/runspace/Kokoro.LiveSession.ps1` and `Kokoro.LiveInput.ps1`. |
 | Voice levels | One steady set per voice, in `student/voice-levels`. This is the default everywhere. `FollowPitch` (a session setting, and `-FollowPitch` on the live phone run) makes them follow the running pitch instead. Never one set for each passage or cut of the text. |
 | Phone run | `tools/Invoke-GeneratorTailProbe.ps1 -Live -Composition Preferred -Silent`. |
 | Build the pair | `./Restore-KokorokuAssets.ps1`, then `./Build-Kokoroku.ps1 -OutputDirectory <folder>`. |
 | Tests | `./Test-Kokoroku.ps1 -Package <folder>`. For the live files, `tools/Test-LiveInput.ps1` and every part of `tools/Test-LiveSession.ps1`, each with and without `-FollowPitch`. |
 | Repository checks | `./Invoke-KokoroDevelopment.ps1`, whose default is `Verify`. |
-| DSP emitter | `Invoke-HexagonDevelopment.ps1`, with the jobs in `src/jobs` and the kernels in `src/kernels`. |
+| DSP emitter | PSC's `Hexagon` faculty, loaded by `src/hexagon/Kokoro.Psc.ps1`: instructions, packets, merging, the state check and the library writer. `Invoke-HexagonDevelopment.ps1` hands it the jobs in `src/jobs` and the kernels in `src/kernels`. Always today's PSC, never a pinned one. |
 
 ## Defaults that are still old
 
@@ -56,7 +56,7 @@ A script that a page or comment names and you can't find was removed on purpose.
 - Judge a candidate on text Scott can choose, end to end, with a pair built from the current `Kokoroku.ps1`. Check its PCM against the control's before timing counts.
 - `tools/Invoke-GeneratorTailProbe.ps1` plays its PCM unless given `-Silent`. Pass `-Silent`, and `-ExpectedPcmSHA256` for anything that may change output, so wrong audio never reaches the speaker.
 - Do not promote a candidate to the default without Scott. Bank every gain that stacks.
-- The packer, scheduler and emitter are shared infrastructure, meant for other models on Hexagon. Fix them there, not in one kernel.
+- The packer, scheduler and emitter are shared infrastructure, meant for other models on Hexagon. They are in PSC now: fix them there, not in one kernel, and keep speech out of PSC.
 - A vector load or store also occupies one of the four HVX units. The 208x generator has 180 packets that break this; restore an independent assembler check (the pinned `hexagon-llvm-mc`) before a release.
 - The October lighthouse recording is retired. Do not test against it or play it.
 

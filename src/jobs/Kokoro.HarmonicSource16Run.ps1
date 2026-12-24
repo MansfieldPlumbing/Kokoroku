@@ -253,7 +253,7 @@ function New-KokoroHarmonicSource16RunSteps {
     $s.Add(@{Op='dealloc-return'})
     foreach($pair in (Get-KokoroHarmonicSource16Bodies -PlaneStride $layout.Stft.PlaneStride -SeededNoise:$SeededNoise)){$s.Add(@{Op='label';Name=$pair[0]});foreach($step in $pair[1]){$s.Add($step)}}
     $labels=@{};$pcs=[Collections.Generic.Dictionary[object,long]]::new();$pc=0L;$isa=Get-InstructionSet
-    foreach($step in $s){if($step.Op -eq 'label'){if($labels.ContainsKey($step.Name)){throw "Duplicate label $($step.Name)"};$labels[$step.Name]=$pc};$pcs[$step]=$pc;$pc+=& $isa.Length $step}
+    foreach($step in $s){if($step.Op -eq 'label'){if($labels.ContainsKey($step.Name)){throw "Duplicate label $($step.Name)"};$labels[$step.Name]=$pc};$pcs[$step]=$pc;$pc+=$isa.Bytes[$step.Op]}
     foreach($c in $calls){$delta=[long]([uint32](($labels[$c.label]-$pcs[$c.pc]) -band 0xffffffffL));$c.low.i=$delta -band 65535;$c.high.i=$delta -shr 16}
     [pscustomobject]@{Steps=$s.ToArray();Layout=[ordered]@{Frames=$Frames;Tiles=$layout.Tiles;InputBytes=$layout.InputBytes;WeightBytes=$layout.WeightBytes;ParameterBytes=$layout.ParameterBytes;OutputBytes=$layout.OutputBytes;VtcmBytes=$layout.VtcmBytes;Samples=1;PcmOffset=256;HarOffset=$layout.HarOffset;SignalOutOffset=$layout.SignalOutOffset;BatchTiles=$BatchTiles;Regions=$layout.Regions}}
 }
