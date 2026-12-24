@@ -254,7 +254,7 @@
         WordFrames = @{ Pack = $true; In = 'Repository'; File = 'student/word-frames.txt'; Kind = 'Relationship'; SHA256 = 'FB02A8DF10003494D738C0E56E6FE12AD892CEA76487BE90D39CB4F486759078'
             Source = 'The words that stand around bow and lead, by their sound'
             Producer = 'Written by hand, see student/WordParts.md' }
-        WordCorrections = @{ Pack = $true; In = 'Repository'; File = 'student/word-corrections.csv'; Kind = 'Relationship'; SHA256 = 'E924CBC52381A9FB4297E062C5D6B428EB4E96F9D139C1B6E55CBAB1500F0DF8'
+        WordCorrections = @{ Pack = $true; In = 'Repository'; File = 'student/word-corrections.csv'; Kind = 'Relationship'; SHA256 = '8BEBEB3FEC141FBE1470030A1C2ACAEB2D6C36345DB5BF5E157D1A24BD601BB5'
             About = 'Words the front end said wrong, with the reading the stock Kokoro dictionary gives and Wiktionary confirms'
             Producer = 'student/Learning.md' }
         ReadingRules = @{ Pack = $true; In = 'Repository'; File = 'student/reading-rules.txt'; Kind = 'Relationship'; SHA256 = '521A5841CD12D47D01E4CE51EFD4EFA4705570B77BBA64B8176AEB7F82B5AD50'
