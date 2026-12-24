@@ -5622,6 +5622,8 @@ function Set-StudentLeaned($Turned, $Contexts, [string] $Phones, [int[]] $Durati
     Arrives = 512; Known = 1024; Hoped = 2048; Forbidden = 4096; Disbelieved = 8192
     Loss = 16384; Wrong = 32768; Glad = 65536; Odd = 131072
 }
+enum StudentClue { Whom; Told; Doer; Denied; Doubtful }
+class StudentReason { [int] $Word; [StudentClue] $Clue; [double] $Share }
 class StudentRelation {
     [int] $Word
     [StudentDoing] $Kind
@@ -5643,7 +5645,7 @@ class StudentRelation {
     More = 33554432; How = 67108864; Acts = 134217728
 }
 # What an event is to the one it happens to, as bits. If is what takes the certainty out of it.
-[Flags()] enum StudentBearing { Loss = 1; Harm = 2; Wrong = 4; Good = 8; Help = 16; Ill = 32; Well = 64; Near = 128; Daily = 256; News = 512; If = 1024; None = 2048; Pairs = 4096 }
+[Flags()] enum StudentBearing { Loss = 1; Harm = 2; Wrong = 4; Good = 8; Help = 16; Ill = 32; Well = 64; Near = 128; Daily = 256; News = 512; If = 1024; None = 2048; Pairs = 4096; Takes = 8192; Own = 16384 }
 # What is written between two words, as bits. Lone is a comma and nothing else.
 [Flags()] enum StudentMarkIs { Any = 1; Comma = 2; Lone = 4; Dash = 8; Opens = 16; Closes = 32; Stop = 64; Asks = 128; Cries = 256; Speech = 512; Unspeech = 1024; Turns = 2048 }
 # Something said that asks for something later: a question for its answer, not this for but that. Holds says whether the melody stays open until it
@@ -5704,11 +5706,11 @@ class StudentWordIds {
     [StudentBearings] $Table
     # Its shape beside a verb: 1 is, 2 my, 3 their, 4 the, 5 me, 6 you, 7 them, 8 the dog's, 9 who or to, 0 none of these.
     [System.Collections.Generic.List[int]] $Shapes = [System.Collections.Generic.List[int]]::new()
-    static [string[]] $ShapeWords = @('is are was were been being am be got get gets', 'my our', 'his her their your its', 'the a an this that these those some old little poor', 'i me we us', 'you', 'he him she they them', '', 'who which whoever to of and or it there what')
+    static [string[]] $ShapeWords = @('is are was were been being am be got get gets', 'my our', 'his her their your its', 'the a an this that these those some old little poor', 'i me we us', 'you', 'he him she they them', '', 'who which whoever to of and or it there what', 'in at from with on near by beside', 'if unless whether suppose imagine', 'very so really truly quite too terribly badly')
     static [System.Collections.Generic.Dictionary[string, int]] $ShapeOf
     [int] Shape([int] $id) { return $this.Shapes[$id] }
     hidden [int] ShapeFor([string] $w) {
-        if (![StudentWordIds]::ShapeOf) { $of = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal); for ([int] $k = 0; $k -lt 9; $k++) { foreach ($x in [StudentWordIds]::ShapeWords[$k].Split([char]32)) { if ($x) { $of[$x] = $k + 1 } } }; [StudentWordIds]::ShapeOf = $of }
+        if (![StudentWordIds]::ShapeOf) { $of = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal); for ([int] $k = 0; $k -lt 12; $k++) { foreach ($x in [StudentWordIds]::ShapeWords[$k].Split([char]32)) { if ($x) { $of[$x] = $k + 1 } } }; [StudentWordIds]::ShapeOf = $of }
         [int] $is = 0; if ([StudentWordIds]::ShapeOf.TryGetValue($w, [ref]$is)) { return $is }; if ($w.EndsWith("'s", [System.StringComparison]::Ordinal)) { return 8 }; return 0
     }
     StudentWordIds([StudentTurns] $turns) {
@@ -5744,6 +5746,7 @@ class StudentRelations {
     [int] $Voice                             # whose voice is on: 0 the narrator, 1 someone who is quoted
     [int[]] $Voices = [int[]]@()             # the same for each word of the last stretch
     [bool[]] $Calls = [bool[]]@()            # a short call to someone that ends here, before the narrator goes on
+    [System.Collections.Generic.List[StudentReason]] $Because   # why an event counts for what it does, if someone made the list
     [double] $Level                          # the middle of the narrator's own pitch, carried from one stretch to the next
     # The words of this stretch.
     [int[]] $WordId; [int[]] $RootId; [int[]] $Bits; [int[]] $Between
@@ -5810,34 +5813,50 @@ class StudentRelations {
         return -1
     }
     # What happens, to whom, and whose that is. My dog died is a loss of the one who says it, my dog lied a wrong done to them. My dog barked is
-    # nothing, unless it is told as news, and then it is odd. How much it counts for falls with how far it is from who speaks. What is only asked,
-    # supposed, hoped or denied has not happened, and a sentence that does not say who it happens to is said as before.
+    # nothing, unless it is told as news, and then it is odd. Every clue in the sentence has its share: whom it happens to and how close they are,
+    # how it is told, who did it, and what makes it doubtful. The shares are multiplied, which is to add up their logarithms, as the activation of a
+    # construction does (Blache and others, arXiv 2412.07419). So no clue decides alone, and what does not come to 0.3 is said as before.
+    # The shares were set by hand. Because keeps them for whoever wants to know why.
+    hidden [double] Weigh([int] $word, [StudentClue] $clue, [double] $share) { if ($null -ne $this.Because) { $c = [StudentReason]::new(); $c.Word = $word; $c.Clue = $clue; $c.Share = $share; $this.Because.Add($c) }; return $share }
+    # The one a verb at v is about: back over what helps it, over a phrase set off by commas, and from in Ohio to my sister. -1 if nobody is named.
+    hidden [int] Head([int] $a, [int] $v) {
+        [int] $h = $v - 1; $marks = $this.Between
+        while ($h -ge $a -and !($marks[$h + 1] -band 1) -and (($this.Bits[$h] -band 71303364) -or $this.Ids.Shape($this.WordId[$h]) -in 1, 12)) { $h-- }; if ($h -lt $a) { return -1 }
+        if ($marks[$h + 1] -band 1) {
+            if (!($marks[$h + 1] -band 2)) { return -1 }; [int] $k = $h; while ($k -gt $a -and !($marks[$k] -band 1)) { $k-- }
+            if ($k -le $a -or !($marks[$k] -band 2) -or $this.Ids.Shape($this.WordId[$k]) -notin 9, 2, 3, 4) { return -1 }; $h = $k - 1
+        }
+        for ([int] $k = $h - 1; $k -gt $a -and $k -ge $h - 3 -and !($marks[$k + 1] -band 1); $k--) { [int] $s = $this.Ids.Shape($this.WordId[$k]); if ($s -eq 10) { if (!($marks[$k] -band 1) -and ($this.Bits[$k - 1] -band 1)) { return $k - 1 }; break }; if ($s -eq 1) { break } }
+        return $h
+    }
     hidden [void] Feel([int] $a, [int] $b, [bool] $asks) {
         if ($asks) { return }; $id = $this.WordId; $is = $this.Bits; $marks = $this.Between; $bears = $this.Ids.Bears; $under = $this.Ids.Under; [int] $any = 0
         for ([int] $i = $a; $i -lt $b; $i++) { $any = $any -bor $bears[$id[$i]] }; if (!($any -band 4479)) { return }
-        [int] $news = -1; [double] $best = 0.3; [int] $what = 0; [int] $at = -1; [int] $begin = $a
+        [int] $news = -1; [double] $best = 0.3; [int] $what = 0; [int] $at = -1; [int] $begin = $a; [bool] $doubt = $false
+        # A sentence that opens with if is doubtful to its end.
+        [double] $whole = ($bears[$id[$a]] -band 1024) -and $this.Ids.Shape($id[$a]) -eq 11 ? 0.2 : 1.0
         for ([int] $v = $a; $v -lt $b; $v++) {
+            if ($v -gt $a -and (($is[$v] -band 768) -or ($marks[$v] -band 1))) { $doubt = $false }
             [int] $bear = $bears[$id[$v]]; if (!$bear) { continue }; [int] $pair = 0; [int] $end = $v + 1
             if (($bear -band 4096) -and $end -lt $b -and !($marks[$end] -band 1) -and $under[$id[$v]] -and $under[$id[$end]] -and $this.Ids.Table.Pairs.TryGetValue($under[$id[$v]] * 1024 + $under[$id[$end]], [ref]$pair)) { if ($pair -band 2048) { continue }; $bear = $pair; $end++ }
-            if ($bear -band 1024) { return }; if ($bear -band 512) { if ($news -lt 0) { $news = $v }; continue }; if (!($bear -band 383)) { continue }
-            # Who does it: back over what helps the verb.
-            [int] $h = $v - 1; [bool] $be = $false; [bool] $off = $false
-            while ($h -ge $a -and !($marks[$h + 1] -band 1) -and ($is[$h] -band (4 -bor 64 -bor 128 -bor 67108864 -bor 4194304))) { $t = $this.Ids.Shape($id[$h]); if ($t -eq 1) { $be = $true }; if (($is[$h] -band (64 -bor 4194304))) { $off = $true }; $h-- }
-            if ($off -or $h -lt $a -or ($marks[$h + 1] -band 1) -or $this.Ids.Shape($id[$h]) -eq 9) { continue }
-            if ($this.Ids.Shape($id[$h]) -eq 8) { $be = $true }   # the dog's dead
+            if ($bear -band 1024) { $doubt = $true; continue }; if ($bear -band 512) { if ($news -lt 0) { $news = $v }; continue }; if (!($bear -band 383)) { continue }
+            [int] $h = $this.Head($a, $v); if ($h -lt 0 -or ($this.Ids.Shape($id[$h]) -eq 9 -and !($is[$h] -band 512))) { continue }; [bool] $be = $this.Ids.Shape($id[$h]) -eq 8; [bool] $off = $false   # the dog's dead
+            for ([int] $k = $v - 1; $k -gt $h -and !($marks[$k + 1] -band 1); $k--) { if ($this.Ids.Shape($id[$k]) -eq 1) { $be = $true }; if ($is[$k] -band 4194368) { $off = $true } }
             if (($bear -band 96) -and !($bear -band 31) -and !$be) { continue }
-            [double] $doer = $this.Close($a, $h); [double] $done = -1; [int] $o = $end
+            [double] $doer = $this.Close($a, $h); [double] $done = -1; [int] $o = $end; [int] $who = $this.Ids.Shape($id[$h])
             if ($o -lt $b -and !($marks[$o] -band 1)) { [int] $to = $o; while ($to + 1 -lt $b -and $to -lt $o + 3 -and !($marks[$to + 1] -band 1) -and $this.Ids.Shape($id[$to]) -ge 2 -and $this.Ids.Shape($id[$to]) -le 4) { $to++ }; if (($is[$to] -band 1) -or $this.Ids.Shape($id[$to]) -in 5, 6, 7) { $done = $this.Close($o, $to) } }
-            [int] $kind = 0; [double] $much = 0
-            if ($bear -band 256) { if ($news -ge 0 -and $news -lt $h -and $end -eq $b -and $doer -ge 0.35) { $kind = 131072; $much = [Math]::Max(0.5, $doer) } }
-            elseif ($be -and ($bear -band 38)) { $kind = $bear -band 4 ? 32768 : 16384; $much = $doer }
-            elseif (($bear -band 3) -eq 3) { $kind = 16384; $much = $done }
-            elseif ($bear -band 33) { if ($bear -band 1) { $kind = 16384; $much = $done -gt $doer ? $done : $doer; if ($done -ge 0) { if ($done -lt 0.9) { $much = $doer -ge 0.9 ? 0.4 : 0 } } elseif ($doer -eq 0.5) { $much = 0.35 } } }
-            elseif ($bear -band 4) { $kind = 32768; $much = [Math]::Max($doer, $done); if ($this.Ids.Shape($id[$h]) -eq 5) { $much = 0 } }
-            elseif ($bear -band 2) { if ($done -ge 0 -and $this.Ids.Shape($id[$h]) -ne 5) { $kind = 32768; $much = $done } }
-            else { $kind = 65536; $much = [Math]::Max($doer, $done) }
-            if ($news -ge 0 -and $much -gt 0) { $much = [Math]::Min(1.0, $much + 0.15) }
-            if ($kind -and $much -gt $best) { $best = $much; $what = $kind; $at = $v; $begin = $h }
+            # What kind of event it is, by what the verb can take, and whom it falls on.
+            [int] $kind = 65536; [double] $falls = [Math]::Max($doer, $done); [double] $told = $news -ge 0 -and $news -lt $v ? 1.2 : 1.0; [double] $by = 1.0
+            if ($bear -band 256) { $kind = 131072; $falls = $doer; $told = $news -ge 0 -and $news -lt $h -and $end -eq $b ? 1.4 : 0.1 }
+            elseif ($be -and ($bear -band 38)) { $kind = $bear -band 4 ? 32768 : 16384; $falls = $doer }
+            elseif (($bear -band 3) -eq 3) { $kind = 16384; $falls = $done }
+            elseif ($bear -band 33) { $kind = 16384; if ($done -lt 0 -or !($bear -band 8192)) { $falls = $doer; if ($doer -eq 0.5) { $by = 0.7 } } else { $falls = $done; if ($done -lt 0.9) { $by = $doer -ge 0.9 ? 0.8 : 0.5 } } }
+            elseif ($bear -band 4) { $kind = 32768; if ($who -eq 5) { $by = 0.1 } }
+            elseif ($bear -band 2) { $kind = 32768; $falls = $done; if ($who -eq 5) { $by = 0.1 } }
+            if ($falls -le 0) { continue }
+            [double] $much = $this.Weigh($v, [StudentClue]::Whom, $falls); $much *= $this.Weigh($v, [StudentClue]::Told, $told); $much *= $this.Weigh($v, [StudentClue]::Doer, $by)
+            if ($off) { $much *= $this.Weigh($v, [StudentClue]::Denied, 0.1) }; if ($doubt) { $much *= $this.Weigh($v, [StudentClue]::Doubtful, 0.2) } elseif ($whole -lt 1.0) { $much *= $this.Weigh($v, [StudentClue]::Doubtful, $whole) }
+            $much = [Math]::Min(1.0, $much); if ($much -gt $best) { $best = $much; $what = $kind; $at = $v; $begin = $h }
         }
         if (!$what) { return }
         # It colors the clause it is in, and the words that announce it.
@@ -5852,9 +5871,10 @@ class StudentRelations {
     # How close the one named at i is to who speaks: 1 for me and mine who is near to me, less for a thing of mine, for someone else's, for anyone.
     hidden [double] Close([int] $a, [int] $i) {
         $all = $this.Ids; [int] $w = $this.WordId[$i]; [int] $shape = $all.Shape($w); if ($shape -eq 5) { return 1.0 }; if ($shape -eq 6) { return 0.2 }; if ($shape -eq 7) { return 0.45 }
-        [bool] $near = ($all.Bears[$w] -band 128) -ne 0
-        for ([int] $k = $i - 1; $k -ge $a -and $k -ge $i - 3 -and !($this.Between[$k + 1] -band 1); $k--) { [int] $s = $all.Shape($this.WordId[$k]); if ($s -eq 2) { return $near ? 1.0 : 0.5 }; if ($s -eq 3 -or $s -eq 8) { return $near ? 0.45 : 0.25 }; if (!($this.Bits[$k] -band 1)) { break } }
-        return $near ? 0.35 : 0.2
+        [bool] $near = ($all.Bears[$w] -band 128) -ne 0; [bool] $told = $false
+        for ([int] $k = $i - 1; $k -ge $a -and $k -ge $i - 3 -and !($this.Between[$k + 1] -band 1); $k--) { [int] $s = $all.Shape($this.WordId[$k]); if ($s -eq 2) { return $near ? 1.0 : 0.5 }; if ($s -eq 3 -or $s -eq 8) { return $near ? 0.45 : 0.25 }; if ($s -eq 4) { $told = $true } elseif (!($this.Bits[$k] -band 1)) { break } }
+        if (!$told -and ($all.Bears[$w] -band 16384)) { return 1.0 }   # Dad died
+        return $near ? ($told ? 0.28 : 0.35) : 0.2
     }
     hidden [void] Sentence([int] $a, [int] $b) {
         $id = $this.WordId; $root = $this.RootId; $is = $this.Bits; $marks = $this.Between; [bool] $asks = ($marks[$b] -band 128) -ne 0; [int] $now = $this.Place + $a
