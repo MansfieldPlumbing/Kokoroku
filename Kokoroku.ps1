@@ -7310,8 +7310,11 @@ function Set-StudentAmazedVoice($Amazed, $Contexts, [string] $Phones, [int[]] $D
     foreach ($m in $Amazed) {
         $q = $m.Question; $ask = Get-StudentStressed $Phones $Contexts $m.Ask; $by = Get-StudentStressed $Phones $Contexts $m.By; $v = Get-StudentStressed $Phones $Contexts $m.Last; $before = Get-StudentStressed $Phones $Contexts ($m.Last - 1); if ($ask -lt 0 -or $by -lt 0 -or $v -lt 0 -or $before -lt 0) { continue }
         $last = [Math]::Max($v, $Phones.LastIndexOfAny([char[]]'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ', $q.To)); $stop = [Math]::Min($Pitch.Length, (Get-StudentQuestionStop $Phones $starts $Energy $last $q.To)); $begin = $starts[$ask]
-        # Why, what on earth: why is on the way to what, and lower. The tables lift it nine semitones, as if it were the question.
-        if ($m.Ask -gt 0 -and $m.Ask -eq $q.Open + 1) { $lead = Get-StudentStressed $Phones $Contexts $q.Open; if ($lead -ge 0) { for ($t = $starts[$Contexts.From[$q.Open]]; $t -lt $begin; $t++) { if ($Pitch[$t] -ge 40) { $Pitch[$t] = 196.7 * [Math]::Pow(2.0, (1.5 + 2.0 * ($t - $starts[$Contexts.From[$q.Open]]) / [double][Math]::Max(1, $begin - $starts[$Contexts.From[$q.Open]])) / 12.0) } } } }
+        # Why before it is asked in itself: from above, down, and up again at its end. Startled, it only comes down. The tables hold it nine semitones up.
+        if ($m.Ask -gt 0 -and $m.Ask -eq $q.Open + 1) {
+            $first = $starts[$Contexts.From[$q.Open]]; $over = $starts[$Contexts.To[$q.Open] + 1]; $way = $env:KOKOROKU_WHY -ceq 'Startled' ? @(6.5, 6.0, 3.5, 1.0) : @(4.0, 2.5, 3.0, 6.0)
+            for ($t = $first; $t -lt $begin; $t++) { if ($Pitch[$t] -lt 40) { continue }; $y = [Math]::Min(2.999, 3.0 * ($t - $first) / [double][Math]::Max(1, $over - $first)); $k = [int][Math]::Floor($y); $Pitch[$t] = 196.7 * [Math]::Pow(2.0, ($way[$k] + ($way[$k + 1] - $way[$k]) * ($y - $k)) / 12.0) }
+        }
         # Readers do not jump on earth: beside what it is level or a little higher (LibriTTS-R, three of them). The end that falls is Scott's pick by ear, 2026-12-24.
         #          asks, sworn by, after it, middle, word before, on the last, its middle, its end
         $high = @(3.5, 4.5, 1.0, -1.5, -0.5, 1.5, -2.5, -7.0)
@@ -7322,16 +7325,21 @@ function Set-StudentAmazedVoice($Amazed, $Contexts, [string] $Phones, [int[]] $D
         }
     }
 }
-# Why, what on earth: a word that only opens a sentence runs straight on into it. The rest after it is 0 ms for the middle reader and at most 50 for three in
-# four, after well 110 (LibriTTS-R, 10 to 53 of each by up to 28 readers). The tables rest there as at any comma, a quarter of a second.
+# Why, what on earth: a word that only opens a sentence nearly runs on into it. Readers rest 0 ms after it in the middle (LibriTTS-R, 10 to 53 of each by up to
+# 28 readers), but with nothing there the two run into each other and it sounds cut off (Scott, 2026-12-24), so about an eighth of a second is left.
+# Why is asked, with a beat after it.
 function Set-StudentLeadIn($Contexts, [string] $Phones, [int[]] $Durations) {
     for ($w = 0; $w + 1 -lt $Contexts.Words.Count; $w++) {
-        $said = $Contexts.Words[$w].ToLowerInvariant(); if ($said -cnotin 'why', 'well', 'oh', 'now', 'yes', 'no') { continue }; $most = $said -ceq 'well' ? 3 : 1
+        $said = $Contexts.Words[$w].ToLowerInvariant(); if ($said -cnotin 'why', 'well', 'oh', 'now', 'yes', 'no') { continue }; $most = $said -cne 'why' ? 3 : $env:KOKOROKU_WHY -ceq 'Startled' ? 5 : 8
         if ($w -and $Phones.IndexOfAny([char[]]'.?!;:“"', $Contexts.To[$w - 1] + 1, $Contexts.From[$w] - $Contexts.To[$w - 1] - 1) -lt 0) { continue }; $comma = $false; $other = $false
         for ($i = $Contexts.To[$w] + 1; $i -lt $Contexts.From[$w + 1]; $i++) { if ($Phones[$i] -ceq [char]44) { $comma = $true } elseif ($Phones[$i] -cne [char]32) { $other = $true } }; if (!$comma -or $other) { continue }
-        if ($said -ceq 'why') { $long = 0; for ($i = $Contexts.From[$w]; $i -le $Contexts.To[$w]; $i++) { $long += $Durations[$i + 1] }; $v = Get-StudentStressed $Phones $Contexts $w; if ($v -ge 0) { $Durations[$v + 1] -= [Math]::Max(0, [Math]::Min(3, $long - 11)) } }   # 260 ms
-        for ($i = $Contexts.To[$w] + 1; $i -lt $Contexts.From[$w + 1]; $i++) { if ($Phones[$i] -ceq [char]44) { $Durations[$i + 1] = [Math]::Min($Durations[$i + 1], $most) } elseif ($Phones[$i] -ceq [char]32) { $Durations[$i + 1] = [Math]::Min($Durations[$i + 1], 1) } }
+        if ($said -ceq 'why') { $v = Get-StudentStressed $Phones $Contexts $w; if ($v -ge 0) { $Durations[$v + 1] = [Math]::Max($Durations[$v + 1], $most -eq 8 ? 8 : 6) } }
+        for ($i = $Contexts.To[$w] + 1; $i -lt $Contexts.From[$w + 1]; $i++) { if ($Phones[$i] -ceq [char]44) { $Durations[$i + 1] = $said -ceq 'why' ? $most : [Math]::Min($Durations[$i + 1], $most) } elseif ($Phones[$i] -ceq [char]32) { $Durations[$i + 1] = [Math]::Min($Durations[$i + 1], 1) } }
     }
+}
+# A w needs room to open in. After a vowel readers give the w of a word 80 ms, and three in four at least 60 (LibriTTS-R, 3,268 of them); the tables give what 25.
+function Set-StudentGlides($Contexts, [string] $Phones, [int[]] $Durations) {
+    for ($w = 1; $w -lt $Contexts.Words.Count; $w++) { $a = $Contexts.From[$w]; if ($Phones[$a] -ceq [char]119 -and 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻɹ'.Contains($Phones[$Contexts.To[$w - 1]])) { $Durations[$a + 1] = [Math]::Max($Durations[$a + 1], $a -gt $Contexts.To[$w - 1] + 2 ? 3 : 2) } }
 }
 # Says a question as its shape has it. What comes before the word that carries the sense keeps its own melody and is moved to the height of the shape.
 function Set-StudentQuestionVoice([object[]] $Questions, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy) {
@@ -8331,7 +8339,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     foreach ($lean in $turned) { if (!$contexts) { break }; $have = 0; $vowel = -1; for ($i = $contexts.From[$lean.Word]; $i -le $contexts.To[$lean.Word]; $i++) { $have += $durations[$i + 1]; if ($vowel -lt 0 -and 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($phones[$i]) -ge 0) { $vowel = $i } }; if ($vowel -ge 0 -and $have -lt $lean.Least) { $durations[$vowel + 1] += $lean.Least - $have } }
     $openings = @(if ($ours -and $contexts -and $choose.Pitch -cne 'Stock') { Find-StudentOpenings $contexts $phones }); if ($openings) { Set-StudentOpeningTime $openings $durations }; if ($ours -and $contexts) { Set-StudentTagTime $contexts $phones $durations }
     $lone = if ($ours -and $contexts -and $Reading -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts.Types.Where({ $_ -band 4096 })) { Use-KokorokuPart $System 'LoneReplies' { [StudentLoneReplies]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'LoneReplies'))) } }; if ($lone) { Set-StudentLoneTime $lone $contexts $phones $durations $Reading }
-    $spans = if ($Reading -and $contexts -and $contexts.Words.Count) { Set-StudentReadingTime $Reading $phones $durations $contexts ($relate ? $relations : $null) }; if ($related -and $contexts) { Set-StudentRelatedTime $related $contexts $phones $durations }; if ($relate -and $contexts) { Set-StudentLeadIn $contexts $phones $durations }; if ($ours -and $contexts) { Set-StudentErTime $phones $durations }
+    $spans = if ($Reading -and $contexts -and $contexts.Words.Count) { Set-StudentReadingTime $Reading $phones $durations $contexts ($relate ? $relations : $null) }; if ($related -and $contexts) { Set-StudentRelatedTime $related $contexts $phones $durations }; if ($relate -and $contexts) { Set-StudentLeadIn $contexts $phones $durations; Set-StudentGlides $contexts $phones $durations }; if ($ours -and $contexts) { Set-StudentErTime $phones $durations }
     if ($Hesitations) { Set-StudentHesitations $Hesitations.Asked $Hesitations.Kinds $read $durations $Hesitations.Seen }; & $lap 'Timing'
     if ($Measure) { if ($related -and $contexts) { Add-StudentRelatedHold $related $contexts $phones $durations }; return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; Questions = $questions; Contexts = $contexts; Commas = $commas } }
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
