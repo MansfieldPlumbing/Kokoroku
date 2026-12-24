@@ -5203,14 +5203,15 @@ class StudentContexts {
     }
     # Gaps[i] is what is written between word i - 1 and word i, with the marks before the first and after the last. A word is final once
     # the marks after the next one, or the end of the phrase that may name a speaker, have been read: six words at most.
-    [int[]] Find([string[]] $words, [string[]] $gaps) { return $this.Find($words, $gaps, $false) }
-    # Open is whether a quotation was already open before the first word.
-    [int[]] Find([string[]] $words, [string[]] $gaps, [bool] $open) {
+    [int[]] Find([string[]] $words, [string[]] $gaps) { return $this.Find($words, $gaps, $false, [string[]]::new(0)) }
+    # Open is whether a quotation was already open before the first word, and before is what was said until then, forty words at most.
+    [int[]] Find([string[]] $words, [string[]] $gaps, [bool] $open, [string[]] $before) {
         [int] $count = $words.Length
         [int[]] $found = [int[]]::new($count)
         [bool] $inside = $open
         [bool] $closed = $false
         [System.Collections.Generic.Dictionary[string, int]] $said = [System.Collections.Generic.Dictionary[string, int]]::new([System.StringComparer]::Ordinal)
+        for ([int] $b = 0; $b -lt $before.Length; $b++) { if (!$this.Small.Contains($before[$b].Replace([char]0x2019, [char]39).ToLowerInvariant())) { $said[[StudentContexts]::Plain($before[$b])] = $b - $before.Length } }
         for ([int] $i = 0; $i -le $count; $i++) {
             [string] $gap = $gaps[$i]
             [bool] $was = $inside
@@ -5271,9 +5272,9 @@ function Open-StudentContexts([string] $Text) {
     [StudentContexts]::new($lists.Small, $lists.Reports)
 }
 # The contexts of what the front end read: its words as they were written, where each one's sounds are, and its types.
-function Find-StudentContexts([StudentContexts] $Contexts, $Read, [bool] $Open = $false) {
+function Find-StudentContexts([StudentContexts] $Contexts, $Read, [bool] $Open = $false, [string[]] $Before = [string[]]::new(0)) {
     $spoken = Get-StudentWords $Read
-    [pscustomobject]@{ Words = $spoken.Words; From = $spoken.From; To = $spoken.To; Types = $Contexts.Find($spoken.Words, $spoken.Gaps, $Open) }
+    [pscustomobject]@{ Words = $spoken.Words; From = $spoken.From; To = $spoken.To; Types = $Contexts.Find($spoken.Words, $spoken.Gaps, $Open, $Before) }
 }
 # The words of one passage, made once and asked by every rule: what is said between them, and where each lies in the phones. An edit of
 # the phones moves the words but never makes or drops one, so after it only the places are read again.
@@ -7804,7 +7805,7 @@ function Open-KokorokuDecoder($System, [string] $Field) {
     } finally { [Threading.Monitor]::Exit($process) }
 }
 # Place is where the text stands in the talk: Sentences, how many of its paragraph came before, and Mark, what ended the last of them,
-# 3 a full stop, 4 an exclamation, 5 a question, and Open, whether a quotation is still open. With it nothing in the timing or the melody depends on how long the passage is.
+# 3 a full stop, 4 an exclamation, 5 a question, Open, whether a quotation is still open, and Before, the last forty words. With it nothing in the timing or the melody depends on how long the passage is.
 # Haste is for the first words after a silence: Threads spreads this one passage over that many, Shaped is called with the pitch
 # and the style as soon as they are settled, before the field, and Early with the field and how many of its ticks are made, first at
 # Lead ticks and again at the end. The result is the same without it.
@@ -7849,7 +7850,7 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
     $contexts = $null
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
-    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones $Place).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read ([bool]$Place.Open); foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts; if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones $Place).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read ([bool]$Place.Open) ([string[]]($Place.Before ?? @())); foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts; if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
     $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { $endings = if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively') { Use-KokorokuPart $System 'QuestionEndings' { [StudentQuestionEndings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'QuestionEndings'))) } }; if ($endings) { Set-StudentQuestionShapes $questions $endings $contexts $phones $Reading } else { Set-StudentQuestionEnds $questions $Reading }; Set-StudentTurnTime $questions $phones $durations }
     # What is leaned on is also held: 175 ms at least, and a question word 250.
     foreach ($lean in $turned) { if (!$contexts) { break }; $have = 0; $vowel = -1; for ($i = $contexts.From[$lean.Word]; $i -le $contexts.To[$lean.Word]; $i++) { $have += $durations[$i + 1]; if ($vowel -lt 0 -and 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($phones[$i]) -ge 0) { $vowel = $i } }; if ($vowel -ge 0 -and $have -lt $lean.Least) { $durations[$vowel + 1] += $lean.Least - $have } }
@@ -7879,6 +7880,8 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     # Every rule above speaks at Heart's height. Another voice says the same melody at its own, by the ratio of the two middles.
     $height = $System.Manifest.VoicePacks.Height ? $System.Manifest.VoicePacks.Height[$choose.Voice] : $null; if ($height -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian') { for ($t = 0; $t -lt $pitch.Length; $t++) { if ($pitch[$t] -ge 40) { $pitch[$t] *= $height } } }; & $lap 'Pitch'
     if ($Haste.Shaped) { & $Haste.Shaped $pitch $style }
+    # Bare: everything but the field, for the window, which makes the field on a grid of its own.
+    if ($Haste.Bare) { return [pscustomobject]@{ Read = $read; Phones = $phones; Tokens = $tokens; Durations = $durations; F0 = $pitch; N = $energy; Contexts = $contexts } }
     if ($decoder) { $field = $Haste ? (Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy ([Math]::Max(1, [int]$Haste.Threads)) ([int]$Haste.Lead) $Haste.Early) : (Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy) }
         elseif ($choose.Field -ceq 'Stock') { $field = [float[]](Invoke-KokorokuStock $System $phones $style $durations $pitch $energy).Features }
         elseif ($choose.Field -ceq 'Split') { $field = $split.Kernel::Play($tokens, $durations, $split.Kernel::Add($rows, $factors, $split.Rows), $pitch, $energy, $split.Steady, $split.Columns) }
@@ -7939,6 +7942,127 @@ class StudentPassage {
     [int] $Ticks              # how long it is, 80 a second
     [string] $Ends            # Text, Sentence, Mark or Word: what it was cut after
     [int] $Rest               # silence from its last sound to the next passage's first, 80 a second
+}
+# A talk: text comes in pieces of any size, and speech goes out on a fixed grid. There are no passages in it. Each sentence is read
+# once, with two sentences in view on either side, and its phones, lengths, pitch and noise are then settled. The field is made from
+# what is settled, Span frames at a time, with twelve more on either side that are dropped. So neither the size of the pieces nor how
+# many sentences are read together leaves a trace. A paragraph ends at a blank line, and she comes to rest there.
+class StudentTalk {
+    [object] $System
+    [object] $Decoder
+    [float[]] $Style
+    [int] $Span = 192                    # frames, 40 a second: the 4.8 s that the generator takes
+    [int] $Near = 2                      # sentences in view on either side
+    [int] $Most = 420                    # characters read at once
+    [long] $Ticks                        # made so far, 80 a second
+    [System.Collections.Generic.List[string]] $Said = [System.Collections.Generic.List[string]]::new()    # this paragraph's words, and forty before it
+    [bool] $Ended
+    [System.Collections.Generic.List[object]] $Paragraphs = [System.Collections.Generic.List[object]]::new()
+}
+class StudentParagraph {
+    [System.Text.StringBuilder] $Buffer = [System.Text.StringBuilder]::new()
+    [string] $Text = ''                  # what the buffer held when it was last looked at
+    [int] $Looked                        # characters searched for the ends of sentences
+    [bool] $Whole                        # nothing more comes
+    [System.Collections.Generic.List[int]] $Ends = [System.Collections.Generic.List[int]]::new()     # of each sentence, in characters
+    [System.Collections.Generic.List[int]] $Marks = [System.Collections.Generic.List[int]]::new()    # 3 a full stop, 4 an exclamation, 5 a question
+    [System.Collections.Generic.List[bool]] $Open = [System.Collections.Generic.List[bool]]::new()   # a quotation goes on after it
+    [int] $Read                          # sentences settled
+    [System.Collections.Generic.List[int]] $Starts = [System.Collections.Generic.List[int]]::new()        # where each of them begins in Said
+    [bool] $Settled                      # all of them
+    # Settled and not yet made: the sounds from Sound on, the ticks from Frame on.
+    [object] $Stream
+    [System.Collections.Generic.List[int]] $Durations = [System.Collections.Generic.List[int]]::new()
+    [System.Collections.Generic.List[float]] $Numbers = [System.Collections.Generic.List[float]]::new()
+    [System.Collections.Generic.List[float]] $Pitch = [System.Collections.Generic.List[float]]::new()
+    [System.Collections.Generic.List[float]] $Noise = [System.Collections.Generic.List[float]]::new()
+    [int] $Frame                         # the first frame still held
+    [int] $Made                          # frames given out
+    [int] $Frames                        # frames settled
+}
+function Open-KokorokuTalk($System) {
+    $talk = [StudentTalk]::new(); $talk.System = $System; $talk.Decoder = Open-KokorokuDecoder $System $System.Composition.Field; $d = $talk.Decoder
+    # One level and one row of the voice for all of it, as for 120 sounds.
+    $sounds = $d.Sounds -gt 0 ? $d.Sounds : 120; for ($i = 0; $i -lt 20; $i++) { $d.Parts[54 + $i] = $d.Kernel::Settle($d.Levels, $i, $d.Directions, $d.Shares, ($sounds - 3) * $d.Directions) }
+    $talk.Style = [float[]]::new(128); [Array]::Copy((Open-KokorokuVoice $System $System.Composition.Voice), 128 * 120, $talk.Style, 0, 128); $talk
+}
+# More text. -End: nothing comes after it.
+function Add-KokorokuTalk([StudentTalk] $Talk, [string] $Text, [switch] $End) {
+    if ($Talk.Ended) { throw 'The talk has ended.' }
+    foreach ($m in [regex]::Matches($Text, '\n|[^\s]+|[^\S\n]+')) {
+        $c = $m.Value[0]; $now = $Talk.Paragraphs.Count ? $Talk.Paragraphs[-1] : $null
+        if ([char]::IsWhiteSpace($c)) {
+            # A second line end with nothing but blanks since the first closes the paragraph. Any other white space is one blank.
+            if ($now -and !$now.Whole -and $now.Buffer.Length) { $last = $now.Buffer[$now.Buffer.Length - 1]; if ($c -ceq [char]10 -and $last -ceq [char]10) { $now.Buffer.Length--; $now.Whole = $true } elseif ($c -ceq [char]10) { if ($last -ceq [char]32) { $now.Buffer.Length-- }; $null = $now.Buffer.Append([char]10) } elseif ($last -cne [char]32 -and $last -cne [char]10) { $null = $now.Buffer.Append([char]32) } }
+            continue
+        }
+        if (!$now -or $now.Whole) { $now = [StudentParagraph]::new(); $now.Stream = New-StudentTextStream $Talk.Decoder.Text; $Talk.Paragraphs.Add($now) }
+        if ($now.Buffer.Length -and $now.Buffer[$now.Buffer.Length - 1] -ceq [char]10) { $now.Buffer.Length--; $null = $now.Buffer.Append([char]32) }; $null = $now.Buffer.Append($m.Value)
+    }
+    if ($End) { $Talk.Ended = $true; if ($Talk.Paragraphs.Count) { $Talk.Paragraphs[-1].Whole = $true } }
+}
+# Finds the sentences whose end is sure: the next word is here and begins with a capital, or nothing comes after.
+function Find-KokorokuSentences([StudentParagraph] $In) {
+    if ($In.Buffer.Length -ne $In.Text.Length) { $In.Text = $In.Buffer.ToString() }; $text = $In.Text; $from = $In.Ends.Count ? $In.Ends[-1] : 0
+    $add = { param([int] $end) $open = $In.Open.Count -and $In.Open[-1]; $mark = 0; for ($i = $from; $i -lt $end; $i++) { switch ([int]$text[$i]) { 0x201C { $open = $true } 0x201D { $open = $false } 34 { $open = !$open } 46 { $mark = 3 } 33 { $mark = 4 } 63 { $mark = 5 } } }; $In.Ends.Add($end); $In.Marks.Add($mark ? $mark : 3); $In.Open.Add($open); $end }
+    foreach ($m in [regex]::Matches($text.Substring($In.Looked), '[.!?\u2026]+["\u201D\u2019'')\]]*(?=\s)')) {
+        $at = $In.Looked + $m.Index; $end = $at + $m.Length; $n = $end; while ($n -lt $text.Length -and !([char]::IsLetterOrDigit($text[$n]))) { $n++ }
+        if ($n -ge $text.Length) { break }; if ([char]::IsLower($text[$n])) { continue }
+        if ($text[$at] -ceq [char]46) { $back = [Math]::Max(0, $at - 8); if ([regex]::IsMatch($text.Substring($back, $at - $back), '(?:^|[^\p{L}])(?:Mr|Mrs|Ms|Dr|Prof|Rev|Hon|Capt|Cmdr|Cdr|Lt|Col|Gen|Maj|Sgt|Cpl|Adm|Ens|St|Gov|Sen|Rep|Messrs|Mme|Mlle|vs|\p{Lu})$')) { continue } }
+        $from = & $add ($end + 1)
+    }
+    $In.Looked = $from; if ($In.Whole -and $from -lt $text.Length) { $null = & $add $text.Length; $In.Looked = $text.Length }
+}
+# Reads the next sentences that have enough in view. -Now: also those that have not, for a voice about to run dry. Gives how many.
+function Read-KokorokuTalk([StudentTalk] $Talk, [StudentParagraph] $In, [switch] $Now) {
+    Find-KokorokuSentences $In; $all = $In.Ends.Count; $a = $In.Read; if ($a -ge $all) { if ($In.Whole) { $In.Settled = $true }; return 0 }
+    $ready = $In.Whole -or $Now ? $all : $all - $Talk.Near; if ($a -ge $ready) { return 0 }
+    if (!$a) { if ($Talk.Said.Count -gt 40) { $Talk.Said.RemoveRange(0, $Talk.Said.Count - 40) } }
+    $begin = { param($k) $k ? $In.Ends[$k - 1] : 0 }; $near = $Talk.Near; $to = $ready - 1; $read = $null
+    while ($true) {
+        $first = [Math]::Max(0, $a - $near); $last = [Math]::Min($all - 1, $to + $near); $at = & $begin $first; $long = $In.Ends[$last] - $at
+        if ($long -gt $Talk.Most -and $to -gt $a) { $to--; continue }; if ($long -gt $Talk.Most -and $near) { $near--; continue }
+        $until = $first -lt $In.Starts.Count ? $In.Starts[$first] : $Talk.Said.Count; $many = [Math]::Min(40, $until)
+        $place = @{ Before = $Talk.Said.GetRange($until - $many, $many).ToArray(); Sentences = $first; Mark = $first ? $In.Marks[$first - 1] : 3; Open = $first -and $In.Open[$first - 1] }
+        $read = Invoke-KokorokuStages $Talk.System $In.Text.Substring($at, $long).Trim() @{} $null $false $null @{ Bare = $true } $place; break
+    }
+    # Where each sentence's first word is, by counting letters and figures, which no rule for marks changes.
+    $said = $read.Read.Spoken; $written = [string]$read.Read.Written; $cut = [int[]]::new($last - $first + 2); $cut[-1] = $read.Phones.Length; $words = [int[]]::new($cut.Length); $words[-1] = $said.Words.Count; $w = 0; $seen = 0; $p = 0
+    for ($k = $first + 1; $k -le $last; $k++) {
+        $want = 0; for ($i = $at; $i -lt $In.Ends[$k - 1]; $i++) { if ([char]::IsLetterOrDigit($In.Text[$i])) { $want++ } }
+        while ($p -lt $written.Length -and ($seen -lt $want -or !([char]::IsLetterOrDigit($written[$p])))) { if ([char]::IsLetterOrDigit($written[$p])) { $seen++ }; $p++ }
+        while ($w -lt $said.Said.Count -and $said.Said[$w].SourceStart -lt $p) { $w++ }; if ($w -ge $said.Said.Count) { throw 'A sentence without a word.' }; $cut[$k - $first] = $said.From[$w]; $words[$k - $first] = $w
+    }
+    for ($k = $a; $k -le $to; $k++) { $In.Starts.Add($Talk.Said.Count); for ($i = $words[$k - $first]; $i -lt $words[$k - $first + 1]; $i++) { $Talk.Said.Add($said.Words[$i]) } }
+    $x = $cut[$a - $first]; $y = $cut[$to - $first + 1]; $ends = $In.Whole -and $to -eq $all - 1
+    # The edges belong to the first sentence and the last.
+    $i0 = $a ? $x + 1 : 0; $i1 = $ends ? $read.Tokens.Length : $y + 1; $t0 = 0; for ($i = 0; $i -lt $i0; $i++) { $t0 += 2 * $read.Durations[$i] }; $n = 0; for ($i = $i0; $i -lt $i1; $i++) { $n += 2 * $read.Durations[$i]; $In.Durations.Add($read.Durations[$i]) }
+    $In.Pitch.AddRange([ArraySegment[float]]::new($read.F0, $t0, $n)); $In.Noise.AddRange([ArraySegment[float]]::new($read.N, $t0, $n)); $In.Frames += $n -shr 1
+    $In.Numbers.AddRange([float[]](Step-StudentTextStream $In.Stream ([int[]]$read.Tokens[$i0..($i1 - 1)]) -End:$ends)); $In.Read = $to + 1; $In.Settled = $ends; $to - $a + 1
+}
+# The next piece of field, or nothing when what is settled doesn't reach far enough. In order: Field, 512 channels by ticks, F0, Style, At, the
+# tick of the talk it begins on, and Rest, whether she comes to rest after it.
+function Step-KokorokuTalk([StudentTalk] $Talk, [switch] $Now, [int] $Threads = 1) {
+    while ($Talk.Paragraphs.Count) {
+        $in = $Talk.Paragraphs[0]; $to = 0
+        while ($true) {
+            $have = 0; $tokens = [int]($in.Numbers.Count / 512); $sum = $in.Frame; for ($i = 0; $i -lt $tokens; $i++) { $sum += $in.Durations[$i] }; $have = $in.Settled ? $in.Frames : $sum - 12
+            $to = [Math]::Min($in.Made + $Talk.Span, $have); if ($to -eq $in.Made + $Talk.Span -or $in.Settled) { break }; if (!(Read-KokorokuTalk $Talk $in -Now:$Now) -and !$in.Settled) { return }
+        }
+        if ($to -le $in.Made) { if (!$in.Settled) { return }; $Talk.Paragraphs.RemoveAt(0); continue }
+        $d = $Talk.Decoder; $type = $d.Kernel.Assembly.GetType('StudentPlayPart', $true); $n = $to - $in.Made; $field = [float[]]::new(1024 * $n); $lead = $in.Made - $in.Frame; $tokens = [int]($in.Numbers.Count / 512)
+        $lengths = [int[]]$in.Durations.GetRange(0, $tokens).ToArray(); $frames = 0; foreach ($v in $lengths) { $frames += $v }; $numbers = $in.Numbers.ToArray(); $pitch = $in.Pitch.GetRange(0, 2 * $frames).ToArray(); $noise = $in.Noise.GetRange(0, 2 * $frames).ToArray()
+        $shares = [Math]::Max(1, [Math]::Min($Threads, [int][Math]::Ceiling($n / 36.0))); if (!$d.Desks) { $d.Desks = [Collections.Generic.List[object]]::new() }; while ($d.Desks.Count -lt $shares) { $d.Desks.Add([float[][]]::new(14)) }
+        $jobs = @(for ($i = 0; $i -lt $shares; $i++) { $p = $type::new(); $p.Parts = $d.Parts; $p.Shape = $d.Shape; $p.Text = $numbers; $p.Durations = $lengths; $p.Pitch = $pitch; $p.Noise = $noise; $p.Work = $d.Desks[$i]; $p.Steady = $d.Steady; $p.Frames = $frames; $p.Margin = 12
+            $p.From = $lead + [int][Math]::Floor($n * $i / $shares); $p.To = $lead + [int][Math]::Floor($n * ($i + 1) / $shares); $p.Field = [float[]]::new(1024 * $frames); $p })
+        Invoke-StudentParts $jobs; foreach ($p in $jobs) { for ($c = 0; $c -lt 512; $c++) { [Array]::Copy($p.Field, 2 * ($c * $frames + $p.From), $field, 2 * ($c * $n + $p.From - $lead), 2 * ($p.To - $p.From)) } }
+        $made = [pscustomobject]@{ Field = $field; F0 = $in.Pitch.GetRange(2 * $lead, 2 * $n).ToArray(); N = $in.Noise.GetRange(2 * $lead, 2 * $n).ToArray(); Style = $Talk.Style; At = $Talk.Ticks; Rest = $in.Settled -and $to -eq $in.Frames }
+        $in.Made = $to; $Talk.Ticks += 2 * $n
+        # What lies more than twelve frames behind is done with.
+        $drop = 0; $gone = 0; while ($drop -lt $tokens -and $in.Frame + $gone + $in.Durations[$drop] -le $to - 12) { $gone += $in.Durations[$drop]; $drop++ }
+        if ($drop) { $in.Durations.RemoveRange(0, $drop); $in.Numbers.RemoveRange(0, 512 * $drop); $in.Pitch.RemoveRange(0, 2 * $gone); $in.Noise.RemoveRange(0, 2 * $gone); $in.Frame += $gone }
+        if ($made.Rest) { $Talk.Paragraphs.RemoveAt(0) }; return $made
+    }
 }
 function Split-KokorokuText($System, [string] $Text, [int] $Limit = 942) {
     $breaks = [Collections.Generic.List[object]]::new(); $close = '["\u201D\u2019'')\]]*'
