@@ -18,7 +18,7 @@ param(
     [switch]$FoldGroups,
     # Needs -OnePass.
     [switch]$TallBlocks,
-    # Loads PSC's scheduler, PacketIssue.dll, from the assets folder or the checkout's root.
+    # Uses PSC's scheduler (src/hexagon/Kokoro.Psc.ps1).
     [switch]$ContinuousFill,
     # Use it with -SpinLimitMs.
     [switch]$MatrixThread,

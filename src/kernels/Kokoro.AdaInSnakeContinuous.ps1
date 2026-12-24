@@ -8,13 +8,7 @@
 # option is a stream number, pair, acc or same); -Constants take the first registers and are never written.
 function Get-KokoroIssueProgram {
     param([Parameter(Mandatory)][string[]]$Kernel,[Parameter(Mandatory)][string[]]$Constants,[int]$Iterations=64,[int]$Registers=32,[string]$Name='fill')
-    # PSC's scheduler, the resource AndroidPacketIssue in Kokoroku.psd1.
-    $root=Join-Path $PSScriptRoot '../..'; $assets=if($env:KOKOROKU_ASSETS){$env:KOKOROKU_ASSETS}else{Join-Path $root '../Kokoroku-Heart-release-assets'}
-    $path=@((Join-Path $root 'PacketIssue.dll'),(Join-Path $assets 'hexagon-sound/PacketIssue.dll')) | Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
-    if(-not $path){ throw 'The rounded generator needs PacketIssue.dll: IssueForm, IssueOperation, PacketIssue and IssueReplay, compiled by PSC at 50cda93 or later. Put it in the assets folder (hexagon-sound) or the checkout root, or build with -FullPrecision.' }
-    if((Get-FileHash -LiteralPath $path).Hash -cne 'D52026D08467D5762CE403D135C2FF0BC00763BD96B79F5374C5693E5DDCD83D'){ throw "$path is not the PacketIssue.dll this fill was checked with." }
-    $library=[Reflection.Assembly]::LoadFrom((Resolve-Path -LiteralPath $path).Path)
-    [type]$F=$library.GetType('IssueForm',$true);[type]$O=$library.GetType('IssueOperation',$true);[type]$I=$library.GetType('PacketIssue',$true);[type]$R=$library.GetType('IssueReplay',$true)
+    [type]$F=[IssueForm];[type]$O=[IssueOperation];[type]$I=[PacketIssue];[type]$R=[IssueReplay]   # PSC's scheduler (src/hexagon/Kokoro.Psc.ps1)
     # V73 HVX PRM tables 5-1 and 5-2; vmpy(h,h):<<1:rnd:sat takes one multiply unit (its own page, 178, and the phone). Units: 1 and 2 multiply, 4 shift, 8 permute, 16 load, 32 store.
     $forms=@{ load=$F::Create('load',3,[int[]]@(17,18,20,24)); loadJoined=$F::Create('load.tmp',3,[int[]]@(16)); store=$F::Create('store',1,[int[]]@(33,34,36,40))
         multiply=$F::Create('multiply',12,[int[]]@(3)); multiplyOne=$F::Create('multiply.one',12,[int[]]@(1,2)); shift=$F::Create('shift',15,[int[]]@(4)); alu=$F::Create('alu',15,[int[]]@(1,2,4,8)) }

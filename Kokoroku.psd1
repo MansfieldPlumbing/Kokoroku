@@ -286,9 +286,6 @@
         AndroidGeneratorFull = @{ In = 'Assets'; File = 'Android-Resident-Generator.dll'; Kind = 'Realization'; SHA256 = '2BA5870F58C2171ABBD84E74754A6AF52617AD62B1AB7EBB8383020762B9585C'
             Source = 'The full-precision reference: the resident depth-first generator for SM8550, variant section-hmx-group-loop, with its weights and tables'
             Producer = 'student/HeartOnDevice.md, Rebuild the resident program and package' }
-        AndroidPacketIssue = @{ In = 'Assets'; File = 'hexagon-sound/PacketIssue.dll'; Kind = 'Machinery'; SHA256 = 'D52026D08467D5762CE403D135C2FF0BC00763BD96B79F5374C5693E5DDCD83D'
-            Source = 'PSC''s packet scheduler: IssueForm, IssueOperation, PacketIssue and IssueReplay in PSC.ps1. The rounded generator''s fill is scheduled with it'
-            Producer = 'Compiled by PSC at 50cda93' }
         AndroidScales = @{ In = 'Assets'; File = 'android-reference/vector/scales.bin'; Kind = 'Machinery'; SHA256 = '3461183C298395DD3F128026DEE3DFC8CAA2ECBF69C83EB499D095BB604DB611'
             Source = 'The 512 channel scales the phone packs the field with'
             Producer = 'Assets android-reference' }
