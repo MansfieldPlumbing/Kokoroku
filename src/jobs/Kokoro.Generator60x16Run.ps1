@@ -2653,11 +2653,12 @@ function New-KokoroGenerator60x16RunSteps {
             if($Save){ & $dmaQueued 25 $away 18 $part[0] $part[1] } else { & $dmaQueued 18 $part[0] 25 $away $part[1] } }
         & $dmaWait }
     # With -LiveState, labels at both ends of the code Test-KokoroLiveState runs, and the storage it needs to know.
-    $liveMark={param([string]$at) if($LiveState){ $s.Add(@{Op='label';Name="live_$at$($sfx)_$($span.Index)"}); $reach=@{}
+    $liveMark={param([string]$at,[int]$j) if($LiveState){ $s.Add(@{Op='label';Name="live_$at$($sfx)_$($span.Index)"}); $reach=@{}
         for($branch=0;$branch -lt $branches;$branch++){ for($st=0;$st -lt 6;$st++){ $side=$(if($st % 2){1}else{1+$st})*($sectionKernels[$branch]-1)/2; $delay=& $tapDelay $branch $st
             $reach["b${branch}_s$st"]=@([long][math]::Floor((-$side-$delay)/32),[long][math]::Floor(($side-$delay+31)/32)) } }
-        $liveSections[$sfx]=[ordered]@{StateFrom=[long]$stateFrom;StateBytes=[long]$stateBytes;Slot=[long]$stateSlot;Tile=[long]$tileBytes;Planes=[long]$planesStride;Kms=[long]$kmsBytes;Ring=[long]$ringBytes;JoinPlanes=65536L;JoinLow=$(if($tileRegions.Contains('TailSpectrum')){[long]($tileRegions.TailSpectrumLow-$tileRegions.TailSpectrum)}else{0L});Reach=$reach} } }
-    $stateIn={param([int]$j) & $liveMark 'in'; if($LiveState){ & $moveParts @(& $liveParts $j -Constants) } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes }; & $sync }
+        if(-not $liveSections.Contains($sfx)){ $liveSections[$sfx]=[ordered]@{StateFrom=[long]$stateFrom;StateBytes=[long]$stateBytes;Slot=[long]$stateSlot;Tile=[long]$tileBytes;Planes=[long]$planesStride;Kms=[long]$kmsBytes;Ring=[long]$ringBytes;JoinPlanes=65536L;JoinLow=$(if($tileRegions.Contains('TailSpectrum')){[long]($tileRegions.TailSpectrumLow-$tileRegions.TailSpectrum)}else{0L});Reach=$reach;Progress=$(if($sectionSchedule -eq 'Backward'){ @{At=[long]$tileRegions.Progress;Count=$batch;Spans=@{}} })} }
+        if($at -ceq 'in' -and $liveSections[$sfx].Progress){ $liveSections[$sfx].Progress.Spans[[int]$span.Index]=6L*$j } } }
+    $stateIn={param([int]$j) & $liveMark 'in' $j; if($LiveState){ & $moveParts @(& $liveParts $j -Constants) } else { & $dma 18 $stateFrom 25 $stateSlot $stateBytes }; & $sync }
     # Steps $first to $j - 1 have run. The run that began the section saves everything.
     $stateOut={param([int]$first,[int]$j) & $sync; if($LiveState -and $first -gt 0){ & $moveParts @(& $liveParts $j) -Save } else { & $dma 25 $stateSlot 18 $stateFrom $stateBytes }; if($first -gt 0){ & $liveMark 'out' } }
     # A computed source's steps in a span: noise_convs over its tiles, then noise_res steps from its saved state.

@@ -46,6 +46,7 @@ class KokoroLiveStateMachine {
             foreach($a in @($this.Words.Keys)){ if($a -ge $to -and $a -lt $to+$n -and -not $this.Words.ContainsKey($a-$to+$from)){ $null=$this.Words.Remove($a) } }
             foreach($a in @($this.Words.Keys)){ if($a -ge $from -and $a -lt $from+$n){ $this.Words[$a-$from+$to]=$this.Words[$a] } } }
         if($n -lt 64 -and ($to -band 63)+$n -le 64){ $this.Set($to-($to -band 63),64,$this.Unknown($from,$n)); return }   # a few words, such as a level table
+        if($to -ge 0x90000000L){ $this.Written+=$n; if($this.Unknown($from,$n)){ $this.Lost+=$n }; return }   # sound for the caller, in any length
         if(($from -bor $to -bor $n) -band 63){ throw "A transfer of $n bytes from $from to $to is not made of whole lines." }
         for([long]$o=0;$o -lt $n;){
             # As long a run of equal marks as there is, so that a transfer costs a few calls.
@@ -126,8 +127,8 @@ class KokoroLiveStateMachine {
                 elseif($kind -eq 14){ $r[$into]=($q[$ss[$ip]]*$q[$tt[$ip]]) -band $mask }
                 elseif($kind -eq 15){ $r[$into]=$q[$ss[$ip]] -bor $q[$tt[$ip]] }
                 elseif($kind -eq 16){ $r[$into]=$q[$ss[$ip]] -bxor $q[$tt[$ip]] }
-                else { $x=$q[$ss[$ip]]; $y=$q[$tt[$ip]]; if($x -gt 0x7fffffffL){ $x-=0x100000000L }; if($y -gt 0x7fffffffL){ $y-=0x100000000L }
-                    if($kind -eq 17){ $p[$into]=$x -gt $y } elseif($kind -eq 18){ $r[$into]=[math]::Max($x,$y) -band $mask } else { $r[$into]=[math]::Min($x,$y) -band $mask } } }
+                else { [long]$one=$q[$ss[$ip]]; [long]$two=$q[$tt[$ip]]; if($one -gt 0x7fffffffL){ $one-=0x100000000L }; if($two -gt 0x7fffffffL){ $two-=0x100000000L }
+                    if($kind -eq 17){ $p[$into]=$one -gt $two } elseif($kind -eq 18){ $r[$into]=[math]::Max($one,$two) -band $mask } else { $r[$into]=[math]::Min($one,$two) -band $mask } } }
             elseif($kind -eq 20){ }
             elseif($kind -eq 21 -or $kind -eq 22){   # a call, by label or by address
                 $target=if($kind -eq 21){ $this.To[$ip] } else { [int]$x=0; if(-not $this.At.TryGetValue($q[$ss[$ip]]-$codeAt,[ref]$x)){ throw "A call to $($q[$ss[$ip]]) near $($this.Names[$ip])." }; $x }
@@ -213,7 +214,12 @@ function Test-KokoroLiveState {
         if(-not $spans.Count){ throw "Section $suffix has no span that starts from saved state." }
         # The span in the loop runs more than once: what it saves must also do for itself.
         $order=@(foreach($span in $spans){ $span; if($span -eq $Map.LoopSpan){ $span } }); [Array]::Fill($m.Memory,[byte]0)
+        $ran=-1
         foreach($span in $order){
+            # After a span that is not run here (the one that began the section, or the loop's later turns) the slot holds the
+            # progress words of the steps before this one.
+            if($section.Progress -and $ran -ne $span -and $ran -ne $span-1){ for($k=0;$k -lt $section.Progress.Count;$k++){ $m.Words[$memory+$section.Slot+$section.Progress.At-$section.StateFrom+4*$k]=$section.Progress.Spans[$span] } }
+            $ran=$span
             [Array]::Fill($m.Vtcm,[byte]1); [Array]::Fill($m.Dirty,[byte]0); $m.Written=0; $m.Lost=0; $m.First.Clear(); $m.Kernels=0; $m.Steps=0
             foreach($a in @($m.Words.Keys | Where-Object { $_ -ge $base -and $_ -lt $base+8388608 })){ $null=$m.Words.Remove($a) }
             foreach($k in $bases.Keys){ $caller.R[$k]=$bases[$k] }; $caller.R[16]=$span; $caller.R[29]=0x60000000L; $caller.Ip=$m.Labels["live_in$($suffix)_$span"]; $end=$m.Labels["live_out$($suffix)_$span"]
