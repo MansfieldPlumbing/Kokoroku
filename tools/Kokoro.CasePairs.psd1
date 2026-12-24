@@ -60,6 +60,8 @@
         @{ File = 'Start-SpeakerAcquisition.ps1'; Names = 'case Case' }
         @{ File = 'Start-SpeakerAcquisition.ps1'; Names = 'Row row' }
         @{ File = 'Start-SpeakerAcquisition.ps1'; Names = 'Value value' }
+        @{ File = 'StudentSourceInventory.psm1'; Names = 'Path path' }
+        @{ File = 'StudentTeacherObservation.psm1'; Names = 'assigns automatic $matches' }
         @{ File = 'Test-Kokoroku.ps1'; Names = 'Name name' }
         @{ File = 'Test-Occurrences.ps1'; Names = 'name Name' }
         @{ File = 'Test-WordParts.ps1'; Names = 'Held held' }
