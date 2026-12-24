@@ -23,13 +23,19 @@ function Convert-KokoroFoldedTables {
     }
     , $out
 }
-# The tables a build needs: the fixture's own, or for a build that wrote folded-tables.json, a folded copy beside it. Folding
+# What a build says of its folded tables: folded-tables.clixml, or folded-tables.json from the builds that still write that. Else nothing.
+function Get-KokoroFolds {
+    param([Parameter(Mandatory)][string]$EmissionDirectory)
+    $file = Join-Path $EmissionDirectory 'folded-tables.clixml'; if (Test-Path -LiteralPath $file) { return Import-Clixml -LiteralPath $file }
+    $file = Join-Path $EmissionDirectory 'folded-tables.json'; if (Test-Path -LiteralPath $file) { Get-Content -LiteralPath $file -Raw | ConvertFrom-Json }
+}
+# The tables a build needs: the fixture's own, or for a build that folded some, a folded copy beside it. Folding
 # tables that are already folded changes nothing.
 function Get-KokoroBuildTables {
     param([Parameter(Mandatory)][string]$EmissionDirectory, [Parameter(Mandatory)][string]$FixtureDirectory)
-    $tables = Join-Path $FixtureDirectory 'tables.bin'; $folds = Join-Path $EmissionDirectory 'folded-tables.json'
-    if (-not (Test-Path -LiteralPath $folds)) { return $tables }
+    $tables = Join-Path $FixtureDirectory 'tables.bin'; $folds = @(Get-KokoroFolds $EmissionDirectory)
+    if (-not $folds.Count) { return $tables }
     $path = Join-Path $EmissionDirectory 'folded-tables.bin'
-    [IO.File]::WriteAllBytes($path, (Convert-KokoroFoldedTables ([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $tables).Path)) @(Get-Content -LiteralPath $folds -Raw | ConvertFrom-Json)))
+    [IO.File]::WriteAllBytes($path, (Convert-KokoroFoldedTables ([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $tables).Path)) $folds))
     $path
 }
