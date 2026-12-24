@@ -8,7 +8,7 @@ This page names the current way to do each job. If a file, a result or your memo
 
 | Job | Use |
 |---|---|
-| Text to speech, front end | `Kokoroku.ps1`, composition `Preferred`. `Kokoroku.psd1` lists every stage, resource and digest. |
+| Text to speech, front end | `Kokoroku.ps1`. Its default composition is `Preferred`. `Kokoroku.psd1` lists every stage, resource and digest. |
 | Voices | `Kokoroku.psd1` `Voices`. Heart is the default. A new voice needs Scott's ear. |
 | Generator | The live generator: one call from start to stop, any length. On branch `live-generator`: `tools/Export-LiveGenerator.ps1`, then `tools/Set-LiveRun.ps1`. |
 | Feeding it | On `live-generator`: `src/runspace/Kokoro.LiveSession.ps1` and `Kokoro.LiveInput.ps1`. |
@@ -25,7 +25,6 @@ This page names the current way to do each job. If a file, a result or your memo
 
 Name the current choice yourself until these change:
 
-- `Kokoroku.ps1` picks `Shipping`, the December 18 front end, when no composition is given. Pass `-Composition Preferred`.
 - `student/Invoke-HeartUtterance.ps1` uses one level set for each passage (`-LevelMode Passage`) and runs the generator by windows.
 - `hexagon-sound/Generator-default.dll` in the assets is the 208x window generator, not the live one.
 

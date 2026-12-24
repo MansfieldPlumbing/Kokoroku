@@ -14,7 +14,7 @@ param(
     [Alias('Mode')][ValidateSet('Library', 'Api', 'Speak', 'Qualify')][string] $KokorokuMode = 'Library',
     [Alias('Text')][string] $KokorokuText,
     [Alias('Out')][string] $KokorokuOut,
-    [Alias('Composition')][string] $KokorokuComposition = 'Shipping',
+    [Alias('Composition')][string] $KokorokuComposition = 'Preferred',
     # The folder that holds the resources Kokoroku.psd1 names.
     [Alias('Assets')][string] $KokorokuAssets
 )
@@ -8161,7 +8161,7 @@ function Get-KokorokuParts($System) {
     foreach ($name in $System.Manifest.Voices.Keys | Sort-Object) { $a = $System.Manifest.Voices[$name]; [pscustomobject]@{ Stage = 'Voice'; Name = $name; Status = $a.Status; Resources = & $here @($a.Resource).Where({ $_ }); InUse = $System.Composition.Voice -ceq $name; Open = $a.Open } }
 }
 
-function Open-Kokoroku([string] $Source, [string] $Assets, [string] $Composition = 'Shipping') {
+function Open-Kokoroku([string] $Source, [string] $Assets, [string] $Composition = 'Preferred') {
     $root = [IO.Path]::GetDirectoryName($Source); $packed = ![IO.File]::Exists("$root/Kokoroku.psd1")
     $cache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
     if ($packed) {

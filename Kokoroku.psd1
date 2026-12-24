@@ -1,5 +1,5 @@
-﻿# What Kokoroku is made of. Kokoroku.ps1 reads this file, and every resource is checked against its digest when it is opened.
-# Status is Production (the released default), Candidate (can be chosen, not the default) or Reference (kept to compare against).
+# What Kokoroku is made of. Kokoroku.ps1 reads this file, and every resource is checked against its digest when it is opened.
+# Status is Production (the default, Preferred), Candidate (can be chosen, not the default) or Reference (kept to compare against).
 # Open says what is still unqualified. Nothing here is a default because it is newer.
 @{
     Schema = 'Kokoroku/1'
@@ -16,23 +16,23 @@
 
     Stages = @{
         Pronunciation = @{
-            Shipping = @{ Status = 'Production'; Needs = @('Package')
+            Shipping = @{ Status = 'Reference'; Needs = @('Package')
                 About = 'The released phonemizer.'
                 Open = 'Says "said" as "side" and other dictionary errors' }
             Readings = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'Retained readings and 237 corrected words over Shipping. Better on every set measured, with named regressions. student/HeartPronunciationCandidate.md'
                 Open = 'Not the default until chosen' }
-            Objects = @{ Status = 'Candidate'; Needs = @('Package', 'WordPartsKernel', 'SpellerKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections', 'WordFrames')
+            Objects = @{ Status = 'Production'; Needs = @('Package', 'WordPartsKernel', 'SpellerKernel', 'NameBook', 'PassageClues', 'WordPieces', 'WordStress', 'ShortForms', 'LearnerKernel', 'ReadingRules', 'WordCorrections', 'WordFrames')
                 About = 'Readings with corrected words, then names, words as objects, words from their parts or by learned rules, and numbers by their role. student/WordParts.md, student/Learning.md'
                 Open = 'The layers were each checked alone, not together on a sealed set. Slower: plain PowerShell' }
         }
         Timing = @{
-            Shipping = @{ Status = 'Production'; Needs = @('Package')
+            Shipping = @{ Status = 'Reference'; Needs = @('Package')
                 About = 'Released duration table.'
                 Open = '' }
-            Context = @{ Status = 'Candidate'; Needs = @('Package')
+            Context = @{ Status = 'Production'; Needs = @('Package')
                 About = 'Durations from phrase context. student/HeartTimingCandidate.md'
-                Open = 'Does not qualify as the default on its sealed set' }
+                Open = 'Chosen by ear. It did not meet the bar on its sealed set' }
             Composition = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'First timing candidate.'
                 Open = 'Pauses after short openings are too long' }
@@ -44,13 +44,13 @@
                 Open = 'Slow. Follows the chosen pack, and Heart for any other voice' }
         }
         Pitch = @{
-            Shipping = @{ Status = 'Production'; Needs = @('Package')
+            Shipping = @{ Status = 'Reference'; Needs = @('Package')
                 About = 'Pitch as acquired.'
                 Open = 'Its jitter is heard as flutter' }
             Steady = @{ Status = 'Candidate'; Needs = @('Package')
                 About = 'The same curve without its tick-to-tick jitter. The ear heard no flutter in two blind clips.'
                 Open = '3 to 6 semitones from stock on six sentences' }
-            Learned = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
+            Learned = @{ Status = 'Production'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
                 About = 'Pitch and energy from the contexts of each word, learned from how the original Heart reads. Needs Pronunciation Objects.'
                 Open = 'Heard and liked with its breaths. Its range is narrower than hers' }
             Californian = @{ Status = 'Candidate'; Needs = @('Package', 'MelodyKernel', 'CurvesKernel', 'Melody', 'VoiceRules', 'EnergyDips', 'WordLeans', 'LoneReplies', 'QuestionEndings'); Range = 1.0; Accents = 1.0
@@ -64,7 +64,7 @@
                 Open = 'As Timing Stock' }
         }
         Field = @{
-            Shipping = @{ Status = 'Production'; Needs = @('Package')
+            Shipping = @{ Status = 'Reference'; Needs = @('Package')
                 About = 'Field step of the released package.'
                 Open = '68% off the original decoder, and the largest difference from stock Heart' }
             Split = @{ Status = 'Candidate'; Needs = @('Package')
@@ -76,7 +76,7 @@
             Balanced = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced')
                 About = 'Small decoder, 35.3% off. Preferred by ear for its size.'
                 Open = 'Judged by ear on Heart only' }
-            Streaming = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced', 'DecoderLevels')
+            Streaming = @{ Status = 'Production'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderBalanced', 'DecoderLevels')
                 About = 'Balanced with levels that never move and a text encoder that looks 16 sounds ahead, so nothing in it waits for an end. Preferred by ear with Balanced: no difference on three lines of 4 to 9 seconds, and four of one to three words sound fine. docs/results/front-end-stream-20261221.md'
                 Open = 'A line of a word or two spoken alone comes out about 1.5 dB quieter than Balanced' }
             Economy = @{ Status = 'Candidate'; Needs = @('Package', 'SmallDecoderKernel', 'TextKernel', 'DecoderEconomy')
@@ -98,7 +98,7 @@
             None = @{ Status = 'Production'; Needs = @()
                 About = '"lol" is read as a word.'
                 Open = '' }
-            Laughs = @{ Status = 'Candidate'; Needs = @('LaughShort', 'LaughLong')
+            Laughs = @{ Status = 'Production'; Needs = @('LaughShort', 'LaughLong')
                 About = '"lol" at the edge of a clause is a laugh. student/WordParts.md'
                 Open = 'Two fixed laughs. The rule is hand-written' }
         }
