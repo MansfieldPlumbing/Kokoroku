@@ -4038,8 +4038,11 @@ function Set-StudentClimbs([object[]] $Asked, [int[]] $Durations, [float[]] $Pit
 
 # Words from their parts: a known word, pieces put before or after it, and words joined to words.
 # A piece says how it is spelled, what spelling it replaced, what sound it removes, what it adds, and what it does to stress.
-# Every result keeps its parts as objects, so a longer word is built on the shorter one's result rather than on its letters.
-# The class holds no dictionary. It asks the phonemizer's: where a word is, what kinds it is, and its reading as one of them.
+# A reading being tried is a number, and its parts are other numbers: which piece, which shorter word, where its letters are.
+# Its sound is worked out from them only when two readings tie, when a piece needs a sound to remove, and for the winner,
+# which alone becomes a StudentWord, with its parts as objects. No strings are made on the way.
+# The class holds no dictionary. It reads the phonemizer's own tables where they lie: Forms, sixteen letters to a word and in
+# order; Flags, the kinds each word is; and where in Sequences its reading is, as one kind or another.
 class StudentWordPiece {
     StudentWordPiece() {}
     [string] $Name
@@ -4065,64 +4068,177 @@ class StudentWord {
 }
 class StudentWordParts {
     [StudentWordPiece[]] $List
-    [System.Func[string, int]] $Place
-    [System.Func[int, int]] $Kinds
-    [System.Func[int, int, string]] $Reading
-    [System.Collections.Generic.Dictionary[string, StudentWord]] $Held
+    [string] $Forms
+    [string] $Flags
+    [string] $Offsets
+    [string] $Roles
+    [string] $Alternates
+    [string] $Sequences
+    [int[]] $Begins        # where the words begin that start with each letter, and after them where z's end
+    [int] $Hidden          # a word to pass over as if it were not known, for tests; none is -1
+    [int] $Longest         # no longer word can be built: two known words, and a piece at each of five depths
+    # the pieces, numbered as in the list
+    [int[]] $PieceOf       # kinds in the order wanted
+    [int[]] $PieceGives    # kinds as bits
+    [int[]] $PieceStress   # 0 keeps, 1 takes, 2 pulls
+    [int[]] $PieceNext     # the next piece on the same side with the same outer letter
+    [int[]] $Firsts        # by letter, the first piece that begins with it, and the first ending that ends with it
+    [int[]] $Lasts
+    # the word's letters, and after them each stem spelled anew, which nothing writes over until the next word
+    [char[]] $Spelt
+    [int] $SpeltEnd
+    # the readings being tried
+    [int] $Count
+    [int[]] $PieceAt       # the piece put on last, or -1
+    [int[]] $InnerAt       # the shorter reading, or the first of two joined
+    [int[]] $SecondAt      # the second of two joined, or -1
+    [int[]] $PiecesAt
+    [int[]] $KnownAt
+    [int[]] $RivalsAt
+    [int[]] $StartAt       # its letters in Spelt
+    [int[]] $LengthAt
+    [int[]] $SoundAt       # a known word's reading in Sequences
+    [int[]] $SoundSpan
+    # what has been answered for this word: these letters, as these kinds, at this depth
+    [int[]] $Bucket
+    [int] $Answers
+    [int[]] $AnswerNext
+    [int[]] $AnswerKey
+    [int[]] $AnswerStart
+    [int[]] $AnswerLength
+    [int[]] $Answer
+    # sounds: a reading, the one it ties with, the second of two joined, and stress being moved
+    [char[]] $Mine
+    [char[]] $Against
+    [char[]] $Side
+    [char[]] $Moved
 
-    StudentWordParts([string] $rows, [System.Func[string, int]] $place, [System.Func[int, int]] $kinds, [System.Func[int, int, string]] $reading) {
-        $this.Place = $place
-        $this.Kinds = $kinds
-        $this.Reading = $reading
-        $this.Held = [System.Collections.Generic.Dictionary[string, StudentWord]]::new([System.StringComparer]::Ordinal)
-        [System.Collections.Generic.List[StudentWordPiece]] $made = [System.Collections.Generic.List[StudentWordPiece]]::new()
-        foreach ($row in $rows.Split(';')) {
-            [string[]] $f = $row.Split(',')
+    StudentWordParts([string] $rows, [string] $spelled, [string] $kinds, [string] $places, [string] $which, [string] $others, [string] $said) {
+        $this.Forms = $spelled; $this.Flags = $kinds; $this.Offsets = $places; $this.Roles = $which; $this.Alternates = $others; $this.Sequences = $said
+        $this.Hidden = -1
+        [string[]] $lines = $rows.Split(';')
+        [int] $n = $lines.Length
+        $this.List = [StudentWordPiece[]]::new($n)
+        $this.PieceOf = [int[]]::new($n); $this.PieceGives = [int[]]::new($n); $this.PieceStress = [int[]]::new($n); $this.PieceNext = [int[]]::new($n)
+        $this.Firsts = [int[]]::new(26); $this.Lasts = [int[]]::new(26)
+        for ([int] $i = 0; $i -lt 26; $i++) { $this.Firsts[$i] = -1; $this.Lasts[$i] = -1 }
+        [int] $long = 0
+        for ([int] $i = $n - 1; $i -ge 0; $i--) {
+            [string[]] $f = $lines[$i].Split(',')
             if ($f.Length -ne 9) { throw [System.ArgumentException]::new('A piece needs nine fields.') }
             [StudentWordPiece] $p = [StudentWordPiece]::new()
             $p.Name = $f[0]; $p.Spelling = $f[1]; $p.Before = $f[2] -ceq 'Before'; $p.Was = $f[3]; $p.Cut = $f[4]; $p.Sound = $f[5]; $p.Stress = $f[6]; $p.Of = $f[7]; $p.Gives = $f[8]
-            $made.Add($p)
+            $this.List[$i] = $p
+            $this.PieceOf[$i] = [StudentWordParts]::Order($p.Of); $this.PieceGives[$i] = [StudentWordParts]::Mask($p.Gives)
+            if ($p.Stress -ceq 'Take') { $this.PieceStress[$i] = 1 } elseif ($p.Stress -ceq 'Pull') { $this.PieceStress[$i] = 2 }
+            if ($p.Spelling.Length -gt $long) { $long = $p.Spelling.Length }
+            [int] $c = 0
+            if ($p.Before) { $c = [int]$p.Spelling[0] - 97 } else { $c = [int]$p.Spelling[$p.Spelling.Length - 1] - 97 }
+            if ($c -lt 0 -or $c -gt 25) { throw [System.ArgumentException]::new('A piece is spelled with the letters a to z.') }
+            if ($p.Before) { $this.PieceNext[$i] = $this.Firsts[$c]; $this.Firsts[$c] = $i } else { $this.PieceNext[$i] = $this.Lasts[$c]; $this.Lasts[$c] = $i }
         }
-        $this.List = $made.ToArray()
+        $this.Longest = 32 + 5 * ($long + 1)
+        # Where each letter's words begin.
+        $this.Begins = [int[]]::new(27)
+        [int] $words = $spelled.Length -shr 4
+        for ([int] $c = 0; $c -lt 27; $c++) {
+            [int] $low = 0
+            [int] $high = $words
+            while ($low -lt $high) { [int] $mid = ($low + $high) -shr 1; if ([int]$spelled[$mid * 16] -lt 97 + $c) { $low = $mid + 1 } else { $high = $mid } }
+            $this.Begins[$c] = $low
+        }
+        $this.Spelt = [char[]]::new(4096)
+        $this.Room(256)
+        $this.Bucket = [int[]]::new(512)
+        $this.AnswerRoom(512)
+        $this.Mine = [char[]]::new(512); $this.Against = [char[]]::new(512); $this.Side = [char[]]::new(512); $this.Moved = [char[]]::new(512)
+    }
+
+    # Kinds as bits, and as they are written: the order says which reading is wanted first. Three bits a kind, the first lowest.
+    static [int] Mask([string] $kinds) {
+        [int] $m = 0
+        for ([int] $i = 0; $i -lt $kinds.Length; $i++) { $m = $m -bor (1 -shl ([int]$kinds[$i] - 48)) }
+        return $m
+    }
+    static [int] Order([string] $kinds) {
+        [int] $o = 0
+        for ([int] $i = $kinds.Length - 1; $i -ge 0; $i--) { $o = $o * 8 + [int]$kinds[$i] - 47 }
+        return $o
+    }
+    static [int] Hex([char] $c) { [int] $v = [int]$c - 48; if ($v -gt 9) { $v = ([int]$c -band 7) + 9 }; return $v }
+
+    static [int[]] Wider([int[]] $old, [int] $n) {
+        [int[]] $new = [int[]]::new($n)
+        if (![object]::ReferenceEquals($null, $old)) { [Array]::Copy($old, $new, $old.Length) }
+        return $new
+    }
+    [void] Room([int] $n) {
+        $this.PieceAt = [StudentWordParts]::Wider($this.PieceAt, $n); $this.InnerAt = [StudentWordParts]::Wider($this.InnerAt, $n); $this.SecondAt = [StudentWordParts]::Wider($this.SecondAt, $n)
+        $this.PiecesAt = [StudentWordParts]::Wider($this.PiecesAt, $n); $this.KnownAt = [StudentWordParts]::Wider($this.KnownAt, $n); $this.RivalsAt = [StudentWordParts]::Wider($this.RivalsAt, $n)
+        $this.StartAt = [StudentWordParts]::Wider($this.StartAt, $n); $this.LengthAt = [StudentWordParts]::Wider($this.LengthAt, $n)
+        $this.SoundAt = [StudentWordParts]::Wider($this.SoundAt, $n); $this.SoundSpan = [StudentWordParts]::Wider($this.SoundSpan, $n)
+    }
+    [void] AnswerRoom([int] $n) {
+        $this.AnswerNext = [StudentWordParts]::Wider($this.AnswerNext, $n); $this.AnswerKey = [StudentWordParts]::Wider($this.AnswerKey, $n)
+        $this.AnswerStart = [StudentWordParts]::Wider($this.AnswerStart, $n); $this.AnswerLength = [StudentWordParts]::Wider($this.AnswerLength, $n); $this.Answer = [StudentWordParts]::Wider($this.Answer, $n)
     }
 
     static [bool] IsVowel([char] $c) { return 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($c) -ge 0 }
 
     # A reading with one vowel and no stress is stressed on it; a stressed schwa is the full vowel.
     static [string] Lone([string] $s) {
-        if ($s.IndexOf([char]712) -ge 0) { return $s }
+        [char[]] $b = [char[]]::new($s.Length + 1)
+        for ([int] $i = 0; $i -lt $s.Length; $i++) { $b[$i] = $s[$i] }
+        [int] $n = [StudentWordParts]::Alone($b, $s.Length)
+        return [string]::new($b, 0, $n)
+    }
+    static [int] Alone([char[]] $b, [int] $n) {
         [int] $at = -1
-        [int] $n = 0
-        for ([int] $i = 0; $i -lt $s.Length; $i++) { if ([StudentWordParts]::IsVowel($s[$i])) { if ($at -lt 0) { $at = $i }; $n++ } }
-        if ($n -ne 1) { return $s }
-        [string] $v = $s.Substring($at, 1)
-        if ($v -ceq 'ə') { $v = 'ʌ'; if ($at + 1 -lt $s.Length -and $s[$at + 1] -ceq [char]633) { $v = 'ɜ' } }
-        return $s.Substring(0, $at).Replace('ˌ', '') + 'ˈ' + $v + $s.Substring($at + 1)
-    }
-
-    static [string] Ending([string] $s, [string] $kind) {
-        [string] $last = ''
-        if ($s.Length -gt 0) { $last = $s.Substring($s.Length - 1) }
-        if ($kind -ceq 'S') {
-            if ('szʃʒʧʤ'.Contains($last)) { return $s + 'ɪz' }
-            if ('ptkfθ'.Contains($last)) { return $s + 's' }
-            return $s + 'z'
+        [int] $vowels = 0
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            if ([int]$b[$i] -eq 712) { return $n }
+            if ([StudentWordParts]::IsVowel($b[$i])) { if ($at -lt 0) { $at = $i }; $vowels++ }
         }
-        if ('td'.Contains($last)) { return $s + 'ɪd' }
-        if ('pkfθsʃʧ'.Contains($last)) { return $s + 't' }
-        return $s + 'd'
+        if ($vowels -ne 1) { return $n }
+        if ([int]$b[$at] -eq 601) { if ($at + 1 -lt $n -and [int]$b[$at + 1] -eq 633) { $b[$at] = [char]604 } else { $b[$at] = [char]652 } }
+        # A lighter stress before the vowel goes.
+        [int] $to = 0
+        for ([int] $i = 0; $i -lt $at; $i++) { if ([int]$b[$i] -ne 716) { $b[$to] = $b[$i]; $to++ } }
+        [int] $gone = $at - $to
+        if ($gone -eq 0) { for ([int] $i = $n; $i -gt $at; $i--) { $b[$i] = $b[$i - 1] } }
+        elseif ($gone -gt 1) { for ([int] $i = $at; $i -lt $n; $i++) { $b[$i - $gone + 1] = $b[$i] } }
+        $b[$to] = [char]712
+        return $n - $gone + 1
     }
 
-    static [bool] Shares([string] $a, [string] $b) {
-        for ([int] $i = 0; $i -lt $a.Length; $i++) { if ($b.IndexOf($a[$i]) -ge 0) { return $true } }
-        return $false
+    # S and D, the plural and past endings, follow the last sound.
+    static [string] Ending([string] $s, [string] $kind) {
+        [char[]] $b = [char[]]::new($s.Length + 2)
+        for ([int] $i = 0; $i -lt $s.Length; $i++) { $b[$i] = $s[$i] }
+        [int] $n = [StudentWordParts]::Finish($b, $s.Length, $kind -ceq 'S')
+        return [string]::new($b, 0, $n)
     }
+    static [int] Finish([char[]] $b, [int] $n, [bool] $plural) {
+        [bool] $long = $true
+        [bool] $hard = $false
+        if ($n -gt 0) {
+            [char] $last = $b[$n - 1]
+            if ($plural) { $long = 'szʃʒʧʤ'.IndexOf($last) -ge 0; $hard = 'ptkfθ'.IndexOf($last) -ge 0 } else { $long = 'td'.IndexOf($last) -ge 0; $hard = 'pkfθsʃʧ'.IndexOf($last) -ge 0 }
+        }
+        if ($long) { $b[$n] = [char]618; $n++ }
+        [int] $end = 100
+        if ($plural) { $end = 122; if ($hard -and !$long) { $end = 115 } } elseif ($hard -and !$long) { $end = 116 }
+        $b[$n] = [char]$end
+        return $n + 1
+    }
+
+    static [bool] IsOpen([char] $c) { return 'aeiouy'.IndexOf($c) -ge 0 }
+    static [bool] Doubles([char] $c) { return 'bdfgklmnprstvz'.IndexOf($c) -ge 0 }
 
     # One vowel letter and one consonant at the end of a short word: it would have doubled before a vowel.
-    static [bool] WouldDouble([string] $stem) {
-        [int] $n = $stem.Length
-        if ($n -lt 3 -or 'bdfgklmnprstvz'.IndexOf($stem[$n - 1]) -lt 0 -or 'aeiou'.IndexOf($stem[$n - 2]) -lt 0) { return $false }
-        for ([int] $i = 0; $i -lt $n - 2; $i++) { if ('aeiouy'.IndexOf($stem[$i]) -ge 0) { return $false } }
+    [bool] WouldDouble([int] $start, [int] $n) {
+        if ($n -lt 3 -or ![StudentWordParts]::Doubles($this.Spelt[$start + $n - 1]) -or 'aeiou'.IndexOf($this.Spelt[$start + $n - 2]) -lt 0) { return $false }
+        for ([int] $i = 0; $i -lt $n - 2; $i++) { if ([StudentWordParts]::IsOpen($this.Spelt[$start + $i])) { return $false } }
         return $true
     }
 
@@ -4130,170 +4246,315 @@ class StudentWordParts {
     # been worn down to a schwa, and only its letter still says which it was. The vowel that loses the stress keeps a
     # lighter one, or wears down itself when it stands right beside the new one.
     # Before -ian and -ial the vowel is long unless it is an i: Canadian, editorial, but Brazilian.
-    static [string] Pull([string] $s, [string] $letters, [bool] $long) {
+    [int] Pull([char[]] $b, [int] $n, [int] $start, [int] $letters, [bool] $long) {
         # A last m with a beat of its own loses it: algorithm, algorithmic.
-        if ($letters.EndsWith('thm', [System.StringComparison]::Ordinal) -and $s.EndsWith('əm', [System.StringComparison]::Ordinal)) { $s = $s.Substring(0, $s.Length - 2) + 'm' }
+        if ($letters -ge 3 -and $n -ge 2 -and [int]$b[$n - 1] -eq 109 -and [int]$b[$n - 2] -eq 601 -and [int]$this.Spelt[$start + $letters - 1] -eq 109 -and [int]$this.Spelt[$start + $letters - 2] -eq 104 -and [int]$this.Spelt[$start + $letters - 3] -eq 116) { $b[$n - 2] = [char]109; $n-- }
         [int] $old = -1
         [int] $new = -1
         [int] $between = 0
-        for ([int] $i = 0; $i -lt $s.Length; $i++) {
-            if (![StudentWordParts]::IsVowel($s[$i])) { continue }
-            if ($i -gt 0 -and $s[$i - 1] -ceq [char]712) { $old = $i; $between = 0 } else { $between++ }
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            if (![StudentWordParts]::IsVowel($b[$i])) { continue }
+            if ($i -gt 0 -and [int]$b[$i - 1] -eq 712) { $old = $i; $between = 0 } else { $between++ }
             $new = $i
         }
-        if ($new -lt 0) { return $s }
-        [string] $v = $s.Substring($new, 1)
-        [string] $tail = $s.Substring($new + 1)
-        if ('əɪᵻʌ'.Contains($v)) {
-            [int] $at = $letters.Length - 1
-            while ($at -ge 0 -and 'aeiouy'.IndexOf($letters[$at]) -lt 0) { $at-- }
+        if ($new -lt 0) { return $n }
+        [int] $v = [int]$b[$new]
+        if ($v -eq 601 -or $v -eq 618 -or $v -eq 7547 -or $v -eq 652) {
+            [int] $at = $letters - 1
+            while ($at -ge 0 -and ![StudentWordParts]::IsOpen($this.Spelt[$start + $at])) { $at-- }
             if ($at -ge 0) {
-                [char] $c = $letters[$at]
-                [bool] $r = $tail.StartsWith('ɹ', [System.StringComparison]::Ordinal)
-                if ($c -ceq [char]97) { $v = 'æ'; if ($long) { $v = 'A'; if ($r) { $v = 'ɛ' } } }
-                elseif ($c -ceq [char]101) { $v = 'ɛ'; if ($long) { $v = 'i'; if ($r) { $v = 'ɪ' } } }
-                elseif ($c -ceq [char]111) { $v = 'ɑ'; if ($r) { $v = 'ɔ' }; if ($long) { $v = 'O' } }
-                elseif ($c -ceq [char]117) { $v = 'ʌ'; if ($long) { $v = 'u' } }
-                else { $v = 'ɪ' }
+                [int] $c = [int]$this.Spelt[$start + $at]
+                [bool] $r = $new + 1 -lt $n -and [int]$b[$new + 1] -eq 633
+                if ($c -eq 97) { $v = 230; if ($long) { $v = 65; if ($r) { $v = 603 } } }
+                elseif ($c -eq 101) { $v = 603; if ($long) { $v = 105; if ($r) { $v = 618 } } }
+                elseif ($c -eq 111) { $v = 593; if ($r) { $v = 596 }; if ($long) { $v = 79 } }
+                elseif ($c -eq 117) { $v = 652; if ($long) { $v = 117 } }
+                else { $v = 618 }
             }
         }
-        elseif ($tail.Length -gt 0 -and !$long) {
+        elseif ($new + 1 -lt $n -and !$long) {
             # A long vowel goes short: divine, divinity; cone, conic.
-            if ($v -ceq 'I') { $v = 'ɪ' } elseif ($v -ceq 'A') { $v = 'æ' } elseif ($v -ceq 'O') { $v = 'ɑ' } elseif ($v -ceq 'i') { $v = 'ɛ' }
+            if ($v -eq 73) { $v = 618 } elseif ($v -eq 65) { $v = 230 } elseif ($v -eq 79) { $v = 593 } elseif ($v -eq 105) { $v = 603 }
         }
-        [string] $head = $s.Substring(0, $new)
-        if ($head.EndsWith('ˌ', [System.StringComparison]::Ordinal) -or $head.EndsWith('ˈ', [System.StringComparison]::Ordinal)) { $head = $head.Substring(0, $head.Length - 1) }
-        if ($old -ge 0 -and $old -lt $new) {
-            if ($between -gt 1) { $head = $head.Replace('ˈ', 'ˌ') }
-            else {
-                [string] $was = $s.Substring($old, 1)
-                if ('æɑʌɛ'.Contains($was)) { $was = 'ə' }
-                $head = $s.Substring(0, $old - 1) + $was + $head.Substring($old + 1)
+        [bool] $loses = $old -ge 0 -and $old -lt $new
+        [int] $to = 0
+        for ([int] $i = 0; $i -lt $new; $i++) {
+            [int] $c = [int]$b[$i]
+            if ($i -eq $new - 1 -and ($c -eq 712 -or $c -eq 716)) { continue }
+            if ($loses -and $between -gt 1 -and $c -eq 712) { $c = 716 }
+            if ($loses -and $between -le 1) {
+                if ($i -eq $old - 1) { continue }
+                if ($i -eq $old -and ($c -eq 230 -or $c -eq 593 -or $c -eq 652 -or $c -eq 603)) { $c = 601 }
             }
+            $this.Moved[$to] = [char]$c; $to++
         }
-        return $head + 'ˈ' + $v + $tail
+        $this.Moved[$to] = [char]712; $this.Moved[$to + 1] = [char]$v; $to += 2
+        for ([int] $i = $new + 1; $i -lt $n; $i++) { $this.Moved[$to] = $b[$i]; $to++ }
+        [Array]::Copy($this.Moved, $b, $to)
+        return $to
     }
 
-    static [StudentWord] Put([StudentWordPiece] $p, [string] $text, [StudentWord] $inner) {
-        [string] $s = $inner.Sound
-        # A little l between consonants loses its own beat before a vowel: wrestle, wrestling.
-        if (!$p.Before -and $p.Was.Length -eq 0 -and $p.Sound.Length -gt 0 -and $inner.Text.EndsWith('le', [System.StringComparison]::Ordinal) -and $s.Length -gt 3 -and $s.EndsWith('əl', [System.StringComparison]::Ordinal) -and [StudentWordParts]::IsVowel($p.Sound[0])) { $s = $s.Substring(0, $s.Length - 2) + 'l' }
-        if ($p.Cut.Length -gt 0) {
-            if (!$s.EndsWith($p.Cut, [System.StringComparison]::Ordinal)) { return $null }
-            $s = $s.Substring(0, $s.Length - $p.Cut.Length)
+    # The sound of a reading, written at the start of a buffer. Returns its length, or -1 when the sound its piece removes is not there.
+    [int] Say([int] $w, [char[]] $b) {
+        [int] $piece = $this.PieceAt[$w]
+        if ($piece -lt 0 -and $this.SecondAt[$w] -lt 0) {
+            $this.Sequences.CopyTo($this.SoundAt[$w], $b, 0, $this.SoundSpan[$w])
+            return [StudentWordParts]::Alone($b, $this.SoundSpan[$w])
         }
-        if ($p.Stress -ceq 'Take') { $s = $s.Replace('ˈ', 'ˌ') }
-        if ($p.Stress -ceq 'Pull') { $s = [StudentWordParts]::Pull($s, $text.Substring(0, $text.Length - $p.Spelling.Length), $p.Sound.StartsWith('iə', [System.StringComparison]::Ordinal)) }
-        if ($p.Sound -ceq 'S' -or $p.Sound -ceq 'D') { $s = [StudentWordParts]::Ending($s, $p.Sound) }
-        elseif ($p.Before) { $s = $p.Sound + $s }
-        else { $s = $s + $p.Sound }
-        [StudentWord] $w = [StudentWord]::new()
-        $w.Text = $text; $w.Sound = $s; $w.Piece = $p; $w.Inner = $inner; $w.Pieces = $inner.Pieces + 1; $w.Known = [Math]::Min($inner.Known, $text.Length - $p.Spelling.Length)
-        return $w
+        [int] $inner = $this.InnerAt[$w]
+        [int] $n = $this.Say($inner, $b)
+        if ($piece -lt 0) {
+            # Joined: the first keeps the main stress.
+            [int] $more = $this.Say($this.SecondAt[$w], $this.Side)
+            for ([int] $i = 0; $i -lt $more; $i++) { [int] $c = [int]$this.Side[$i]; if ($c -eq 716) { continue }; if ($c -eq 712) { $c = 716 }; $b[$n] = [char]$c; $n++ }
+            return $n
+        }
+        [StudentWordPiece] $p = $this.List[$piece]
+        [string] $sound = $p.Sound
+        # A little l between consonants loses its own beat before a vowel: wrestle, wrestling.
+        if (!$p.Before -and $p.Was.Length -eq 0 -and $sound.Length -gt 0 -and $n -gt 3 -and [int]$b[$n - 1] -eq 108 -and [int]$b[$n - 2] -eq 601 -and [StudentWordParts]::IsVowel($sound[0])) {
+            [int] $end = $this.StartAt[$inner] + $this.LengthAt[$inner]
+            if ($this.LengthAt[$inner] -ge 2 -and [int]$this.Spelt[$end - 1] -eq 101 -and [int]$this.Spelt[$end - 2] -eq 108) { $b[$n - 2] = [char]108; $n-- }
+        }
+        [int] $cut = $p.Cut.Length
+        if ($cut -gt 0) {
+            if ($n -lt $cut) { return -1 }
+            for ([int] $i = 0; $i -lt $cut; $i++) { if ([int]$b[$n - $cut + $i] -ne [int]$p.Cut[$i]) { return -1 } }
+            $n -= $cut
+        }
+        if ($this.PieceStress[$piece] -eq 1) { for ([int] $i = 0; $i -lt $n; $i++) { if ([int]$b[$i] -eq 712) { $b[$i] = [char]716 } } }
+        elseif ($this.PieceStress[$piece] -eq 2) { $n = $this.Pull($b, $n, $this.StartAt[$w], $this.LengthAt[$w] - $p.Spelling.Length, $sound.Length -ge 2 -and [int]$sound[0] -eq 105 -and [int]$sound[1] -eq 601) }
+        if ($sound -ceq 'S') { return [StudentWordParts]::Finish($b, $n, $true) }
+        if ($sound -ceq 'D') { return [StudentWordParts]::Finish($b, $n, $false) }
+        [int] $add = $sound.Length
+        if ($p.Before) { for ([int] $i = $n - 1; $i -ge 0; $i--) { $b[$i + $add] = $b[$i] }; $sound.CopyTo(0, $b, 0, $add) }
+        else { $sound.CopyTo(0, $b, $n, $add) }
+        return $n + $add
+    }
+
+    [bool] Same([int] $a, [int] $b, [int] $n) {
+        if ($a -eq $b) { return $true }
+        for ([int] $i = 0; $i -lt $n; $i++) { if ([int]$this.Spelt[$a + $i] -ne [int]$this.Spelt[$b + $i]) { return $false } }
+        return $true
     }
 
     # The best of two: fewer pieces, then more letters from known words. An equal one with another sound is a rival.
-    static [StudentWord] Better([StudentWord] $a, [StudentWord] $b) {
-        if ([object]::ReferenceEquals($null, $a)) { return $b }
-        if ([object]::ReferenceEquals($null, $b)) { return $a }
-        if ($a.Pieces -ne $b.Pieces) { if ($a.Pieces -lt $b.Pieces) { return $a }; return $b }
+    [int] Better([int] $a, [int] $b) {
+        if ($a -lt 0) { return $b }
+        if ($b -lt 0) { return $a }
+        if ($this.PiecesAt[$a] -ne $this.PiecesAt[$b]) { if ($this.PiecesAt[$a] -lt $this.PiecesAt[$b]) { return $a }; return $b }
         # Two endings on the same word: the longer one is meant. Create, creation is -ation, not -ion.
-        if (![object]::ReferenceEquals($null, $a.Piece) -and ![object]::ReferenceEquals($null, $b.Piece) -and !$a.Piece.Before -and !$b.Piece.Before -and $a.Inner.Text -ceq $b.Inner.Text -and $a.Piece.Spelling.Length -ne $b.Piece.Spelling.Length) {
-            if ($a.Piece.Spelling.Length -gt $b.Piece.Spelling.Length) { return $a }
-            return $b
+        [int] $x = $this.PieceAt[$a]
+        [int] $y = $this.PieceAt[$b]
+        if ($x -ge 0 -and $y -ge 0 -and !$this.List[$x].Before -and !$this.List[$y].Before -and $this.List[$x].Spelling.Length -ne $this.List[$y].Spelling.Length) {
+            [int] $i = $this.InnerAt[$a]
+            [int] $j = $this.InnerAt[$b]
+            if ($this.LengthAt[$i] -eq $this.LengthAt[$j] -and $this.Same($this.StartAt[$i], $this.StartAt[$j], $this.LengthAt[$i])) { if ($this.List[$x].Spelling.Length -gt $this.List[$y].Spelling.Length) { return $a }; return $b }
         }
-        if ($a.Known -ne $b.Known) { if ($a.Known -gt $b.Known) { return $a }; return $b }
-        if ($a.Sound -cne $b.Sound) { $a.Rivals++ }
+        if ($this.KnownAt[$a] -ne $this.KnownAt[$b]) { if ($this.KnownAt[$a] -gt $this.KnownAt[$b]) { return $a }; return $b }
+        [int] $n = $this.Say($a, $this.Mine)
+        [int] $m = $this.Say($b, $this.Against)
+        [bool] $same = $n -eq $m
+        for ([int] $i = 0; $same -and $i -lt $n; $i++) { $same = [int]$this.Mine[$i] -eq [int]$this.Against[$i] }
+        if (!$same) { $this.RivalsAt[$a] += 1 }
         return $a
     }
 
+    # Where letters stand in the dictionary, or -1.
+    [int] Place([int] $start, [int] $n) {
+        if ($n -lt 3 -or $n -gt 16) { return -1 }
+        [int] $low = 0
+        [int] $high = $this.Begins[26]
+        [int] $c = [int]$this.Spelt[$start] - 97
+        if ($c -ge 0 -and $c -lt 26) { $low = $this.Begins[$c]; $high = $this.Begins[$c + 1] } else { $high = $this.Forms.Length -shr 4 }
+        while ($low -lt $high) {
+            [int] $mid = ($low + $high) -shr 1
+            [int] $at = $mid * 16
+            [int] $i = 0
+            while ($i -lt $n -and [int]$this.Spelt[$start + $i] -eq [int]$this.Forms[$at + $i]) { $i++ }
+            [int] $gap = 0
+            if ($i -lt $n) { $gap = [int]$this.Spelt[$start + $i] - [int]$this.Forms[$at + $i] } elseif ($n -lt 16) { $gap = 32 - [int]$this.Forms[$at + $n] }
+            if ($gap -eq 0) { if ($mid -eq $this.Hidden) { return -1 }; return $mid }
+            if ($gap -gt 0) { $low = $mid + 1 } else { $high = $mid }
+        }
+        return -1
+    }
+
     # A known word's reading as the first of the kinds wanted that it has. A word of no known kind answers from five letters.
-    [string] Find([string] $text, [string] $wanted) {
-        if ($text.Length -lt 3) { return '' }
-        [int] $id = $this.Place.Invoke($text)
-        if ($id -lt 0) { return '' }
-        [int] $flags = $this.Kinds.Invoke($id) -band 31
-        for ([int] $i = 0; $i -lt $wanted.Length; $i++) {
-            [int] $kind = [int]$wanted[$i] - 48
-            if (($flags -band (1 -shl $kind)) -eq 0) { continue }
-            [string] $found = $this.Reading.Invoke($id, $kind)
-            if ($found.Length -gt 0) { return $found.Split('|')[0] }
+    # A new reading, or -1.
+    [int] Find([int] $start, [int] $n, [int] $wanted) {
+        [int] $id = $this.Place($start, $n)
+        if ($id -lt 0) { return -1 }
+        # Four hexadecimal digits a word. The kinds are the last five bits.
+        [int] $has = [StudentWordParts]::Hex($this.Flags[$id * 4 + 3]) + 16 * ([StudentWordParts]::Hex($this.Flags[$id * 4 + 2]) -band 1)
+        [int] $other = [int]$this.Roles[$id] - 4096
+        for ([int] $rest = $wanted; $rest -gt 0; $rest = $rest -shr 3) {
+            [int] $kind = ($rest -band 7) - 1
+            if (($has -band (1 -shl $kind)) -eq 0) { continue }
+            [int] $length = $this.Reading($id, $other, $kind)
+            if ($length -ge 0) { return $this.Leaf($start, $n, $length) }
         }
-        if ($flags -eq 0 -and $text.Length -ge 5) { return $this.Reading.Invoke($id, 0).Split('|')[0] }
-        return ''
+        if ($has -eq 0 -and $n -ge 5) { return $this.Leaf($start, $n, $this.Reading($id, $other, 0)) }
+        return -1
+    }
+    # The length of a word's first reading as a kind, left ready for Leaf with its place; -1 when it has none as that kind.
+    [int] $ReadingAt
+    [int] Reading([int] $id, [int] $other, [int] $kind) {
+        [string] $table = $this.Offsets
+        [int] $at = $id * 3
+        if ($other -ne 0) { $table = $this.Alternates; $at = (($other - 1) * 5 + $kind) * 3 }
+        $this.ReadingAt = [int]$table[$at] - 4096 + ([int]$table[$at + 1] - 4096) * 4096
+        [int] $length = [int]$table[$at + 2] - 4096
+        if ($length -eq 0) { return -1 }
+        for ([int] $i = 0; $i -lt $length; $i++) { if ([int]$this.Sequences[$this.ReadingAt + $i] -eq 124) { return $i } }
+        return $length
+    }
+    [int] Leaf([int] $start, [int] $n, [int] $length) {
+        if ($length -le 0) { return -1 }
+        [int] $w = $this.Add($start, $n, -1, -1, -1, 0, $n)
+        $this.SoundAt[$w] = $this.ReadingAt; $this.SoundSpan[$w] = $length
+        return $w
     }
 
-    # A known word as it is, otherwise the best way to build it. Nothing when there is none.
-    [StudentWord] Build([string] $text, [string] $kinds, [int] $depth) {
-        [StudentWord] $best = $null
-        if ($this.Held.TryGetValue($text + $kinds, [ref] $best)) { return $best }
-        [string] $sound = $this.Find($text, $kinds)
-        if ($sound.Length -gt 0) {
-            $best = [StudentWord]::new()
-            $best.Text = $text; $best.Sound = [StudentWordParts]::Lone($sound); $best.Known = $text.Length
-            $this.Held.set_Item($text + $kinds, $best)
-            return $best
-        }
-        if ($depth -ge 5) { return $null }
-        return $this.Compose($text, $kinds, $depth)
+    [int] Add([int] $start, [int] $n, [int] $piece, [int] $inner, [int] $second, [int] $pieces, [int] $known) {
+        if ($this.Count -eq $this.PieceAt.Length) { $this.Room(2 * $this.Count) }
+        [int] $w = $this.Count
+        $this.Count = $w + 1
+        $this.StartAt[$w] = $start; $this.LengthAt[$w] = $n; $this.PieceAt[$w] = $piece; $this.InnerAt[$w] = $inner; $this.SecondAt[$w] = $second; $this.PiecesAt[$w] = $pieces; $this.KnownAt[$w] = $known; $this.RivalsAt[$w] = 0
+        return $w
     }
 
-    # The best way to build a word without looking the whole word up.
-    [StudentWord] Compose([string] $text, [string] $kinds, [int] $depth) {
-        [StudentWord] $best = $null
-        for ([int] $i = 0; $i -lt $this.List.Length; $i++) {
+    # A known word as it is, otherwise the best way to build it, or -1. Depth is part of the question: a word asked for deeper
+    # down has fewer ways to be built.
+    [int] Build([int] $start, [int] $n, [int] $kinds, [int] $depth) {
+        if ($n -lt 2) { return -1 }
+        [int] $key = $kinds * 8 + $depth
+        [int] $hash = $key
+        for ([int] $i = 0; $i -lt $n; $i++) { $hash = ($hash * 31 + [int]$this.Spelt[$start + $i]) -band 0xFFFFFF }
+        $hash = ($hash -bxor ($hash -shr 9)) -band 511
+        [int] $a = $this.Bucket[$hash]
+        while ($a -gt 0) {
+            if ($this.AnswerKey[$a] -eq $key -and $this.AnswerLength[$a] -eq $n -and $this.Same($this.AnswerStart[$a], $start, $n)) { return $this.Answer[$a] }
+            $a = $this.AnswerNext[$a]
+        }
+        [int] $w = $this.Find($start, $n, $kinds)
+        if ($w -lt 0 -and $depth -lt 5) { $w = $this.Assemble($start, $n, $kinds, $depth) }
+        if ($this.Answers + 1 -eq $this.Answer.Length) { $this.AnswerRoom(2 * $this.Answer.Length) }
+        $this.Answers += 1
+        $a = $this.Answers
+        $this.AnswerKey[$a] = $key; $this.AnswerStart[$a] = $start; $this.AnswerLength[$a] = $n; $this.Answer[$a] = $w; $this.AnswerNext[$a] = $this.Bucket[$hash]; $this.Bucket[$hash] = $a
+        return $w
+    }
+
+    # A stem spelled anew: its letters, and the ones the piece took the place of. Returns where it begins.
+    [int] Respell([int] $start, [int] $n, [string] $more) {
+        [int] $at = $this.SpeltEnd
+        if ($at + $n + $more.Length -gt $this.Spelt.Length) { [char[]] $wide = [char[]]::new(2 * $this.Spelt.Length); [Array]::Copy($this.Spelt, $wide, $at); $this.Spelt = $wide }
+        [Array]::Copy($this.Spelt, $start, $this.Spelt, $at, $n)
+        $more.CopyTo(0, $this.Spelt, $at + $n, $more.Length)
+        $this.SpeltEnd = $at + $n + $more.Length
+        return $at
+    }
+
+    [bool] Fits([string] $spelling, [int] $at) {
+        for ([int] $i = 0; $i -lt $spelling.Length; $i++) { if ([int]$this.Spelt[$at + $i] -ne [int]$spelling[$i]) { return $false } }
+        return $true
+    }
+
+    # The best way to build letters without looking them all up as one word, or -1.
+    [int] Assemble([int] $start, [int] $length, [int] $kinds, [int] $depth) {
+        [int] $best = -1
+        [int] $bits = 0
+        for ([int] $rest = $kinds; $rest -gt 0; $rest = $rest -shr 3) { $bits = $bits -bor (1 -shl (($rest -band 7) - 1)) }
+        [int] $before = -1
+        [int] $after = -1
+        [int] $c = [int]$this.Spelt[$start] - 97
+        if ($c -ge 0 -and $c -lt 26) { $before = $this.Firsts[$c] }
+        $c = [int]$this.Spelt[$start + $length - 1] - 97
+        if ($c -ge 0 -and $c -lt 26) { $after = $this.Lasts[$c] }
+        # Pieces are tried in the order of the list, whichever side they go on, because the first of two equals stays.
+        while ($before -ge 0 -or $after -ge 0) {
+            [int] $i = $after
+            if ($after -lt 0 -or ($before -ge 0 -and $before -lt $after)) { $i = $before; $before = $this.PieceNext[$before] } else { $after = $this.PieceNext[$after] }
+            if (($bits -band $this.PieceGives[$i]) -eq 0) { continue }
             [StudentWordPiece] $p = $this.List[$i]
-            [int] $n = $text.Length - $p.Spelling.Length
-            if ($n -lt 2 -or ![StudentWordParts]::Shares($kinds, $p.Gives)) { continue }
+            [int] $n = $length - $p.Spelling.Length
+            if ($n -lt 2) { continue }
             if ($p.Before) {
-                if ($n -ge 3 -and $text.StartsWith($p.Spelling, [System.StringComparison]::Ordinal)) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $text.Substring($p.Spelling.Length), $depth)) }
+                if ($n -ge 3 -and $this.Fits($p.Spelling, $start)) { $best = $this.Better($best, $this.With($i, $start, $length, $start + $p.Spelling.Length, $n, $depth)) }
                 continue
             }
-            if (!$text.EndsWith($p.Spelling, [System.StringComparison]::Ordinal)) { continue }
-            [string] $stem = $text.Substring(0, $n)
-            if ($p.Was.Length -gt 0) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem + $p.Was, $depth)); continue }
-            [char] $last = $stem[$n - 1]
-            [bool] $open = 'aeiouy'.IndexOf($p.Spelling[0]) -ge 0
-            [StudentWord] $silent = $null
-            if ($open -and $last -cne [char]101 -and ($n -lt 3 -or $last -cne $stem[$n - 2])) { $silent = $this.With($p, $text, $stem + 'e', $depth) }
+            if (!$this.Fits($p.Spelling, $start + $n)) { continue }
+            if ($p.Was.Length -gt 0) { [int] $was = $this.Respell($start, $n, $p.Was); $best = $this.Better($best, $this.With($i, $start, $length, $was, $n + $p.Was.Length, $depth)); continue }
+            [char] $last = $this.Spelt[$start + $n - 1]
+            [bool] $twice = $n -ge 3 -and [int]$last -eq [int]$this.Spelt[$start + $n - 2]
+            [bool] $open = [StudentWordParts]::IsOpen($p.Spelling[0])
+            [int] $silent = -1
+            if ($open -and [int]$last -ne 101 -and !$twice) { [int] $e = $this.Respell($start, $n, 'e'); $silent = $this.With($i, $start, $length, $e, $n + 1, $depth) }
             # Hoping is hope; hop would have been hopping. Otherwise the word as it stands comes first.
-            if ([object]::ReferenceEquals($null, $silent) -or ![StudentWordParts]::WouldDouble($stem)) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem, $depth)) }
-            $best = [StudentWordParts]::Better($best, $silent)
-            if ($open) {
-                if ($n -ge 3 -and $last -ceq $stem[$n - 2] -and 'bdfgklmnprstvz'.IndexOf($last) -ge 0) { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem.Substring(0, $n - 1), $depth)) }
-            }
-            if ($n -ge 3 -and $last -ceq [char]105 -and $p.Spelling -cne 'ing') { $best = [StudentWordParts]::Better($best, $this.With($p, $text, $stem.Substring(0, $n - 1) + 'y', $depth)) }
+            if ($silent -lt 0 -or !$this.WouldDouble($start, $n)) { $best = $this.Better($best, $this.With($i, $start, $length, $start, $n, $depth)) }
+            $best = $this.Better($best, $silent)
+            if ($open -and $twice -and [StudentWordParts]::Doubles($last)) { $best = $this.Better($best, $this.With($i, $start, $length, $start, $n - 1, $depth)) }
+            if ($n -ge 3 -and [int]$last -eq 105 -and $p.Spelling -cne 'ing') { [int] $y = $this.Respell($start, $n - 1, 'y'); $best = $this.Better($best, $this.With($i, $start, $length, $y, $n, $depth)) }
         }
-        # Two known words joined. The first keeps the main stress.
+        # Two known words joined: 0, 1 or 2 and then 0 or 1, in that order, as Order writes them.
         if ($depth -lt 3) {
-            for ([int] $at = 3; $at -le $text.Length - 3; $at++) {
-                if ($this.IsPiece($text.Substring(0, $at), $true) -or $this.IsPiece($text.Substring($at), $false)) { continue }
-                if ($this.Find($text.Substring(0, $at), '012').Length -eq 0 -or $this.Find($text.Substring($at), '01').Length -eq 0) { continue }
-                [StudentWord] $w = [StudentWord]::new()
-                $w.Text = $text
-                $w.Inner = $this.Build($text.Substring(0, $at), '012', $depth + 1)
-                $w.Second = $this.Build($text.Substring($at), '01', $depth + 1)
-                $w.Sound = $w.Inner.Sound + $w.Second.Sound.Replace('ˌ', '').Replace('ˈ', 'ˌ')
-                $w.Pieces = 2
-                $w.Known = $text.Length
-                $best = [StudentWordParts]::Better($best, $w)
+            for ([int] $at = 3; $at -le $length - 3; $at++) {
+                if ($at -gt 16 -or $length - $at -gt 16) { continue }
+                [int] $one = $this.Find($start, $at, 209)
+                if ($one -lt 0) { continue }
+                [int] $two = $this.Find($start + $at, $length - $at, 17)
+                if ($two -lt 0 -or $this.IsPiece($start, $at, $true) -or $this.IsPiece($start + $at, $length - $at, $false)) { continue }
+                $best = $this.Better($best, $this.Add($start, $length, -1, $one, $two, 2, $length))
             }
         }
         return $best
     }
 
     # -ability and -less are also words, but not ones to join.
-    [bool] IsPiece([string] $text, [bool] $before) {
-        for ([int] $i = 0; $i -lt $this.List.Length; $i++) { if ($this.List[$i].Before -eq $before -and $this.List[$i].Spelling -ceq $text) { return $true } }
+    [bool] IsPiece([int] $start, [int] $n, [bool] $before) {
+        [int] $i = -1
+        [int] $c = 0
+        if ($before) { $c = [int]$this.Spelt[$start] - 97; if ($c -ge 0 -and $c -lt 26) { $i = $this.Firsts[$c] } }
+        else { $c = [int]$this.Spelt[$start + $n - 1] - 97; if ($c -ge 0 -and $c -lt 26) { $i = $this.Lasts[$c] } }
+        while ($i -ge 0) { if ($this.List[$i].Spelling.Length -eq $n -and $this.Fits($this.List[$i].Spelling, $start)) { return $true }; $i = $this.PieceNext[$i] }
         return $false
     }
 
-    [StudentWord] With([StudentWordPiece] $p, [string] $text, [string] $stem, [int] $depth) {
-        if ($stem.Length -lt 2) { return $null }
-        [StudentWord] $inner = $this.Build($stem, $p.Of, $depth + 1)
-        if ([object]::ReferenceEquals($null, $inner)) { return $null }
-        if (![object]::ReferenceEquals($null, $inner.Piece) -and $inner.Piece.Spelling -ceq $p.Spelling) { return $null }
-        return [StudentWordParts]::Put($p, $text, $inner)
+    # A piece on the best way to build its stem, or -1.
+    [int] With([int] $piece, [int] $start, [int] $length, [int] $stem, [int] $n, [int] $depth) {
+        [int] $inner = $this.Build($stem, $n, $this.PieceOf[$piece], $depth + 1)
+        if ($inner -lt 0) { return -1 }
+        [StudentWordPiece] $p = $this.List[$piece]
+        if ($this.PieceAt[$inner] -ge 0 -and $this.List[$this.PieceAt[$inner]].Spelling -ceq $p.Spelling) { return -1 }
+        [int] $w = $this.Add($start, $length, $piece, $inner, -1, $this.PiecesAt[$inner] + 1, [Math]::Min($this.KnownAt[$inner], $length - $p.Spelling.Length))
+        if ($p.Cut.Length -gt 0 -and $this.Say($w, $this.Mine) -lt 0) { return -1 }
+        return $w
+    }
+
+    # The best way to build a word, given in lower case, without looking the whole word up, with its parts as objects. Nothing
+    # when there is none.
+    [StudentWord] Compose([string] $text, [string] $kinds) {
+        [int] $n = $text.Length
+        if ($n -lt 1 -or $n -gt $this.Longest) { return $null }
+        [Array]::Clear($this.Bucket)
+        $this.Answers = 0; $this.Count = 0; $this.SpeltEnd = $n
+        $text.CopyTo(0, $this.Spelt, 0, $n)
+        [int] $w = $this.Assemble(0, $n, [StudentWordParts]::Order($kinds), 0)
+        if ($w -lt 0) { return $null }
+        return $this.Made($w)
+    }
+
+    [StudentWord] Made([int] $w) {
+        [StudentWord] $made = [StudentWord]::new()
+        $made.Text = [string]::new($this.Spelt, $this.StartAt[$w], $this.LengthAt[$w])
+        [int] $n = $this.Say($w, $this.Mine)
+        $made.Sound = [string]::new($this.Mine, 0, $n)
+        $made.Pieces = $this.PiecesAt[$w]; $made.Known = $this.KnownAt[$w]; $made.Rivals = $this.RivalsAt[$w]
+        if ($this.PieceAt[$w] -ge 0) { $made.Piece = $this.List[$this.PieceAt[$w]] }
+        if ($this.InnerAt[$w] -ge 0) { $made.Inner = $this.Made($this.InnerAt[$w]) }
+        if ($this.SecondAt[$w] -ge 0) { $made.Second = $this.Made($this.SecondAt[$w]) }
+        return $made
     }
 }
 
@@ -4324,7 +4585,7 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
     foreach ($row in $ShortForms) { if ($row -and $row[0] -cne '#') { $f = $row.Split(','); $short.Add($f[0], $f[1]) } }
     $spell = $Lexicon.Assembly.GetType('CorePolish', $true).GetMethod('Spell').CreateDelegate([Func[string, string]])
     $inner = $Frontend.Pronounce; $same = { param($x) ([string]$x).Replace('ˈ', '').Replace('ˌ', '') }; $endings = [regex]"^(?:[A-Za-z]{2,})['\u2019][sS]$|^(?:[B-DF-HJ-NP-TV-Z]{2,5})s$"
-    $made = $Kernel::new((@($Pieces | Where-Object { $_ -and $_[0] -cne '#' }) -join ';'), $Lexicon.GetMethod('Find').CreateDelegate([Func[string, int]]), $Lexicon.GetMethod('Capabilities').CreateDelegate([Func[int, int]]), $Lexicon.GetMethod('Phones').CreateDelegate([Func[int, int, string]]))
+    $made = $Kernel::new((@($Pieces | Where-Object { $_ -and $_[0] -cne '#' }) -join ';'), $Lexicon::Forms(), $Lexicon::Flags(), $Lexicon::Offsets(), $Lexicon::RoleIndexes(), $Lexicon::Alternates(), $Lexicon::Sequences())
     $pronounce = {
         param([string] $Sentence)
         $result = $inner.Invoke($Sentence); $built = [Collections.Generic.List[object]]::new(); $edits = [Collections.Generic.List[object]]::new()
@@ -4373,7 +4634,7 @@ function Open-StudentWordParts($Frontend, [type] $Lexicon, [type] $Kernel, [stri
                 $spoken = switch ($listed ? $way : 'Letters') { 'Letters' { $spell.Invoke($lower.ToUpperInvariant()) } 'Plural' { $Kernel::Ending($spell.Invoke($lower.Substring(0, $lower.Length - 1).ToUpperInvariant()), 'S') } default { $way } }
             } else {
                 if (!$guessed) { continue }
-                $word = $made.Compose($lower, '01234', 0); $book = ''; $known = $stress.TryGetValue($lower, [ref]$book)
+                $word = $made.Compose($lower, '01234'); $book = ''; $known = $stress.TryGetValue($lower, [ref]$book)
                 $law = 0; if (!$known) { foreach ($n in 5..2) { if ($lower.Length -ge $n + 2 -and ($law = [int]$laws[$lower.Substring($lower.Length - $n)])) { break } } }
                 # With no parts to go by, the learned rules speak in place of the phonemizer's guess, their own stress included. A reading
                 # without a vowel, as of hm, is no reading, and the guess stays.
