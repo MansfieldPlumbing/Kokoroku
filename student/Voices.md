@@ -37,6 +37,7 @@ Compare the loudness of every line with its neighbours, a very short one include
 
 - Until 2026-12-24 levels were set for each passage from its length and pitch, with a constant for each voice. That made short lines loud: on the PC, 6.7 dB for Alloy on "Tom had mentioned it off-handedly" and 12 dB on two words.
 - With one steady set, one sentence cut at six places stays within 1.4 dB of the voice's own measured levels from 138 ticks up, for Heart and Alloy. At 108 ticks Heart is 2.4 dB quieter. PC renders, loudness only.
+- Scott approved Alloy's sound with the steady set from a PC clip. It is not offered until a phone run sounds the same.
 - Alloy needs no trim: over the five long passages it is 0.3 dB from Heart.
 - Puck has levels and has not been heard. It renders 3 to 4 dB louder than Heart, so it probably needs a trim.
 - Timing and melody are Heart's for every voice.

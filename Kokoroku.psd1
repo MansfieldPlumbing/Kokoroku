@@ -120,8 +120,7 @@
         # How to add one: student/Voices.md
         Calibrated = @{
             af_alloy = @{ Label = 'Alloy'; Height = 0.717; GainDb = 0.0
-                Heard = 'Scott, 2026-12-24, of the one steady level set: "way way better"'
-                Open = 'Heart''s timing and melody at Alloy''s height' }
+                Open = 'Scott, 2026-12-24, of a PC clip with the steady level set: "way way better". Not offered until a phone run sounds the same: then this becomes Heard. Heart''s timing and melody at Alloy''s height' }
             af_aoede = @{ Label = 'Aoede'; Height = 0.896; GainDb = 0.0; Open = 'Not heard' }
             af_bella = @{ Label = 'Bella'; Height = 1.031; GainDb = 0.0; Open = 'Not heard' }
             af_nicole = @{ Label = 'Nicole'; Height = 0.779; GainDb = 0.0; Open = 'Not heard' }
