@@ -54,9 +54,38 @@
         @{ File = 'Invoke-SpeakerObservation.ps1'; Names = 'row Row' }
         @{ File = 'Invoke-SpeakerObservation.ps1'; Names = 'State state' }
         @{ File = 'Invoke-SpeakerObservation.ps1'; Names = 'TokenHash tokenHash' }
+        @{ File = 'Kokoro.LiveStateCheck.ps1'; Names = 'to To(property)' }
         @{ File = 'Kokoroku.ps1'; Names = 'kinds Kinds(property)' }
         @{ File = 'Kokoroku.ps1'; Names = 'place Place(property)' }
         @{ File = 'Kokoroku.ps1'; Names = 'reading Reading(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'adds Adds(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'at At(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'capable Capable(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'digest Digest(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'fact Fact(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'facts Facts(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'find Find(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'given Given(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'happened Happened(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'high High(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'kind Kind(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'low Low(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'most Most(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'ordered Ordered(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'part Part(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'points Points(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'said Said(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'seed Seed(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'small Small(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'sounds Sounds(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'source Source(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'used Used(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'verbs Verbs(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'words Words(property)' }
+        @{ File = 'Kokoroku.ps1'; Names = 'written Written(property)' }
+        @{ File = 'Test-Talk.ps1'; Names = 'Size size' }
+        @{ File = 'Test-Talk.ps1'; Names = 'Talk talk' }
+        @{ File = 'Test-Talk.ps1'; Names = 'Text text' }
         @{ File = 'Start-SpeakerAcquisition.ps1'; Names = 'case Case' }
         @{ File = 'Start-SpeakerAcquisition.ps1'; Names = 'Row row' }
         @{ File = 'Start-SpeakerAcquisition.ps1'; Names = 'Value value' }

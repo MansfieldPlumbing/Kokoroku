@@ -3,7 +3,13 @@
 # made side by side (about 1 GB each) and kept in -Work, so that a failed merge can be tried again without them.
 # Writes the library, folded-tables.clixml, live-layout.clixml, which has what the producer needs, and library-source.clixml: the commit it
 # was made from, clean only if nothing was changed from the start of the three builds to the end of the merge.
-param([Parameter(Mandatory)][string]$OutputDirectory,[Parameter(Mandatory)][string]$Work,[ValidateSet(2,4,8,16)][int]$Slots=4,[ValidateRange(-1,2)][int]$Part=-1,[switch]$MergeOnly)
+# Between spans only the parts of each section's state that are read again are kept. Each build runs its spans with everything else marked
+# unknown, and stops if an unknown byte gets anywhere (src/jobs/Kokoro.LiveStateCheck.ps1): 10 to 20 minutes of the build.
+param([Parameter(Mandatory)][string]$OutputDirectory,[Parameter(Mandatory)][string]$Work,[ValidateSet(2,4,8,16)][int]$Slots=4,[ValidateRange(-1,2)][int]$Part=-1,[switch]$MergeOnly,
+    # A generator option that the sound does not change with, not in the default build.
+    [switch]$MatrixLockApi,
+    # For trials: the build without that check. Its library is never marked clean.
+    [switch]$SkipStateCheck)
 $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnostics.Stopwatch]::StartNew()
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'
 . (Join-Path $root 'Invoke-HexagonDevelopment.ps1')
@@ -12,17 +18,24 @@ $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnosti
 . (Join-Path $root 'src/jobs/Kokoro.StepFile.ps1')
 $options=@{Frames=169561;BatchTiles=4;HvxThreads=4;AdaInMode='Constants';Tail=$true;Front=$true;Whole=$true;Source=$true;Schedule='Backward';SpanTiles=120
     SeededNoise=$true;WeightPlanes=1;ResidentSourceChannels=@(128,256);AsyncWeights=$true;HostCoefficients=$true;VectorPackets=$true;PowerVotes=@('HvxPower','CoreMax','HmxPower')
-    SpanSource=$true;WorkspaceWindows=$true;SpinLimitMs=1000;InputRing=$Slots;InputRingMailbox=$true;PcmRing=$true;InputRingOnly=$true;LevelBanks=$true;StreamSeeds=$true;InputRingWaitMs=60000;SpanClock=$true}
+    SpanSource=$true;WorkspaceWindows=$true;SpinLimitMs=1000;InputRing=$Slots;InputRingMailbox=$true;PcmRing=$true;InputRingOnly=$true;LevelBanks=$true;StreamSeeds=$true;InputRingWaitMs=60000;SpanClock=$true
+    ContinuousCombine=$true;ContinuousFront=$true;FillSetupOnce=$true;JoinedTail=$true;LiveState=$true}
+if($MatrixLockApi){ $options.MatrixLockApi=$true }; $extra=@('MatrixLockApi','SkipStateCheck' | Where-Object { $PSBoundParameters[$_] })
 if($Part -ge 0){
     $o=$options.Clone(); $o.Frames+=23040*$Part; $o.SpanEndFromProducer=$true; $o.KeepRingTags=$true
     $job=New-KokoroGenerator60x16RunSteps @o; "Steps after $([int]$clock.Elapsed.TotalSeconds) s"
+    if(-not $SkipStateCheck){ . (Join-Path $root 'src/jobs/Kokoro.LiveStateCheck.ps1')   # a state that misses something stops the build here
+        # Each of the three builds checks some of the sections: the merge accepts them only if their code is the same.
+        $mine=@(@('_c128'),@('_c256','_n256'),@('_n128'))[$Part]
+        Test-KokoroLiveState -Steps $job.Steps -Map $job.Layout.LiveState -Sections $mine; "Live state checked after $([int]$clock.Elapsed.TotalSeconds) s" }
+    $kept=[Collections.Generic.List[hashtable]]::new(); foreach($step in $job.Steps){ if(-not ($step.Op -ceq 'label' -and $step.Name.StartsWith('live_'))){ $kept.Add($step) } }; $job.Steps=$kept
     Write-KokoroSteps "$Work/steps$Part.bin" $job.Steps
     [pscustomobject]$job.Layout | Export-Clixml -Depth 8 "$Work/layout$Part.xml"; "Written after $([int]$clock.Elapsed.TotalSeconds) s"; return
 }
 if(-not $MergeOnly){
     if(Test-Path -LiteralPath $Work){ throw 'Choose a new work directory, or -MergeOnly.' }; $null=New-Item -ItemType Directory -Path $Work
-    Get-KokoroSourceState $root | Export-Clixml -LiteralPath "$Work/source.clixml"
-    $made=@(foreach($p in 0,1,2){ Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList @('-NoProfile','-File',"`"$PSCommandPath`"",'-OutputDirectory',"`"$OutputDirectory`"",'-Work',"`"$Work`"",'-Slots',$Slots,'-Part',$p) -PassThru -NoNewWindow -RedirectStandardOutput "$Work/part$p.log" -RedirectStandardError "$Work/part$p.err" })
+    $source=Get-KokoroSourceState $root; if($SkipStateCheck){ $source.Clean=$false }; $source | Export-Clixml -LiteralPath "$Work/source.clixml"
+    $made=@(foreach($p in 0,1,2){ Start-Process -FilePath (Get-Process -Id $PID).Path -ArgumentList (@('-NoProfile','-File',"`"$PSCommandPath`"",'-OutputDirectory',"`"$OutputDirectory`"",'-Work',"`"$Work`"",'-Slots',$Slots,'-Part',$p)+@($extra | ForEach-Object { "-$_" })) -PassThru -NoNewWindow -RedirectStandardOutput "$Work/part$p.log" -RedirectStandardError "$Work/part$p.err" })
     foreach($one in $made){ $null=$one.Handle; $one.WaitForExit() }; if(@($made | Where-Object ExitCode).Count){ throw "A build failed: $((Get-Content "$Work/part*.err" | Select-Object -Last 6) -join ' ')" }
     "Three builds after $([int]$clock.Elapsed.TotalSeconds) s" }
 if(Test-Path -LiteralPath $OutputDirectory){ throw 'Choose a new output directory.' }
