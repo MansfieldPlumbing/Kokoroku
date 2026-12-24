@@ -31,7 +31,7 @@
             None = @{ Status = 'Production'; Needs = @()
                 About = 'Each word is said from its place and from who was named before.'
                 Open = '' }
-            Sentence = @{ Status = 'Candidate'; Needs = @('Package')
+            Sentence = @{ Status = 'Candidate'; Needs = @('Package', 'WordBearings')
                 About = 'What a word does among the others: an answer, a contrast, an aside, something announced, something taken up again. A line where the text settles nothing is said as with None. Needs Pronunciation Objects and Timing Context.'
                 Open = 'Three clips of an earlier version were picked out by one listener. This version is not heard yet' }
         }
@@ -229,6 +229,8 @@
             Producer = 'student/Build-StudentAcousticField.ps1' }
         Melody = @{ Pack = $true; In = 'Repository'; File = 'student/melody/heart.bin'; Kind = 'Relationship'; SHA256 = 'B1F87FD5C65C27EA33408E429101FACA57B47A897DD1E6AA57FB97F7C82C9473'
             Source = 'Decision trees fitted to the original Heart reading stretches of 14 novels. See student/ContextTypes.md' }
+        WordBearings = @{ Pack = $true; In = 'Repository'; File = 'student/word-bearings.txt'; Kind = 'Relationship'; SHA256 = '520A3506BC2280EE7D6FD855D8895F42CF102E86FF05B3B4297D244E345C63CE'
+            Source = 'Chosen by hand from verbs under die, lose, hurt, deceive, win and save in Open English WordNet 2025 (CC BY 4.0)' }
         ContextTypes = @{ Pack = $true; In = 'Repository'; File = 'student/context-types.txt'; Kind = 'Relationship'; SHA256 = 'CCAE398B0147B616957F2901ED3B4CB5E1620DD5C10BC6CE129BC336BDA7157D'
             Source = 'Small words from the Helsinki Prosody Corpus (CC BY 4.0), reporting verbs counted in the Project Dialogism Novel Corpus' }
         CommaRules = @{ Pack = $true; In = 'Repository'; File = 'student/comma-rules.txt'; Kind = 'Relationship'; SHA256 = '094F13828F5A6F94AD6A455DCD9A62E23E90090790EB6DBB2EB0FA7F394509F2'

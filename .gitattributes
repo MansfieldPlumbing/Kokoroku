@@ -32,6 +32,7 @@
 /assets/** binary
 /student/heart-generator-sites.txt text eol=lf
 /student/context-types.* text eol=lf
+/student/word-bearings.txt text eol=lf
 /student/melody/*.bin binary
 /student/comma-rules.txt text eol=lf
 /student/breath-rules.txt text eol=lf

@@ -1,0 +1,21 @@
+# What an event is to the one it happens to. Read by StudentWordIds in Kokoroku.ps1. See student/Syllabus.md.
+# Chosen by hand from the verbs whose first senses lie under die, lose, hurt, deceive, win and save in Open English WordNet 2025 (CC BY 4.0) and that
+# occur in 100,000 sentences of audiobooks. A word that is as often something else is left out: break, beat, sink, miss, stone, single.
+# Regular endings are found from the plain form. Forms that are not regular are written out. A form is listed alone where only it is sure: lied, not lie.
+# A line with + is two words that mean it together; none+ is where they do not.
+loss die dies died dying perish drown collapse starve faint suffer bleed lose lost losing disappear vanish
+loss+ pass away; break down; broke down; fall apart; fell apart; give up
+none+ die down; die laughing; die out; die for; die to; lose weight; lose track; lose count; lose sight; lose no
+harm kill hurt murder destroy ruin shoot shot attack wound injure abandon threaten arrest rob punish torture poison strangle stab dismiss evict reject wreck fire hit
+wrong lied steal steals stole stolen betray cheat deceive trick rob swindle mock insult slander blackmail humiliate molest dupe
+wrong+ lie to; lied to; lying to; cheat on; walk out; make fun; made fun
+good win wins won winning graduate succeed recover marry heal survive triumph
+good+ get married; got married; get engaged; got engaged; get better; got better; come home; came home; pull through; pulled through
+help save rescue cure forgive adopt reunite
+ill dead gone missing sick ill dying hurt wounded paralyzed paralysed bankrupt
+well safe alive cured healed pregnant engaged free
+near mother father mom mum dad mama papa mommy daddy parents son daughter baby child children kid kids boy girl brother sister twin husband wife partner fiance fiancee boyfriend girlfriend lover friend friends uncle aunt cousin nephew niece grandmother grandfather grandma grandpa grandson granddaughter family neighbor neighbour teacher roommate dog cat puppy kitten pony horse pet home house job
+daily bark meow purr growl howl chirp quack moo bleat breathe blink yawn sneeze cough snore sleep slept eat ate eaten drink drank sit sat stand stood walk
+news news heard hear learned learnt told realized realised hears
+news+ find out; found out; turn out; turns out; turned out; guess what
+if if unless whether might may could would should will shall can must almost nearly never maybe perhaps suppose imagine wish hope hoped fear feared afraid let nobody
