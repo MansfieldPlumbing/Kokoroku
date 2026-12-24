@@ -1,0 +1,5 @@
+$ErrorActionPreference='Stop'; $t=[Reflection.Assembly]::LoadFile("$PWD/build/match/StudentMatch.dll").GetType('StudentMatch',$true); $r=[IO.File]::ReadAllText("$PWD/build/match/ref.json")|ConvertFrom-Json
+$n=$t::new(); "read $($n.Load([IO.File]::ReadAllBytes("$PWD/build/match/t.bin")))"; $m=$t::new(); $null=$m.Load([IO.File]::ReadAllBytes("$PWD/build/match/d.bin")); $k=[int[]](0..($r.p.Length-1)); $asked=[int[]]$r.A;$C=[int[]]$r.C;$T0=[int[]]$r.T
+foreach($z in 1..40){ $w=[Diagnostics.Stopwatch]::StartNew(); $y=$n.Draw($r.p,$k,$asked,$C,$T0); $a=$w.Elapsed.TotalMilliseconds; $d=$m.Last($r.p,$k,$asked,$C); $b=$w.Elapsed.TotalMilliseconds-$a }
+$off=0.0; for($i=0;$i -lt $y.Length;$i++){$off=[Math]::Max($off,[Math]::Abs($y[$i]-$r.Y[$i]))}; $o2=0.0; for($i=0;$i -lt $d.Length;$i++){$o2=[Math]::Max($o2,[Math]::Abs($d[$i]-$r.D[$i]))}
+"$($y.Length/3) steps ($($y.Length/240) s of speech), $($r.Y.Length/3) wanted; furthest off $off, lengths $o2; draw $a ms, lengths $b ms; keep $((($t::Keep($r.p)) -join ' ') -ceq ($k -join ' '))"

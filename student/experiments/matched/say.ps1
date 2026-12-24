@@ -1,0 +1,6 @@
+# say.ps1 name part of 'Timing=..;Pitch=..' : reads the 60 lines and keeps lengths, pitch, energy
+param([string]$Name,[string]$Swap,[string]$Lines="$PWD/build/match/lines.txt",[string]$Base='Preferred',[switch]$Plain)
+$ErrorActionPreference='Stop'; [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'; $src="$PWD/Kokoroku.ps1"; . $src; $all=Open-Kokoroku $src "$PWD/build/test-assets" $Base; if($Swap){$h=@{}; foreach($p in $Swap.Split(';')){$a=$p.Split('=');$h[$a[0]]=$a[1]}; $all=$all.With($h)}
+$r=$Plain ? $null : [StudentReading]::new(42); $null=Invoke-KokorokuStages $all 'It was cold, and the wind had been blowing.' @{} $null $false $null; $o=[IO.StreamWriter]::new("$PWD/build/match/said-$Name.jsonl"); $clock=[ordered]@{}; $w=[Diagnostics.Stopwatch]::StartNew(); $len=0
+foreach($l in [IO.File]::ReadAllLines($Lines)){ try{ $x=Invoke-KokorokuStages $all $l $clock $null $false $r; $len+=$x.F0.Length/80; $o.WriteLine((@{Text=$l;Phones=[string]$x.Phones;Words=@($x.Contexts.Words);From=$x.Contexts.From;To=$x.Contexts.To;Types=$x.Contexts.Types;D=$x.Durations;F0=$x.F0;N=$x.N}|ConvertTo-Json -Compress)) }catch{ "$l : $_"; $o.WriteLine('null') } }
+$o.Close(); "$Name $([int]$w.Elapsed.TotalMilliseconds) ms for $([int]$len) s of speech"
