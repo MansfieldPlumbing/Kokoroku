@@ -353,6 +353,7 @@
         @{ Name = 'Numbers'; File = 'student/Test-Numbers.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
         @{ Name = 'Passage'; File = 'student/Test-Passage.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Pronunciation Objects' }
         @{ Name = 'Gestures'; File = 'student/Test-Gestures.ps1'; Arguments = @{}; Covers = 'Gestures Laughs' }
+        @{ Name = 'Talk'; File = 'student/Test-Talk.ps1'; Arguments = @{ Package = 'Package' }; Covers = 'Field Streaming' }
         @{ Name = 'Baseline'; File = 'student/Test-HeartBaseline.ps1'; Arguments = @{ PackagePath = 'Package' }; Covers = 'Pitch Steady, Field Split' }
         @{ Name = 'Timing'; File = 'student/Test-HeartTiming.ps1'; Arguments = @{ PackagePath = 'Package' }; Covers = 'Timing Context, Composition, Compact' }
         @{ Name = 'WordParts'; File = 'student/Test-WordParts.ps1'; Arguments = @{ PackagePath = 'Package'; KernelPath = 'WordPartsKernel' }; Covers = 'Pronunciation Objects' }
