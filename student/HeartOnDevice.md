@@ -1,5 +1,8 @@
 # Heart Android qualification on SM8550
 
+> The current way to speak on the phone is in [AGENTS.md](../AGENTS.md). The sections here are dated records. `Test-HeartOnDevice.ps1`
+> was removed and is in git at `378e376`.
+
 This branch recovers the Android probe from the unpublished Heart preview on top of release baseline `28b0db6563ea652165cd84e05979c07f732cb935`. The Windows reference and the release manifest remain the source of truth for the uncalibrated Heart model. The Android qualification uses a diagnostic APK, a frontend package, a separate resident generator, and PowerShell ADB.
 
 ## Reproduce the phone runs

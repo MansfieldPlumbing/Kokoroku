@@ -3,7 +3,6 @@
 * text=auto eol=crlf
 
 # Preserve the qualified launcher inputs and their line endings.
-/student/HeartConsole.ps1 -text
 /student/Open-StudentHeart.ps1 text eol=lf
 
 # Their hashes are recorded.
@@ -13,10 +12,7 @@
 /student/Invoke-SpeakerObservation.ps1 text eol=lf
 /student/SpeakerObservation.psm1 text eol=lf
 /student/Start-SpeakerAcquisition.ps1 text eol=lf
-/student/Invoke-HeartSubstitution.ps1 text eol=lf
 /student/HeartFieldQualification.csv -text whitespace=cr-at-eol
-/student/HeartFieldCandidate.ps1 text eol=lf
-/student/Invoke-HeartFieldInvestigation.ps1 text eol=lf
 # Kokoroku.psd1 records their digests.
 /student/names.txt -text
 /student/passage-clues.txt -text
