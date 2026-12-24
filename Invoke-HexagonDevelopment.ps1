@@ -129,6 +129,7 @@ $script:Instructions = @(
     @{ Op='vdeal-h';        Pattern='0001111000000000PP0sssss110ddddd'; Asm='v{d}.h = vdeal(v{s}.h)'; Source='LLVM 19.1.7 V6_vdealh' }
     @{ Op='vshuff';         Pattern='00011011tttttrrrPP1sssss011ddddd'; Rule='Shuffle'; Asm='v{d1}:{d} = vshuff(v{s},v{t},r{r})'; Source='HVX PRM' }
     @{ Op='trap0';          Pattern='0101010000000000PP0iiiii000iii00'; Rule='Unsigned'; Min=0; Max=255; Message='Trap0 immediate out of range (0..255)'; Asm='trap0(#{i})'; Source='PRM' }
+    @{ Op='l2fetch';        Pattern='10100110000sssssPP0ttttt00000000'; Asm='l2fetch(r{s},r{t})'; Source='V73 PRM 80-N2040-53 Rev. AB, L2 cache prefetch (p. 322): r{t} is stride 31:16, width 15:8, height 7:0' }
     @{ Op='pause';          Pattern='0101010001000000PP0iiiii000iii00'; Rule='Unsigned'; Min=0; Max=255; Message='Pause immediate out of range (0..255)'; Asm='pause(#{i})'; Source='LLVM test/MC/Hexagon/instructions/system_user.s: pause(#255) = 0x5440DF1C' }
     @{ Op='pcycle';         Pattern='0110111100011110PP000000000ddddd'; Rule='CounterPair'; Asm='r{d1}:{d} = pcycle'; Source='PRM' }
     @{ Op='hwticks';        Pattern='0110100000011110PP000000000ddddd'; Rule='CounterPair'; Asm='r{d1}:{d} = c31:30'; Source='PRM' }

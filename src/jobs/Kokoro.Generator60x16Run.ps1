@@ -3383,8 +3383,28 @@ if($LiveState){ $resultLayout.LiveState=[ordered]@{Pool=[long]$poolOffset;List=[
 # the same except in the closing spans (after the loop), where an immediate either steps by a constant per span or is a ring
 # slot; there each becomes a function of r16 as the loop left it (kept at mailbox byte 136). The run's length is then
 # Layout.Frames + Layout.Stream.SpanFrames * (spans - Layout.Spans.Count), its spans the end mark the producer writes.
+# The main thread's code is long and mostly straight: 0.4 to 0.6 MB a span, read from main memory the first time a span runs it.
+# This puts a request for the page two pages on, into the second level cache, about every 2 KB of such code. A request stops at the
+# end of a page of 4 KB, so each asks for one whole page; asking again for lines that are there does nothing. It goes only where the
+# next steps, outside any packet, set two registers whole without reading either (lo a, hi a, perhaps add a, lo b, hi b).
+function Add-KokoroCodeAhead {
+    param([Parameter(Mandatory)][Collections.Generic.List[hashtable]]$Steps,[ValidateRange(4096,28672)][int]$Ahead=8192,[ValidateRange(256,4096)][int]$Every=2048)
+    $isa=Get-InstructionSet; $out=[Collections.Generic.List[hashtable]]::new($Steps.Count+20000); [long]$since=$Every; [int]$asked=0; $own=0,1,2,3,4,5,6,7,8,9,14,15
+    for([int]$i=0;$i -lt $Steps.Count;$i++){
+        $x=$Steps[$i]
+        if($since -ge $Every -and $x.Op -ceq 'lo' -and $x.x -in $own -and -not $x.CallPart -and $i -and -not $Steps[$i-1].Pack -and $i+5 -lt $Steps.Count){
+            $a=$x.x; $q=$i+1; $free=$Steps[$q].Op -ceq 'hi' -and $Steps[$q].x -eq $a; $q++
+            $middle=if($Steps[$q].Op -ceq 'add' -and $Steps[$q].d -eq $a){ $Steps[$q]; $q++ }; $b=$Steps[$q].x
+            $free=$free -and $Steps[$q].Op -ceq 'lo' -and $Steps[$q+1].Op -ceq 'hi' -and $Steps[$q+1].x -eq $b -and $b -ne $a -and $b -in $own -and -not ($middle -and ($middle.s -eq $b -or $middle.t -eq $b))
+            for($k=$i;$free -and $k -le $q+1;$k++){ if($Steps[$k].Pack -or $Steps[$k].CallPart){ $free=$false } }
+            if($free){ $asked++; $since=0
+                $out.Add(@{Op='add-pc';d=$a;i=0}); $out.Add(@{Op='addi';d=$a;s=$a;i=$Ahead}); $out.Add(@{Op='lo';x=$b;i=0xF000}); $out.Add(@{Op='hi';x=$b;i=0xFFFF}); $out.Add(@{Op='and';d=$a;s=$a;t=$b})
+                $out.Add(@{Op='lo';x=$b;i=0x8020}); $out.Add(@{Op='hi';x=$b;i=128}); $out.Add(@{Op='l2fetch';s=$a;t=$b}) } }   # 32 rows of 128 bytes, 128 apart
+        if($x.Op -cne 'label'){ $since+=& $isa.Length $x }; $out.Add($x) }
+    [pscustomobject]@{Steps=$out;Asked=$asked}
+}
 function New-KokoroGenerator60x16StreamSteps {
-    param([Parameter(Mandatory)][hashtable]$Options,[object[]]$Built)
+    param([Parameter(Mandatory)][hashtable]$Options,[object[]]$Built,[switch]$CodeAhead)
     $o=$Options.Clone(); $o.SpanEndFromProducer=$true; $o.KeepRingTags=$true
     # -Built: the three builds, a span apart, made beforehand (tools/Export-LiveGenerator.ps1 makes them side by side).
     $jobs=[Collections.Generic.List[object]]::new(); $jobs.Add($(if($Built){$Built[0]}else{New-KokoroGenerator60x16RunSteps @o}))
@@ -3464,6 +3484,7 @@ function New-KokoroGenerator60x16StreamSteps {
             if(-not $admission){throw "Builds a span apart differ at step $i ($($x.Op))."} }
         $y=$x; if($x.ContainsKey('Ring')){ $y=$x.Clone(); $y.Remove('Ring') }; $out.Add($y)
     }
+    if($CodeAhead){ $with=Add-KokoroCodeAhead $out; $out=$with.Steps; Write-Host "Code asked for ahead of its turn in $($with.Asked) places." }
     # The calls again, at their new places; the tags go.
     $labels=@{}; $pcs=[Collections.Generic.Dictionary[object,long]]::new(); $pc=0L; $isa=Get-InstructionSet
     for($k=0;$k -lt $out.Count;$k++){ $step=$out[$k]; if($step.Op -eq 'label'){ $labels[$step.Name]=$pc }; $pcs[$k]=$pc; $pc+=& $isa.Length $step }

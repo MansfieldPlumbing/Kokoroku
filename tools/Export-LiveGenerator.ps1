@@ -5,7 +5,9 @@
 # was made from, clean only if nothing was changed from the start of the three builds to the end of the merge.
 param([Parameter(Mandatory)][string]$OutputDirectory,[Parameter(Mandatory)][string]$Work,[ValidateSet(2,4,8,16)][int]$Slots=4,[ValidateRange(-1,2)][int]$Part=-1,[switch]$MergeOnly,
     # Generator options that the sound does not change with, not yet in the default build.
-    [switch]$ContinuousFront,[switch]$MatrixLockApi,[switch]$LiveState)
+    [switch]$ContinuousFront,[switch]$MatrixLockApi,[switch]$LiveState,
+    # Only in the merge: -MergeOnly -CodeAhead works on three builds made without it.
+    [switch]$CodeAhead)
 $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot; $clock=[Diagnostics.Stopwatch]::StartNew()
 [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'
 . (Join-Path $root 'Invoke-HexagonDevelopment.ps1')
@@ -38,7 +40,7 @@ if(Test-Path -LiteralPath $OutputDirectory){ throw 'Choose a new output director
 $built=foreach($p in 0,1,2){
     [pscustomobject]@{Steps=(Read-KokoroSteps "$Work/steps$p.bin");Layout=(Import-Clixml "$Work/layout$p.xml")} }
 "Read after $([int]$clock.Elapsed.TotalSeconds) s"
-$job=New-KokoroGenerator60x16StreamSteps -Options $options -Built $built
+$job=New-KokoroGenerator60x16StreamSteps -Options $options -Built $built -CodeAhead:$CodeAhead
 "Merged after $([int]$clock.Elapsed.TotalSeconds) s, $($job.Layout.Stream.MovedImmediates) immediates made to follow the end, $($job.Layout.Stream.GatheredPairs) of them brought together first."
 $out=(New-Item -ItemType Directory -Path $OutputDirectory).FullName
 $null=Invoke-HexagonEmission -Kernel Definition -Definition @{Steps=$job.Steps;Symbol='kokoro_generator_tail_skel_handle_invoke';Soname='libkokoro_generator_tail_skel.so'} -OutputDirectory $out
