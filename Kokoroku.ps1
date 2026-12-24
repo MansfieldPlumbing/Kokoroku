@@ -6950,13 +6950,23 @@ function Open-KokorokuGeneratorStyle($System, [byte[]] $Tables, [switch] $Interp
         [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Levels = $levels; Voices = [Collections.Generic.Dictionary[string, long[]]]::new([StringComparer]::Ordinal) }
     }
 }
-# One passage's 110,592 bytes of K/M/S, for its voice row and pitch.
-function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]] $Pitch) {
+# The level table with which a voice speaks in one unbroken stream: its own levels at its own middle pitch and spread, and from there
+# what Heart's table says of pitch and spread alone. Nothing in it knows a passage's length or its voiced share.
+function Get-KokorokuVoiceLevels($System, $Style, [string] $Voice, [double] $Middle, [double] $Wide) {
+    $name = $System.Manifest.VoicePacks.Levels.ContainsKey($Voice) ? $Voice : 'Heart'; $raw = Read-KokorokuResource $System "VoiceLevels:$name"; $size = [int]($Style.Levels.Length / 6)
+    if ($raw.Length -ne 4 * $size) { throw "FAIL_VOICE_LEVELS $name has levels for another generator." }
+    $own = [float[]]::new($size); [Buffer]::BlockCopy($raw, 0, $own, 0, $raw.Length); $table = [float[]]::new(6 * $size); $slopes = $Style.Levels
+    for ($i = 0; $i -lt $size; $i++) { $m = $slopes[4 * $size + $i]; $s = $slopes[5 * $size + $i]; $table[$i] = [float]([double]$own[$i] - $m * $Middle / 200 - $s * $Wide / 50); $table[4 * $size + $i] = $m; $table[5 * $size + $i] = $s }
+    , $table
+}
+
+# 110,592 bytes of K/M/S for a voice row and a pitch, with a voice's own table (Get-KokorokuVoiceLevels) or else Heart's of whole passages.
+function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]] $Pitch, [float[]] $Levels = $Style.Levels) {
     # A voice row's share is 2.4 million products that no passage changes, so it is worked out once and kept. The commas keep the
     # kernel's arrays whole: the pipeline would otherwise unroll 110,592 bytes into an object[] of boxed bytes.
     $row = [byte[]]::new(4 * $VoiceRow.Length); [Buffer]::BlockCopy($VoiceRow, 0, $row, 0, $row.Length); $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($row))
     if (!$Style.Voices.ContainsKey($key)) { if ($Style.Voices.Count -ge 64) { $Style.Voices.Clear() }; $Style.Voices[$key] = $Style.Kernel::Voice($Style.Fc, $Style.Bias, $Style.Alpha, $Style.NormWeight, $Style.NormBias, $Style.Sites, $VoiceRow) }
-    return , ($Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $Style.Levels, $Pitch))
+    return , ($Style.Kernel::Levels($Style.Voices[$key], $Style.Sites, $Style.Steps, $Levels, $Pitch))
 }
 
 function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitations = $null, [bool] $Measure = $false, $Reading = $null) {
@@ -7187,6 +7197,7 @@ function Open-Kokoroku([string] $Source, [string] $Assets, [string] $Composition
     } else { $manifest = Import-PowerShellDataFile "$root/Kokoroku.psd1" }
     if (!$Assets) { $Assets = $env:KOKOROKU_ASSETS ? $env:KOKOROKU_ASSETS : [IO.Path]::Combine($root, '..', $manifest.Assets) }
     if (!$manifest.Compositions.ContainsKey($Composition)) { throw "No composition $Composition. There are $(@($manifest.Compositions.Keys | Sort-Object) -join ', ')." }
+    foreach ($name in $manifest.VoicePacks.Levels.Keys) { $manifest.Resources["VoiceLevels:$name"] = @{ Pack = $true; In = 'Repository'; File = "student/voice-levels/$name.f32"; SHA256 = $manifest.VoicePacks.Levels[$name]; Kind = 'Relationship' } }
     foreach ($name in $manifest.VoicePacks.SHA256.Keys) { $manifest.Resources["Pack:$name"] = @{ In = 'Assets'; File = "$($manifest.VoicePacks.Folder)/$name.pt"; SHA256 = $manifest.VoicePacks.SHA256[$name]; Kind = 'Voice' }; $manifest.Voices[$name] = @{ Form = 'Pack'; Resource = "Pack:$name"; Status = $manifest.VoicePacks.Status; About = "Kokoro $name"; Open = $manifest.VoicePacks.Open } }
     $all = [ordered]@{}; foreach ($s in 'Pronunciation', 'Timing', 'Pitch', 'Field', 'Voice', 'Generator', 'Gestures') { $all[$s] = $manifest.Compositions[$Composition][$s] }
     New-KokorokuSystem $manifest $root ([IO.Path]::GetFullPath($Assets)) $Source (Get-FileHash -LiteralPath $Source).Hash $all $cache $packed

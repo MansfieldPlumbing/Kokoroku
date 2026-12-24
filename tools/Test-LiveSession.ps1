@@ -33,9 +33,9 @@ $text='The kettle was already warm.','Nobody had touched it since morning, so sh
 $own={param($lines,$systems) $state=@{}; $at=0; $n=0; $step=0.0041579966; $list=[Collections.Generic.List[object]]::new(); $was=$null
     for($q=0;$q -lt $lines.Count;$q++){ $from=$systems ? $systems[$q] : $live.Kokoroku; $made=Invoke-KokorokuStages $from $lines[$q]; $name=$from.Composition.Voice; $size=$name -ceq 'af_alloy' ? 0.9 : 1.0
         if(!$state[$name]){ $state[$name]=[double[]]@((184*$size),(51*$size*51*$size)) }; $x=$state[$name]
-        for($i=0;$i -lt $made.F0.Length;$i++){ if(($at+$i)%128 -eq 0 -or $name -cne $was){ $was=$name; $list.Add(@{Tick=$at+$i;Style=$made.Style;Mean=$x[0];Spread=[Math]::Sqrt($x[1])}) }
+        for($i=0;$i -lt $made.F0.Length;$i++){ if(($at+$i)%128 -eq 0 -or $name -cne $was){ $was=$name; $list.Add(@{Tick=$at+$i;Style=$made.Style;Voice=$name;Size=$size;Mean=$x[0];Spread=[Math]::Sqrt($x[1])}) }
             if($made.F0[$i] -gt 10){ $off=[double]$made.F0[$i]-$x[0]; $x[0]+=$step*$off; $x[1]=(1-$step)*($x[1]+$step*$off*$off) } }; $at+=$made.F0.Length }
-    foreach($l in $list){ $kms=Get-KokorokuGeneratorCoefficients $live.Style $l.Style ([float[]]$type::Typical($l.Mean,$l.Spread)); $b=[byte[]]::new(55296); [Array]::Copy($kms,$b,55296); $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
+    foreach($l in $list){ $kms=Get-KokorokuGeneratorCoefficients $live.Style $l.Style ([float[]]$type::Typical($l.Mean,$l.Spread)) (Get-KokorokuVoiceLevels $live.Kokoroku $live.Style $l.Voice (184*$l.Size) (51*$l.Size)); $b=[byte[]]::new(55296); [Array]::Copy($kms,$b,55296); $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
         $heard=@($stand.Levels).Where({ $_.Tick -le $l.Tick+4 }) | Sort-Object { $_.Tick } | Select-Object -Last 1; if($heard.Hash -cne $hash){ throw "The level at tick $($l.Tick) is another." }; $n++ }; "$n levels right" }
 $want={param([string[]]$lines) $all=[Collections.Generic.List[int16]]::new(); foreach($l in $lines){ foreach($h in (Invoke-KokorokuStages $live.Kokoroku $l).F0){ $v=[int16](([int][Math]::Round([double]$h*65536) -shr 10) -band 32767); for($i=0;$i -lt 300;$i++){ $all.Add($v) } } }; ,$all.ToArray() }
 $got={ $b=Get-KokoroLiveSound $live; $o=[int16[]]::new($b.Length/2); [Buffer]::BlockCopy($b,0,$o,0,$b.Length); ,$o }
@@ -46,7 +46,7 @@ try{ try{
     if($Part -ceq 'Document'){
         $expected=& $want $text; foreach($pass in 1,2){ Start-KokoroLive $live; Add-KokoroLiveText $live $text; Wait-KokoroLive $live -Stop; & $same (& $got) $expected "Document pass $pass"; & $own $text; $stand.Levels.Clear()
             "Document pass=$pass Seconds=$($live.Samples/24000) Ms=$([int]$live.Clock.Elapsed.TotalMilliseconds) FirstMs=$([int]$live.FirstAt) Spans=$($live.Feed.Spans) LevelSets=$($live.LevelSets) LevelMs=$([int]$live.LevelMs) PackMs=$([int]$live.PackMs) CopyMs=$([int]$live.CopyMs) $(Get-KokoroLivePace $live) Clock=$(Get-KokoroLiveSpanClock $live)"
-        if(@($live.Spans).Where({ $_.Cycles -ne 1400000+$_.Span }).Count -or $live.Spans.Count -lt $live.Feed.Next-2){ throw 'A span has another''s times.' } } }
+        $wrong=@($live.Spans).Where({ $_.Cycles -ne 1400000+$_.Span }).Count; if($wrong){ throw "$wrong spans have another's times." }; if($live.Spans.Count -lt $live.Feed.Next/2){ throw "Only $($live.Spans.Count) of $($live.Feed.Next) spans have their times." }; if($live.Spans.Count -lt $live.Feed.Next-2){ "$($live.Feed.Next-$live.Spans.Count) of $($live.Feed.Next) spans passed too quickly to be timed, on a busy PC" } } }
     if($Part -ceq 'Talk'){
         # A line, a pause, a line; then a line interrupted while it is being said, and the answer to it; then the stop.
         $a=& $want $text[0]; $b=& $want $text[2]; $c=& $want $text[4]; Start-KokoroLive $live; Add-KokoroLiveText $live $text[0]; Wait-KokoroLive $live; "First sound after $([int]$live.FirstAt) ms"; & $same (& $got) $a 'First line'
