@@ -4,11 +4,12 @@
 # tables.bin and scales.bin; their hashes are recorded, and not which commit packed them. The live input is compiled here from this
 # checkout. tables.bin comes out folded for this library.
 # -LibraryCommit: for a library from before its folder said (library-source.clixml). Its checkout then counts as not clean.
+# -Psc: a PSC.ps1 other than the pinned one (Get-KokoroPsc in tools/Kokoro.Evaluator.psm1).
 param([Parameter(Mandatory)][string]$Emission,[Parameter(Mandatory)][string]$Fixture,[Parameter(Mandatory)][string]$OutputDirectory,[string]$Psc,[ValidatePattern('^[0-9a-f]{40}$')][string]$LibraryCommit)
 $ErrorActionPreference='Stop'; $root=Split-Path $PSScriptRoot
 . (Join-Path $root 'src/jobs/Kokoro.FoldedTables.ps1'); . (Join-Path $root 'src/jobs/Kokoro.SourceState.ps1')
 if(Test-Path -LiteralPath $OutputDirectory){ throw 'Choose a new output directory.' }
-if(-not $Psc){ $Psc=Join-Path (Split-Path $root) 'PSC/PSC.ps1' }
+if(-not $Psc){ Import-Module (Join-Path $root 'tools/Kokoro.Evaluator.psm1'); $Psc=Get-KokoroPsc }
 $from=Join-Path $Emission 'library-source.clixml'; $library='libkokoro_generator_tail_skel.so'
 if(Test-Path -LiteralPath $from){
     if($LibraryCommit){ throw 'This library''s folder already says which commit made it.' }; $made=Import-Clixml -LiteralPath $from
