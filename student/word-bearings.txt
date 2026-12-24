@@ -2,10 +2,10 @@
 # Chosen by hand from the verbs whose first senses lie under die, lose, hurt, deceive, win and save in Open English WordNet 2025 (CC BY 4.0) and that
 # occur in 100,000 sentences of audiobooks. A word that is as often something else is left out: break, beat, sink, miss, stone, single.
 # Regular endings are found from the plain form. Forms that are not regular are written out. A form is listed alone where only it is sure: lied, not lie.
-# A line with + is two words that mean it together; none+ is where they do not.
-loss die dies died dying perish drown collapse starve faint suffer bleed lose lost losing disappear vanish
-loss+ pass away; break down; broke down; fall apart; fell apart; give up
-none+ die down; die laughing; die out; die for; die to; lose weight; lose track; lose count; lose sight; lose no
+# A line with + is two words that mean it together; none+ gone by; gone to; gone for; gone before; is where they do not.
+loss die dies died dying perish drown collapse starve faint suffer bleed lose lost losing disappear vanish kill murder
+loss+ pass away; break down; broke down; fall apart; fell apart; burn down; burned down; burnt down
+none+ gone by; gone to; gone for; gone before; dying to; dying for; dying laughing; dying of; die down; die laughing; die out; die for; die to; lose weight; lose track; lose count; lose sight; lose no
 harm kill hurt murder destroy ruin shoot shot attack wound injure abandon threaten arrest rob punish torture poison strangle stab dismiss evict reject wreck fire hit
 wrong lied steal steals stole stolen betray cheat deceive trick rob swindle mock insult slander blackmail humiliate molest dupe
 wrong+ lie to; lied to; lying to; cheat on; walk out; make fun; made fun

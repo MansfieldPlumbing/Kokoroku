@@ -5696,9 +5696,9 @@ class StudentWordIds {
     }
     # The listed word this is a form of, or nothing: died, robbed, tries.
     hidden [string] Listing([string] $w) {
-        if ($this.Bearings.ContainsKey($w)) { return $w }; [int] $n = $w.Length
+        if ($this.Bearings.ContainsKey($w)) { return $w }; if ($w.EndsWith("'s", [System.StringComparison]::Ordinal)) { $w = $w.Substring(0, $w.Length - 2); if ($this.Bearings.ContainsKey($w)) { return $w } }; [int] $n = $w.Length
         foreach ($end in 's', 'es', 'd', 'ed', 'ing') {
-            if ($n - $end.Length -lt 3 -or !$w.EndsWith($end, [System.StringComparison]::Ordinal)) { continue }; $stem = $w.Substring(0, $n - $end.Length); if ($this.Bearings.ContainsKey($stem)) { return $stem }
+            if ($n - $end.Length -lt 3 -or !$w.EndsWith($end, [System.StringComparison]::Ordinal)) { continue }; $stem = $w.Substring(0, $n - $end.Length); if ($end -ceq 'd' -and $stem[-1] -ne [char]101) { continue }; if ($this.Bearings.ContainsKey($stem)) { return $stem }
             if ($end -ceq 'ing' -and $this.Bearings.ContainsKey($stem.Insert($stem.Length, 'e'))) { return $stem.Insert($stem.Length, 'e') }
             if ($stem.Length -gt 3 -and $stem[-1] -eq $stem[-2] -and $this.Bearings.ContainsKey($stem.Substring(0, $stem.Length - 1))) { return $stem.Substring(0, $stem.Length - 1) }
         }
@@ -5816,9 +5816,10 @@ class StudentRelations {
             [double] $doer = $this.Close($a, $h); [double] $done = -1; [int] $o = $end
             if ($o -lt $b -and !($marks[$o] -band 1)) { [int] $to = $o; while ($to + 1 -lt $b -and $to -lt $o + 3 -and !($marks[$to + 1] -band 1) -and $this.Ids.Shape($id[$to]) -ge 2 -and $this.Ids.Shape($id[$to]) -le 4) { $to++ }; if (($is[$to] -band 1) -or $this.Ids.Shape($id[$to]) -in 5, 6, 7) { $done = $this.Close($o, $to) } }
             [int] $kind = 0; [double] $much = 0
-            if ($bear -band 256) { if ($news -ge 0 -and $news -lt $h -and $end -eq $b) { $kind = 131072; $much = [Math]::Max(0.5, $doer) } }
+            if ($bear -band 256) { if ($news -ge 0 -and $news -lt $h -and $end -eq $b -and $doer -ge 0.35) { $kind = 131072; $much = [Math]::Max(0.5, $doer) } }
             elseif ($be -and ($bear -band 38)) { $kind = $bear -band 4 ? 32768 : 16384; $much = $doer }
-            elseif ($bear -band 33) { if ($bear -band 1) { $kind = 16384; $much = $done -gt $doer ? $done : $doer; if ($done -ge 0 -and $doer -ge 0.9 -and $done -lt 0.5) { $much = 0.4 } } }
+            elseif (($bear -band 3) -eq 3) { $kind = 16384; $much = $done }
+            elseif ($bear -band 33) { if ($bear -band 1) { $kind = 16384; $much = $done -gt $doer ? $done : $doer; if ($done -ge 0) { if ($done -lt 0.9) { $much = $doer -ge 0.9 ? 0.4 : 0 } } elseif ($doer -eq 0.5) { $much = 0.35 } } }
             elseif ($bear -band 4) { $kind = 32768; $much = [Math]::Max($doer, $done); if ($this.Ids.Shape($id[$h]) -eq 5) { $much = 0 } }
             elseif ($bear -band 2) { if ($done -ge 0 -and $this.Ids.Shape($id[$h]) -ne 5) { $kind = 32768; $much = $done } }
             else { $kind = 65536; $much = [Math]::Max($doer, $done) }
