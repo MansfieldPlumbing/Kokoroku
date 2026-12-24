@@ -2,7 +2,7 @@
 # input (Kokoro.LiveInput.ps1) turns them into spans in theirs, and the DSP runs in one call from start to stop.
 # $Session holds what the caller opened: Abi, Native, Invoke, Handle, Weights, Tables (bytes), Payloads (freed by the caller),
 # Ring (live-layout.json's numbers), InputType, System (Kokoroku.ps1), Composition, Scales, Workers. CallScript stands in for the
-# DSP in tools/Test-LiveSession.ps1.
+# DSP in tools/Test-LiveSession.ps1. FollowPitch makes the voice levels follow the running pitch in place of one steady set per voice.
 function Open-KokoroLive($Session) {
     $M = [Runtime.InteropServices.Marshal]; $r = $Session.Ring
     $live = [hashtable]::Synchronized(@{ Session = $Session; Ring = $r; M = $M; Jobs = [Collections.Concurrent.BlockingCollection[object]]::new(); Waiting = [Collections.Generic.Queue[object]]::new(); Sound = [Collections.Generic.List[byte[]]]::new(); Pinned = [Collections.Generic.List[object]]::new() })
@@ -42,15 +42,15 @@ function Open-KokoroLive($Session) {
     $live.Style = Open-KokorokuGeneratorStyle $live.Kokoroku $Session.Tables
     # One worker makes the voice levels as soon as their speech is known.
     $live.LevelJobs = [Collections.Concurrent.BlockingCollection[object]]::new(); $shell = [powershell]::Create(); $space = [runspacefactory]::CreateRunspace($state); $space.Open(); $shell.Runspace = $space; $null = $ready.AddCount()
-    $null = $shell.AddScript({ param($Script, $Jobs, $Ready, $Style, $Wake, $Feed, $System)
-        $ErrorActionPreference = 'Stop'; $tables = @{}; $middles = @{}; $own = { param($name, $middle, $wide) if ($middles[$name] -ne $middle) { $tables[$name] = [float[]](Get-KokorokuVoiceLevels $System $Style $name $middle $wide); $middles[$name] = $middle } }
+    $null = $shell.AddScript({ param($Script, $Jobs, $Ready, $Style, $Wake, $Feed, $System, $Follow)
+        $ErrorActionPreference = 'Stop'; $tables = @{}; $middles = @{}; $own = { param($name, $middle, $wide) if ($middles[$name] -ne $middle) { $tables[$name] = [float[]](Get-KokorokuVoiceLevels $System $Style $name -Follow:$Follow -Middle $middle -Wide $wide); $middles[$name] = $middle } }
         try { . $Script; . $own ([string]$System.Composition.Voice) $Feed::HeartMiddle $Feed::HeartWide } finally { $null = $Ready.Signal() }
         foreach ($job in $Jobs.GetConsumingEnumerable()) {
             # Assigned whole: as a value of an expression the pipeline would unroll the bytes.
             $watch = [Diagnostics.Stopwatch]::StartNew()
-            try { . $own $job.Voice $job.Middle $job.Wide; $made = Get-KokorokuGeneratorCoefficients $Style $job.Style ([float[]]$Feed::Typical($job.Mean, $job.Spread)) $tables[$job.Voice]; if ($made -isnot [byte[]]) { throw 'The levels came back in pieces.' }; $job.Kms = $made } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" }
+            try { . $own $job.Voice $job.Middle $job.Wide; $made = Get-KokorokuGeneratorCoefficients $Style $job.Style $tables[$job.Voice] ([float[]]$Feed::Typical($job.Mean, $job.Spread)); if ($made -isnot [byte[]]) { throw 'The levels came back in pieces.' }; $job.Kms = $made } catch { $job.Error = "$($_.Exception.Message) $($_.ScriptStackTrace)" }
             $job.Ms = $watch.Elapsed.TotalMilliseconds; $job.Done = $true; $null = $Wake.Set()
-        } }).AddArgument($Session.System).AddArgument($live.LevelJobs).AddArgument($ready).AddArgument($live.Style).AddArgument($live.Wake).AddArgument($Session.InputType).AddArgument($live.Kokoroku)
+        } }).AddArgument($Session.System).AddArgument($live.LevelJobs).AddArgument($ready).AddArgument($live.Style).AddArgument($live.Wake).AddArgument($Session.InputType).AddArgument($live.Kokoroku).AddArgument([bool]$Session.FollowPitch)
     $live.Crew += [pscustomobject]@{ Shell = $shell; Space = $space; Working = $shell.BeginInvoke() }
     $ready.Wait(); foreach ($one in $live.Crew) { if ($one.Working.IsCompleted) { $null = $one.Shell.EndInvoke($one.Working); throw 'A front end worker stopped.' } }
     # The DSP call: tile count, input, weights, tables, output.
@@ -66,7 +66,7 @@ function Open-KokoroLive($Session) {
 # Starts the one DSP call. $Origin: spans taken to have gone before, for testing long runs without speaking for days.
 function Start-KokoroLive($Live, [long] $Origin = 0) {
     $M = $Live.M; $r = $Live.Ring
-    $Live.Feed = $Live.Session.InputType::new([int]$r.LoopFirst, [int]$r.Closing, [int]$r.XBytes, [int]$r.SeedsAt, [int]$r.SlotBytes, 1, 5417); $Live.Feed.Origin = $Origin
+    $Live.Feed = $Live.Session.InputType::new([int]$r.LoopFirst, [int]$r.Closing, [int]$r.XBytes, [int]$r.SeedsAt, [int]$r.SlotBytes, 1, 5417); $Live.Feed.Origin = $Origin; $Live.Feed.Following = [bool]$Live.Session.FollowPitch
     $M::Copy([byte[]]::new(4096), 0, $Live.Base, 4096); $M::WriteInt32($Live.Base, 72, [BitConverter]::ToInt32([BitConverter]::GetBytes([long]($Origin % 4294967296 * 115200 % 4294967296)), 0))
     $Live.Taken = 0L; $Live.Mute = 0L; $Live.Sound.Clear(); $Live.Samples = 0L; $Live.FirstAt = $null; $Live.Sets = @{}; $Live.Kept = 0L; $Live.Asked = 0L; $Live.Voices = [Collections.Generic.List[object]]::new(); $Live.Speakers = @{}; $Live.LevelMs = 0.0; $Live.LevelSets = 0; $Live.PackMs = 0.0; $Live.CopyMs = 0.0; $Live.DspWaitMs = 0.0; $Live.SentAt = [Collections.Generic.List[double]]::new(); $Live.DoneAt = [Collections.Generic.List[double]]::new(); $Live.Spans = [Collections.Generic.List[object]]::new(); $Live.FrontMs = 0.0; $Live.Idle = $null; $Live.IdleSpans = 0; $Live.IdleMs = $Live.Session.IdleMs ? $Live.Session.IdleMs : 30000
     $Live.Clock = [Diagnostics.Stopwatch]::StartNew()
@@ -109,11 +109,12 @@ function Send-KokoroLiveSpan($Live) {
     $true
 }
 
-# Has the level worker make every level set there is by now, to be there when its span goes.
+# Has the level worker make every level set there is by now, to be there when its span goes. A voice's steady set is made once.
 function Request-KokoroLiveLevels($Live) {
     for (; $Live.Asked -lt $Live.Feed.Sets; $Live.Asked++) {
         $level = [double[]]$Live.Feed.Level($Live.Asked); $who = $Live.Speakers[[int]$level[0]]
-        $set = [hashtable]::Synchronized(@{ Style = $who.Style; Voice = $who.Name; Middle = $who.Middle; Wide = $who.Wide; Mean = $level[1]; Spread = $level[2]; Kms = $null; Done = $false; Error = $null }); $Live.Sets[$Live.Asked] = $set; $Live.LevelSets++; $Live.LevelJobs.Add($set)
+        if ($who.Set -and !$Live.Feed.Following) { $Live.Sets[$Live.Asked] = $who.Set; continue }
+        $set = $who.Set = [hashtable]::Synchronized(@{ Style = $who.Style; Voice = $who.Name; Middle = $who.Middle; Wide = $who.Wide; Mean = $level[1]; Spread = $level[2]; Kms = $null; Done = $false; Error = $null }); $Live.Sets[$Live.Asked] = $set; $Live.LevelSets++; $Live.LevelJobs.Add($set)
     }
 }
 
@@ -121,7 +122,7 @@ function Request-KokoroLiveLevels($Live) {
 function Get-KokoroLiveSpeaker($Live, $Job) {
     $name = $Job.Voice ? $Job.Voice : [string]$Live.Kokoroku.Composition.Voice; $who = $Live.Speakers[$name]; if ($who) { return $who }
     $heights = $Live.Kokoroku.Manifest.VoicePacks['Height']; $height = if ($Live.Session.Heights -and $Live.Session.Heights[$name]) { [double]$Live.Session.Heights[$name] } elseif ($heights -and $heights[$name]) { [double]$heights[$name] } else { 1.0 }
-    $who = [pscustomobject]@{ Name = $name; Middle = $height * $Live.Session.InputType::HeartMiddle; Wide = $height * $Live.Session.InputType::HeartWide; Number = $Live.Speakers.Count -shr 1; Style = $Job.Style; Gain = Get-KokoroLiveGain $Live $name }
+    $who = [pscustomobject]@{ Name = $name; Middle = $height * $Live.Session.InputType::HeartMiddle; Wide = $height * $Live.Session.InputType::HeartWide; Number = $Live.Speakers.Count -shr 1; Style = $Job.Style; Gain = Get-KokoroLiveGain $Live $name; Set = $null }
     $Live.Speakers[$name] = $who; $Live.Speakers[[int]$who.Number] = $who; $Live.Feed.Voice($who.Number, $who.Middle, $who.Wide); $who
 }
 

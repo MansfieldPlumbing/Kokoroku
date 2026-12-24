@@ -2912,9 +2912,9 @@ function Open-StudentPassage($Readings, $Table, [string] $Clues, [double] $Least
 }
 
 # The Hexagon generator's host coefficients for one passage, made where the passage is read. Each AdaIN channel's Ka and Mb
-# come from the voice row, its levels from the passage's length, voicing and pitch, and then K, M and S with the integer
-# arithmetic of src/kernels/Kokoro.AdaInTurnsCoefficients.ps1. The same steps as Set-OfflineGeneratorStyle,
-# Set-OfflineGeneratorLevels and ConvertTo-KokoroGeneratorStageCoefficients, without writing the generator's tables.
+# come from the voice row, its levels from the voice's table (Get-KokorokuVoiceLevels), and then K, M and S with the integer
+# arithmetic of src/kernels/Kokoro.AdaInTurnsCoefficients.ps1. The same steps as Set-OfflineGeneratorStyle and
+# ConvertTo-KokoroGeneratorStageCoefficients, without writing the generator's tables.
 class StudentGeneratorStyle {
     # A site's weights with four channels side by side: for each four, the four gains' weights for one style number, then the four
     # offsets', then the next style number.
@@ -6946,22 +6946,23 @@ function Open-KokorokuGeneratorStyle($System, [byte[]] $Tables, [switch] $Interp
             $sites[3 * $i] = [int]$width; $sites[3 * $i + 1] = [int]$record; $sites[3 * $i + 2] = [int]$km
             for ($ch = 0; $ch -lt [int]$width; $ch++) { $steps.Add([BitConverter]::ToInt32($Tables, [int]$record + 32 * $ch + 12)) }
         }
-        $raw = Read-KokorokuResource $System 'HeartLevels'; $levels = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $levels, 0, $raw.Length)
-        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Levels = $levels; Voices = [Collections.Generic.Dictionary[string, long[]]]::new([StringComparer]::Ordinal) }
+        $raw = Read-KokorokuResource $System 'PitchLevels'; $slopes = [float[]]::new($raw.Length / 4); [Buffer]::BlockCopy($raw, 0, $slopes, 0, $raw.Length)
+        [pscustomobject]@{ Kernel = $kernel; Fc = $fc; Bias = $bias; Alpha = $alpha; NormWeight = $normWeight; NormBias = $normBias; Sites = $sites; Steps = $steps.ToArray(); Slopes = $slopes; Voices = [Collections.Generic.Dictionary[string, long[]]]::new([StringComparer]::Ordinal) }
     }
 }
-# The level table with which a voice speaks in one unbroken stream: its own levels at its own middle pitch and spread, and from there
-# what Heart's table says of pitch and spread alone. Nothing in it knows a passage's length or its voiced share.
-function Get-KokorokuVoiceLevels($System, $Style, [string] $Voice, [double] $Middle, [double] $Wide) {
-    $name = $System.Manifest.VoicePacks.Levels.ContainsKey($Voice) ? $Voice : 'Heart'; $raw = Read-KokorokuResource $System "VoiceLevels:$name"; $size = [int]($Style.Levels.Length / 6)
+# The levels a voice speaks with: one steady set, measured for that voice, whatever it says. With -Follow they move from there with the
+# running pitch and its spread, starting at the voice's middle ones. Neither knows a passage's length or where the text is cut.
+function Get-KokorokuVoiceLevels($System, $Style, [string] $Voice, [switch] $Follow, [double] $Middle, [double] $Wide) {
+    $name = $System.Manifest.VoicePacks.Levels.ContainsKey($Voice) ? $Voice : 'Heart'; $raw = Read-KokorokuResource $System "VoiceLevels:$name"; $slopes = $Style.Slopes; $size = [int]($slopes.Length / 2)
     if ($raw.Length -ne 4 * $size) { throw "FAIL_VOICE_LEVELS $name has levels for another generator." }
-    $own = [float[]]::new($size); [Buffer]::BlockCopy($raw, 0, $own, 0, $raw.Length); $table = [float[]]::new(6 * $size); $slopes = $Style.Levels
-    for ($i = 0; $i -lt $size; $i++) { $m = $slopes[4 * $size + $i]; $s = $slopes[5 * $size + $i]; $table[$i] = [float]([double]$own[$i] - $m * $Middle / 200 - $s * $Wide / 50); $table[4 * $size + $i] = $m; $table[5 * $size + $i] = $s }
+    # The kernel's table: the levels themselves, then what a length, a voiced share, the pitch and its spread add. The first three of those add nothing.
+    $table = [float[]]::new(6 * $size); [Buffer]::BlockCopy($raw, 0, $table, 0, $raw.Length)
+    if ($Follow) { for ($i = 0; $i -lt $size; $i++) { $m = $slopes[$i]; $s = $slopes[$size + $i]; $table[$i] = [float]([double]$table[$i] - $m * $Middle / 200 - $s * $Wide / 50); $table[4 * $size + $i] = $m; $table[5 * $size + $i] = $s } }
     , $table
 }
 
-# 110,592 bytes of K/M/S for a voice row and a pitch, with a voice's own table (Get-KokorokuVoiceLevels) or else Heart's of whole passages.
-function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]] $Pitch, [float[]] $Levels = $Style.Levels) {
+# 110,592 bytes of K/M/S for a voice row and its table (Get-KokorokuVoiceLevels). The pitch counts only in a table that follows it.
+function Get-KokorokuGeneratorCoefficients($Style, [float[]] $VoiceRow, [float[]] $Levels, [float[]] $Pitch = @(200)) {
     # A voice row's share is 2.4 million products that no passage changes, so it is worked out once and kept. The commas keep the
     # kernel's arrays whole: the pipeline would otherwise unroll 110,592 bytes into an object[] of boxed bytes.
     $row = [byte[]]::new(4 * $VoiceRow.Length); [Buffer]::BlockCopy($VoiceRow, 0, $row, 0, $row.Length); $key = [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($row))

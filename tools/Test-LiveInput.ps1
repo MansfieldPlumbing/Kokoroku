@@ -1,22 +1,25 @@
 # The live generator's input on this PC, with random speech-like ticks and no phone or model. The same speech cut in many ways
 # has to give the same slots, levels and speech samples to the last byte, equal to ones worked out plainly.
 # Also: gaps, interruptions, ending, and positions past 32 bits. Pass -Assembly (the class compiled by PSC); one -Part per process.
-param([Parameter(Mandatory)][string]$Assembly,[ValidateSet('Cuts','Parts','Voices','Gaps','Far')][string[]]$Part=@('Cuts','Parts','Voices','Gaps','Far'))
+param([Parameter(Mandatory)][string]$Assembly,[ValidateSet('Cuts','Parts','Voices','Gaps','Far')][string[]]$Part=@('Cuts','Parts','Voices','Gaps','Far'),[switch]$FollowPitch)
+# Without -FollowPitch, both kinds of levels are tested: steady, and following the pitch.
+if(-not $PSBoundParameters.ContainsKey('FollowPitch')){ foreach($one in $false,$true){ "FollowPitch=$one"; & $PSCommandPath @PSBoundParameters -FollowPitch:$one }; return }
 $ErrorActionPreference='Stop'
 $type=[Reflection.Assembly]::LoadFile((Resolve-Path -LiteralPath $Assembly).Path).GetType('KokoroLiveInput',$true)
 $random=[Random]::new(20261223); $scales=[double[]]::new(512); for($c=0;$c -lt 512;$c++){ $scales[$c]=0.0001+$random.NextDouble()/8000 }
-$live=0,31,32,300,511; $new={ $f=$type::new(2,2,458752,460416,462848,1,5417); $f.Voice(0,184,51); $f.Voice(1,130,30); $f }
+$live=0,31,32,300,511; $new={ $f=$type::new(2,2,458752,460416,462848,1,5417); $f.Following=[bool]$FollowPitch; $f.Voice(0,184,51); $f.Voice(1,130,30); $f }
 $speech={param([int]$n) $h=[float[]]::new($n); for($i=0;$i -lt $n;$i++){ $h[$i]=$random.Next(5) ? 90+160*$random.NextDouble() : 0 }
     $f=@{}; foreach($c in $live){ $v=[float[]]::new($n); for($i=0;$i -lt $n;$i++){ $v[$i]=4*$random.NextDouble()-2 }; $f[$c]=$v }; [pscustomobject]@{Ticks=$n;Hertz=$h;Field=$f} }
 $say={param($feed,$one,[int]$at,[int]$n,[int]$who=0) if(-not $feed.Fits($n)){ throw 'No room though no span was ready.' }
     $field=[float[]]::new(512*$n); foreach($c in $live){ [Array]::Copy($one.Field[$c],$at,$field,$c*$n,$n) }; $h=[float[]]::new($n); [Array]::Copy($one.Hertz,$at,$h,0,$n); $feed.Add($field,$h,$scales,$who) }
 $slot=[byte[]]::new(462848)
-# A span's level sets: no more than four, in order, each the running state at its first tick worked out plainly from all the speech
+# A span's level sets: no more than four, in order, each the voice's state at its first tick (its own, or the running one) worked out plainly from all the speech
 # before it ($box.Said: From, Hertz, Who), and none more than 1.6 s old while someone speaks.
 $right={param($feed,$levels,[long]$k,$said)
     if($levels.Length -gt 8){ throw 'More than four level sets.' }; $table=[int[]]$type::Switches($levels)
     for($e=1;$e -lt 4;$e++){ if($e -gt 1 -and $table[2*$e] -le $table[2*$e-2] -and $table[2*$e] -ne 2147483647){ throw "Switches out of order: $table" }; if($table[2*$e] -ne 2147483647 -and ($table[2*$e] -ge 120 -or $table[2*$e+8] -ne 6*$table[2*$e] -or $table[2*$e+1] -ne $e)){ throw "Switch table $table" } }
-    for($e=0;$e -lt $levels.Length;$e+=2){ $s=$levels[$e]; $from=$feed.SetFrom[$s%256]; $got=[double[]]$feed.Level($s); $mean=@{0=184.0;1=130.0}; $var=@{0=51.0*51;1=30.0*30}; $step=0.0041579966
+    for($e=0;$e -lt $levels.Length;$e+=2){ $s=$levels[$e]; $from=$feed.SetFrom[$s%256]; $got=[double[]]$feed.Level($s); $mean=@{0=184.0;1=130.0}; $var=@{0=51.0*51;1=30.0*30}; $step=$FollowPitch ? 0.0041579966 : 0.0
+        if(-not $FollowPitch -and $s -gt 0 -and $feed.SetVoice[$s%256] -eq $feed.SetVoice[($s-1)%256]){ throw "Set $s starts though the voice goes on." }
         foreach($one in $said){ for($i=0;$i -lt $one.Hertz.Length -and $one.From+$i -lt $from;$i++){ if($one.Hertz[$i] -gt 10){ $off=[double]$one.Hertz[$i]-$mean[$one.Who]; $mean[$one.Who]+=$step*$off; $var[$one.Who]=(1-$step)*($var[$one.Who]+$step*$off*$off) } } }
         $who=[int]$got[0]; if([Math]::Abs($got[1]-$mean[$who]) -gt 1e-6 -or [Math]::Abs($got[2]-[Math]::Sqrt($var[$who])) -gt 1e-6){ throw "Set $s at tick $from : $got, not $($mean[$who]) $([Math]::Sqrt($var[$who]))." }
         foreach($one in $said){ if($from -ge $one.From -and $from -lt $one.From+$one.Hertz.Length -and $one.Who -ne $who){ throw "Set $s is another voice's." } } } }

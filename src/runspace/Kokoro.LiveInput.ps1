@@ -5,9 +5,11 @@
 # Start, Add as speech comes, Flush when nothing more is at hand (what was said comes out whole and nothing is reset),
 # Add again after any wait, Drop when interrupted, End to stop. Plain bookkeeping: no pointers, no waiting, no threads.
 #
-# The voice levels follow the speech and not the pieces: each voice has a running mean and spread of its pitch with a memory of
-# 3 s of voiced sound. It starts from the voice's own, looks only back, and holds through rests and through other voices. A level
-# set is that state every 128 ticks (1.6 s), and at once where the voice changes. A span takes up to four.
+# Voice levels belong to the voice and not to the pieces: a level set starts where the voice changes, and nothing it says moves it. A
+# span takes up to four.
+# With Following on, they follow the pitch instead: each voice has a running mean and spread of its pitch with a memory of 3 s of
+# voiced sound. It starts from the voice's own, looks only back, and holds through rests and through other voices. A level set is
+# then that state every 128 ticks (1.6 s) as well.
 class KokoroLiveInput {
     [long] $Ticks                       # ticks laid down, silent filling included
     [long] $Next                        # the next span to hand over
@@ -33,6 +35,7 @@ class KokoroLiveInput {
     [int[]] $SetVoice
     [double[]] $SetMean
     [double[]] $SetSpread
+    [bool] $Following                   # the levels follow the pitch; set before any speech
     [int] $Speaker                      # whose voice speaks, a number the caller gives; -1 before any
     [double[]] $Mean                    # each voice's running pitch, in Hz, and its variance
     [double[]] $Variance
@@ -177,6 +180,7 @@ class KokoroLiveInput {
 
     # Follows a new piece's pitch. Only voiced ticks move the state: by 1 - exp(-1 / 240) each, 3 s of them.
     hidden [void] Follow([long] $from, [float[]] $speech) {
+        if (-not $this.Following) { return }
         [int] $v = $this.Speaker; [double] $step = 0.0041579966
         for ([int] $i = 0; $i -lt $speech.Length; $i++) {
             if (($from + $i) % 128 -eq 0) { $this.Mark($from + $i) }

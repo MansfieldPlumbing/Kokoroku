@@ -1,7 +1,7 @@
 # The live session on this PC with the real front end, and in the DSP's place a stand-in that keeps its side of the protocol and
 # "speaks" the pitch: every sample is its tick's pitch. So each sound that comes out can be checked, tick by tick, against what the
 # front end made. -Pair is a folder from Build-Kokoroku.ps1. It also checks that overlapping parts of consecutive spans agree. It says nothing about the generator itself.
-param([Parameter(Mandatory)][string]$Assembly,[Parameter(Mandatory)][string]$Tables,[Parameter(Mandatory)][string]$Scales,[Parameter(Mandatory)][string]$Pair,[ValidateSet('Document','Talk','Voices')][string]$Part='Document',[int]$Workers=2,[int]$SpanMs=23,[switch]$OwnState)
+param([Parameter(Mandatory)][string]$Assembly,[Parameter(Mandatory)][string]$Tables,[Parameter(Mandatory)][string]$Scales,[Parameter(Mandatory)][string]$Pair,[ValidateSet('Document','Talk','Voices')][string]$Part='Document',[int]$Workers=2,[int]$SpanMs=23,[switch]$OwnState,[switch]$FollowPitch)
 $ErrorActionPreference='Stop'; $M=[Runtime.InteropServices.Marshal]
 . "$PSScriptRoot/../src/runspace/Kokoro.LiveSession.ps1"; $systemScript=(Resolve-Path "$Pair/Kokoroku.ps1").Path; . $systemScript
 $ring=@{Slots=4;At=4096;SlotBytes=462848;XBytes=458752;SeedsAt=460416;PcmAt=1855488;PcmSlotBytes=233472;LevelsAt=2789376;LevelSlotBytes=446464;LoopFirst=2;Closing=2;Tiles=5299;InputBytes=4575232;OutputBytes=4096}
@@ -26,16 +26,16 @@ $payloads=[Collections.Generic.List[object]]::new(); $abi=[pscustomobject]@{NewS
 $raw=[IO.File]::ReadAllBytes($Scales); $scale=[double[]]::new(512); [Buffer]::BlockCopy($raw,0,$scale,0,4096)
 $type=[Reflection.Assembly]::LoadFile((Resolve-Path -LiteralPath $Assembly).Path).GetType('KokoroLiveInput',$true)
 $stand=@{Levels=[Collections.ArrayList]::new();Ring=$ring;Type=$type;SpanMs=$SpanMs;Base=[IntPtr]::Zero}
-$live=Open-KokoroLive @{Abi=$abi;Native=[IntPtr]::Zero;Invoke=$stand;Handle=0;Weights=[byte[]]::new(4);Tables=[IO.File]::ReadAllBytes($Tables);Payloads=$payloads;Ring=$ring;InputType=$type;System=$systemScript;Composition='Preferred';Scales=$scale;Workers=$Workers;CallScript=$standIn;IdleMs=400;Heights=@{af_alloy=0.9};State=$(if($OwnState){[initialsessionstate]::CreateDefault2()})}
+$live=Open-KokoroLive @{Abi=$abi;Native=[IntPtr]::Zero;Invoke=$stand;Handle=0;Weights=[byte[]]::new(4);Tables=[IO.File]::ReadAllBytes($Tables);Payloads=$payloads;Ring=$ring;InputType=$type;System=$systemScript;Composition='Preferred';Scales=$scale;Workers=$Workers;CallScript=$standIn;IdleMs=400;FollowPitch=[bool]$FollowPitch;Heights=@{af_alloy=0.9};State=$(if($OwnState){[initialsessionstate]::CreateDefault2()})}
 $stand.Base=$live.Base
 $text='The kettle was already warm.','Nobody had touched it since morning, so she stood by the window and tried to remember who else had a key.','Yes.','It took the better part of an hour to find the drawer, and when it opened there was only a folded map, two pencils, and a note that said, "Not here."','Try the shed.'
-# The generator has to get the levels of the running pitch: worked out here from the passages' own pitch, laid end to end from tick 0.
-$own={param($lines,$systems) $state=@{}; $at=0; $n=0; $step=0.0041579966; $list=[Collections.Generic.List[object]]::new(); $was=$null
+# The generator has to get each voice's steady levels, or with -FollowPitch those of its running pitch: worked out here from the passages' own pitch, laid end to end from tick 0.
+$own={param($lines,$systems) $state=@{}; $at=0; $n=0; $step=$FollowPitch ? 0.0041579966 : 0.0; $list=[Collections.Generic.List[object]]::new(); $was=$null
     for($q=0;$q -lt $lines.Count;$q++){ $from=$systems ? $systems[$q] : $live.Kokoroku; $made=Invoke-KokorokuStages $from $lines[$q]; $name=$from.Composition.Voice; $size=$name -ceq 'af_alloy' ? 0.9 : 1.0
         if(!$state[$name]){ $state[$name]=[double[]]@((184*$size),(51*$size*51*$size)) }; $x=$state[$name]
         for($i=0;$i -lt $made.F0.Length;$i++){ if(($at+$i)%128 -eq 0 -or $name -cne $was){ $was=$name; $list.Add(@{Tick=$at+$i;Style=$made.Style;Voice=$name;Size=$size;Mean=$x[0];Spread=[Math]::Sqrt($x[1])}) }
             if($made.F0[$i] -gt 10){ $off=[double]$made.F0[$i]-$x[0]; $x[0]+=$step*$off; $x[1]=(1-$step)*($x[1]+$step*$off*$off) } }; $at+=$made.F0.Length }
-    foreach($l in $list){ $kms=Get-KokorokuGeneratorCoefficients $live.Style $l.Style ([float[]]$type::Typical($l.Mean,$l.Spread)) (Get-KokorokuVoiceLevels $live.Kokoroku $live.Style $l.Voice (184*$l.Size) (51*$l.Size)); $b=[byte[]]::new(55296); [Array]::Copy($kms,$b,55296); $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
+    foreach($l in $list){ $kms=Get-KokorokuGeneratorCoefficients $live.Style $l.Style (Get-KokorokuVoiceLevels $live.Kokoroku $live.Style $l.Voice -Follow:$FollowPitch -Middle (184*$l.Size) -Wide (51*$l.Size)) ([float[]]$type::Typical($l.Mean,$l.Spread)); $b=[byte[]]::new(55296); [Array]::Copy($kms,$b,55296); $hash=[Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($b))
         $heard=@($stand.Levels).Where({ $_.Tick -le $l.Tick+4 }) | Sort-Object { $_.Tick } | Select-Object -Last 1; if($heard.Hash -cne $hash){ throw "The level at tick $($l.Tick) is another." }; $n++ }; "$n levels right" }
 $want={param([string[]]$lines) $all=[Collections.Generic.List[int16]]::new(); foreach($l in $lines){ foreach($h in (Invoke-KokorokuStages $live.Kokoroku $l).F0){ $v=[int16](([int][Math]::Round([double]$h*65536) -shr 10) -band 32767); for($i=0;$i -lt 300;$i++){ $all.Add($v) } } }; ,$all.ToArray() }
 $got={ $b=Get-KokoroLiveSound $live; $o=[int16[]]::new($b.Length/2); [Buffer]::BlockCopy($b,0,$o,0,$b.Length); ,$o }
@@ -65,7 +65,7 @@ try{ try{
         $b=[int16[]]@(foreach($v in $b){ [Math]::Floor($v*[Math]::Round(32768*[Math]::Pow(10,-1.7/20))/32768+0.5) })
         if([Linq.Enumerable]::SequenceEqual([int16[]]$b,[int16[]]$heart)){ throw 'The two voices are the same.' }
         Start-KokoroLive $live; Add-KokoroLiveText $live $text[0]; Add-KokoroLiveText $live $text[1] -Voice af_alloy; Add-KokoroLiveText $live $text[0]; Wait-KokoroLive $live -Stop; & $same (& $got) ([int16[]]($a+$b+$a)) 'Two voices'; & $own @($text[0],$text[1],$text[0]) @($first,$other,$first)
-        if((Get-KokorokuGeneratorCoefficients $live.Style (Invoke-KokorokuStages $other $text[0]).Style ([float[]]@(200)*100)) -join ',' -ceq ((Get-KokorokuGeneratorCoefficients $live.Style (Invoke-KokorokuStages $first $text[0]).Style ([float[]]@(200)*100)) -join ',')){ throw 'Both voices have the same levels.' }
+        if((Get-KokorokuGeneratorCoefficients $live.Style (Invoke-KokorokuStages $other $text[0]).Style (Get-KokorokuVoiceLevels $first $live.Style 'af_alloy')) -join ',' -ceq ((Get-KokorokuGeneratorCoefficients $live.Style (Invoke-KokorokuStages $first $text[0]).Style (Get-KokorokuVoiceLevels $first $live.Style 'Heart')) -join ',')){ throw 'Both voices have the same levels.' }
         "Voices Seconds=$($live.Samples/24000) LevelSets=$($live.LevelSets)" }
     'Passed'
     } catch { & $mark "$($_.Exception.Message) $($_.ScriptStackTrace) sent $($live.Feed.Next) done $($M::ReadInt32($live.Base,128)) taken $($live.Taken) end $($live.Feed.Spans) call $($live.Calling.IsCompleted) $($live.Call.Streams.Error)"; throw }
