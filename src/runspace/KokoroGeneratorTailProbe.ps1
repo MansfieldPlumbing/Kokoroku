@@ -460,8 +460,10 @@ try {
             }
             for ($i = 0; $i -lt 5; $i++) {
                 $had = $live.Samples; Add-KokoroLiveText $live @($long, $long, $long); while ($live.Samples -eq $had) { if (!(Step-KokoroLive $live)) { [Threading.Thread]::Sleep(0) } }
-                $from = $live.Clock.Elapsed.TotalMilliseconds; Clear-KokoroLive $live; Add-KokoroLiveText $live $line; Wait-KokoroLive $live
-                $lines.Add("LiveInterrupt=$i AnswerFirstSoundMs=$(($live.FirstAt - $from).ToString('F1', $inv))")
+                $from = $live.Clock.Elapsed.TotalMilliseconds; Clear-KokoroLive $live; $cut = $live.Samples; Add-KokoroLiveText $live $line; Wait-KokoroLive $live
+                # The generator's noise and phase go by the span. So an answer is the same sound, sample for sample, only after as many spans.
+                $sound = Get-KokoroLiveSound $live; $answer = [byte[]]::new($sound.Length - 2 * $cut); [Buffer]::BlockCopy($sound, 2 * $cut, $answer, 0, $answer.Length)
+                $lines.Add("LiveInterrupt=$i AnswerFirstSoundMs=$(($live.FirstAt - $from).ToString('F1', $inv)) SentBefore=$($live.Mute) AnswerSHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($answer)))")
             }
             $watch.Restart(); Wait-KokoroLive $live -Stop; $lines.Add("LiveStopMs=$($watch.Elapsed.TotalMilliseconds.ToString('F1', $inv)) Spans=$($live.Feed.Spans)")
             $talk = Get-KokoroLiveSound $live; [IO.File]::WriteAllBytes([IO.Path]::Combine($dir, 'tail-output.bin'), $talk); $lines.Add("OutputSHA256=$([Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($talk)))")
