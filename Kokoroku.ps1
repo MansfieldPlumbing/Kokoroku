@@ -6877,6 +6877,268 @@ class StudentMelody {
 }
 # END LEARNED MELODY
 
+# MATCHED MELODY
+# The learned melody asks 30 questions about a sound and answers with an average, so inside a word it moves half as much as the
+# original does. This hears the sounds themselves, up to 28 on either side, and draws every step of 12.5 ms: pitch, energy and
+# whether the voice is on. Or, from a file of the other kind, how long each sound is. Fitted to the original Heart's own
+# readings of 14 novels, so it is her manner and no one else's; other voices say it at their own height, as with the learned
+# one. It reaches a fixed way ahead and nothing is averaged over a passage. See student/Matched.md.
+class StudentMatch {
+    [int] $Wide               # numbers a sound is known by
+    [int] $Fine               # and a step
+    [int[]] $Reach            # how far apart each layer over the sounds looks
+    [int[]] $Near             # and each layer over the steps; none where it gives lengths
+    [int[]] $Rows             # where each question's answers start
+    [float] $AsLong           # the length of text it is asked to read as
+    [float[][]] $Part
+
+    [int] Load([byte[]] $bytes) {
+        $this.Wide = [BitConverter]::ToInt32($bytes, 4)
+        $this.Fine = [BitConverter]::ToInt32($bytes, 8)
+        [int] $sounds = [BitConverter]::ToInt32($bytes, 12)
+        [int] $steps = [BitConverter]::ToInt32($bytes, 16)
+        [int] $parts = [BitConverter]::ToInt32($bytes, 20)
+        $this.AsLong = [BitConverter]::ToSingle($bytes, 24)
+        [int] $at = 28
+        $this.Reach = [int[]]::new($sounds)
+        for ([int] $i = 0; $i -lt $sounds; $i++) { $this.Reach[$i] = [BitConverter]::ToInt32($bytes, $at); $at += 4 }
+        $this.Near = [int[]]::new($steps)
+        for ([int] $i = 0; $i -lt $steps; $i++) { $this.Near[$i] = [BitConverter]::ToInt32($bytes, $at); $at += 4 }
+        $this.Rows = [int[]]::new(30)
+        for ([int] $i = 0; $i -lt 30; $i++) { $this.Rows[$i] = [BitConverter]::ToInt32($bytes, $at); $at += 4 }
+        $this.Part = [float[][]]::new($parts)
+        for ([int] $p = 0; $p -lt $parts; $p++) {
+            [int] $n = [BitConverter]::ToInt32($bytes, $at)
+            [float] $scale = [BitConverter]::ToSingle($bytes, $at + 4)
+            $at += 8
+            [float[]] $v = [float[]]::new($n)
+            for ([int] $i = 0; $i -lt $n; $i++) { $v[$i] = [float]($scale * [float][BitConverter]::ToInt16($bytes, $at)); $at += 2 }
+            $this.Part[$p] = $v
+        }
+        return $at
+    }
+
+    static [string] Symbols() { return 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻbdfhjklmnpstvwzðɡŋɹɾʃʒʤʧθ ˈˌ,.!?;:"' }
+
+    # The places in our string that the original's has too: hers has no space before a mark or inside quotation marks.
+    static [int[]] Keep([string] $phones) {
+        [int[]] $kept = [int[]]::new($phones.Length)
+        [int] $n = 0
+        [bool] $open = $false
+        for ([int] $i = 0; $i -lt $phones.Length; $i++) {
+            [int] $c = [int]$phones[$i]
+            if ($c -eq 32) {
+                [int] $next = 46
+                if ($i + 1 -lt $phones.Length) { $next = [int]$phones[$i + 1] }
+                if ($next -eq 44 -or $next -eq 46 -or $next -eq 33 -or $next -eq 63 -or $next -eq 59 -or $next -eq 58) { continue }
+                if ($open) {
+                    if ($next -eq 34) { continue }
+                    if ($i -gt 0) { if ([int]$phones[$i - 1] -eq 34) { continue } }
+                }
+            }
+            if ($c -eq 34) { $open = !$open }
+            $kept[$n] = $i
+            $n++
+        }
+        [int[]] $out = [int[]]::new($n)
+        [Array]::Copy($kept, $out, $n)
+        return $out
+    }
+
+    # y = bias + the sum over taps and inputs of x times weight, for n places side by side. Weights lie by tap, input, output.
+    static [void] Weigh([float[]] $x, [int] $n, [int] $in, [float[]] $weight, [int] $taps, [int] $apart, [float[]] $bias, [float[]] $y, [int] $out) {
+        [int] $lane = [System.Numerics.Vector[float]]::Count
+        [int] $half = $taps -shr 1
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            [int] $to = $i * $out
+            [int] $o = 0
+            while ($o + 4 * $lane -le $out) {
+                [System.Numerics.Vector[float]] $a = [System.Numerics.Vector[float]]::new($bias, $o)
+                [System.Numerics.Vector[float]] $b = [System.Numerics.Vector[float]]::new($bias, $o + $lane)
+                [System.Numerics.Vector[float]] $c = [System.Numerics.Vector[float]]::new($bias, $o + 2 * $lane)
+                [System.Numerics.Vector[float]] $d = [System.Numerics.Vector[float]]::new($bias, $o + 3 * $lane)
+                for ([int] $k = 0; $k -lt $taps; $k++) {
+                    [int] $place = $i + ($k - $half) * $apart
+                    if ($place -lt 0 -or $place -ge $n) { continue }
+                    [int] $from = $place * $in
+                    [int] $w = $k * $in * $out + $o
+                    for ([int] $j = 0; $j -lt $in; $j++) {
+                        [float] $v = $x[$from + $j]
+                        if ($v -ne 0) {
+                            [System.Numerics.Vector[float]] $g = [System.Numerics.Vector[float]]::new($v)
+                            $a = [System.Numerics.Vector[float]]::op_Addition($a, [System.Numerics.Vector[float]]::op_Multiply($g, [System.Numerics.Vector[float]]::new($weight, $w)))
+                            $b = [System.Numerics.Vector[float]]::op_Addition($b, [System.Numerics.Vector[float]]::op_Multiply($g, [System.Numerics.Vector[float]]::new($weight, $w + $lane)))
+                            $c = [System.Numerics.Vector[float]]::op_Addition($c, [System.Numerics.Vector[float]]::op_Multiply($g, [System.Numerics.Vector[float]]::new($weight, $w + 2 * $lane)))
+                            $d = [System.Numerics.Vector[float]]::op_Addition($d, [System.Numerics.Vector[float]]::op_Multiply($g, [System.Numerics.Vector[float]]::new($weight, $w + 3 * $lane)))
+                        }
+                        $w += $out
+                    }
+                }
+                $a.CopyTo($y, $to + $o)
+                $b.CopyTo($y, $to + $o + $lane)
+                $c.CopyTo($y, $to + $o + 2 * $lane)
+                $d.CopyTo($y, $to + $o + 3 * $lane)
+                $o += 4 * $lane
+            }
+            while ($o -lt $out) {
+                [float] $sum = $bias[$o]
+                for ([int] $k = 0; $k -lt $taps; $k++) {
+                    [int] $place = $i + ($k - $half) * $apart
+                    if ($place -lt 0 -or $place -ge $n) { continue }
+                    [int] $from = $place * $in
+                    [int] $w = $k * $in * $out + $o
+                    for ([int] $j = 0; $j -lt $in; $j++) { $sum = [float]($sum + [float]($x[$from + $j] * $weight[$w])); $w += $out }
+                }
+                $y[$to + $o] = $sum
+                $o++
+            }
+        }
+    }
+
+    # What each layer adds to what is known: x += B relu(A x).
+    static [void] Layer([float[]] $x, [int] $n, [int] $wide, [float[]] $a, [float[]] $abias, [float[]] $b, [float[]] $bbias, [int] $apart, [float[]] $one, [float[]] $two) {
+        [StudentMatch]::Weigh($x, $n, $wide, $a, 5, $apart, $abias, $one, $wide)
+        [int] $all = $n * $wide
+        for ([int] $i = 0; $i -lt $all; $i++) { if ($one[$i] -lt 0) { $one[$i] = 0 } }
+        [StudentMatch]::Weigh($one, $n, $wide, $b, 1, 1, $bbias, $two, $wide)
+        for ([int] $i = 0; $i -lt $all; $i++) { $x[$i] = [float]($x[$i] + $two[$i]) }
+    }
+
+    # What is known of every kept sound, with the silence before the first and after the last. asked: 30 answers for each sound
+    # of our string, as StudentMelody.Ask gives them. types: the contexts of the word it is in, by sound.
+    [float[]] Hear([string] $phones, [int[]] $kept, [int[]] $asked, [int[]] $types, [int[]] $ticks) {
+        [int] $c = $this.Wide
+        [int] $n = $kept.Length + 2
+        [float[]] $x = [float[]]::new($n * $c)
+        [string] $symbols = [StudentMatch]::Symbols()
+        [float[]] $sym = $this.Part[0]
+        [float[]] $answers = $this.Part[1]
+        [float[]] $kinds = $this.Part[2]
+        [float[]] $lengths = $this.Part[3]
+        [float[]] $always = $this.Part[4]
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            [int] $o = $i * $c
+            for ([int] $d = 0; $d -lt $c; $d++) { $x[$o + $d] = $always[$d] }
+            [int] $id = 0
+            [int] $at = -1
+            if ($i -gt 0 -and $i -le $kept.Length) { $at = $kept[$i - 1]; $id = 1 + $symbols.IndexOf($phones[$at]) }
+            for ([int] $d = 0; $d -lt $c; $d++) { $x[$o + $d] = [float]($x[$o + $d] + $sym[$id * $c + $d]) }
+            for ([int] $q = 0; $q -lt 29; $q++) {
+                [int] $answer = 0
+                if ($at -ge 0) { $answer = $asked[30 * $at + $q] + 1 }
+                [int] $most = $this.Rows[$q + 1] - $this.Rows[$q] - 1
+                if ($answer -gt $most) { $answer = $most }
+                [int] $w = ($this.Rows[$q] + $answer) * $c
+                for ([int] $d = 0; $d -lt $c; $d++) { $x[$o + $d] = [float]($x[$o + $d] + $answers[$w + $d]) }
+            }
+            if ($at -ge 0) {
+                for ([int] $b = 0; $b -lt 16; $b++) {
+                    if ((($types[$at] -shr $b) -band 1) -ne 0) { for ([int] $d = 0; $d -lt $c; $d++) { $x[$o + $d] = [float]($x[$o + $d] + $kinds[$b * $c + $d]) } }
+                }
+            }
+            if ($this.Near.Length -gt 0) {
+                [int] $w = [Math]::Min(39, $ticks[$i]) * $c
+                for ([int] $d = 0; $d -lt $c; $d++) { $x[$o + $d] = [float]($x[$o + $d] + $lengths[$w + $d]) }
+            }
+        }
+        [float[]] $one = [float[]]::new($n * $c)
+        [float[]] $two = [float[]]::new($n * $c)
+        [int] $p = 5
+        for ([int] $l = 0; $l -lt $this.Reach.Length; $l++) {
+            [StudentMatch]::Layer($x, $n, $c, $this.Part[$p], $this.Part[$p + 1], $this.Part[$p + 2], $this.Part[$p + 3], $this.Reach[$l], $one, $two)
+            $p += 4
+        }
+        return $x
+    }
+
+    # Three numbers for every step of 12.5 ms: semitones from the middle, energy, and above 0 where the voice is on.
+    # ticks: the lengths of the kept sounds, with the silence before and after.
+    [float[]] Draw([string] $phones, [int[]] $kept, [int[]] $asked, [int[]] $types, [int[]] $ticks) {
+        [float[]] $x = $this.Hear($phones, $kept, $asked, $types, $ticks)
+        [int] $n = $kept.Length + 2
+        [int] $h = $this.Fine
+        [int] $p = 5 + 4 * $this.Reach.Length
+        [float[]] $shape = [float[]]::new($n * 4 * $h)
+        [StudentMatch]::Weigh($x, $n, $this.Wide, $this.Part[$p], 1, 1, $this.Part[$p + 1], $shape, 4 * $h)
+        $p += 2
+        [int] $steps = 0
+        for ([int] $i = 0; $i -lt $n; $i++) { $steps += 2 * $ticks[$i] }
+        [float[]] $y = [float[]]::new($steps * $h)
+        [int] $t = 0
+        for ([int] $i = 0; $i -lt $n; $i++) {
+            [int] $long = 2 * $ticks[$i]
+            [int] $s = $i * 4 * $h
+            for ([int] $v = 0; $v -lt $long; $v++) {
+                [float] $a = [float](($v + 0.5) / $long)
+                [float] $b = [float]([Math]::Min($v, 12) / 6.0)
+                [float] $e = [float]([Math]::Min($long - 1 - $v, 12) / 6.0)
+                [int] $o = $t * $h
+                for ([int] $d = 0; $d -lt $h; $d++) { $y[$o + $d] = [float]($shape[$s + $d] + [float]($a * $shape[$s + $h + $d]) + [float]($b * $shape[$s + 2 * $h + $d]) + [float]($e * $shape[$s + 3 * $h + $d])) }
+                $t++
+            }
+        }
+        [float[]] $one = [float[]]::new($steps * $h)
+        [float[]] $two = [float[]]::new($steps * $h)
+        for ([int] $l = 0; $l -lt $this.Near.Length; $l++) {
+            [StudentMatch]::Layer($y, $steps, $h, $this.Part[$p], $this.Part[$p + 1], $this.Part[$p + 2], $this.Part[$p + 3], $this.Near[$l], $one, $two)
+            $p += 4
+        }
+        [int] $all = $steps * $h
+        for ([int] $i = 0; $i -lt $all; $i++) { if ($y[$i] -lt 0) { $y[$i] = 0 } }
+        [float[]] $out = [float[]]::new(3 * $steps)
+        [StudentMatch]::Weigh($y, $steps, $h, $this.Part[$p], 1, 1, $this.Part[$p + 1], $out, 3)
+        for ([int] $i = 0; $i -lt $steps; $i++) { $out[3 * $i] = [float](3 * $out[3 * $i]); $out[3 * $i + 1] = [float](5 * $out[3 * $i + 1]) }
+        return $out
+    }
+
+    # The length of every kept sound in ticks of 25 ms, not yet whole.
+    [float[]] Last([string] $phones, [int[]] $kept, [int[]] $asked, [int[]] $types) {
+        [int[]] $none = [int[]]::new(0)
+        [float[]] $x = $this.Hear($phones, $kept, $asked, $types, $none)
+        [int] $n = $kept.Length + 2
+        [int] $all = $n * $this.Wide
+        for ([int] $i = 0; $i -lt $all; $i++) { if ($x[$i] -lt 0) { $x[$i] = 0 } }
+        [int] $p = 5 + 4 * $this.Reach.Length
+        [float[]] $y = [float[]]::new($n)
+        [StudentMatch]::Weigh($x, $n, $this.Wide, $this.Part[$p], 1, 1, $this.Part[$p + 1], $y, 1)
+        [float[]] $out = [float[]]::new($kept.Length)
+        for ([int] $i = 0; $i -lt $out.Length; $i++) { $out[$i] = [float](2.0 * [Math]::Log(1.0 + [Math]::Exp([double]$y[$i + 1]))) }
+        return $out
+    }
+}
+# END MATCHED MELODY
+
+function Open-StudentMatch($System, [string] $Name) {
+    $type = Open-KokorokuKernel $System 'MatchKernel' 'StudentMatch'; $bytes = Read-KokorokuResource $System $Name; if ([Text.Encoding]::ASCII.GetString($bytes, 0, 4) -cne 'MAT1') { throw 'FAIL_MATCH' }
+    $match = $type::new(); if ($match.Load($bytes) -ne $bytes.Length) { throw 'FAIL_MATCH' }
+    [pscustomobject]@{ Kernel = $type; Match = $match; Asks = Open-KokorokuKernel $System 'MelodyKernel' 'StudentMelody' }
+}
+# The contexts of the word each sound is in, by sound.
+function Get-StudentSoundTypes($Contexts, [int] $Count) {
+    $types = [int[]]::new($Count); for ($w = 0; $w -lt $Contexts.Words.Count; $w++) { for ($i = $Contexts.From[$w]; $i -le $Contexts.To[$w]; $i++) { $types[$i] = $Contexts.Types[$w] } }; , $types
+}
+# Lengths come out between whole ticks. A word gets the whole ticks nearest to its sum, and the sounds nearest to the next one get them.
+function Set-StudentMatchedTime($Matched, $Contexts, [string] $Phones, [int[]] $Durations) {
+    if (!$Contexts.From.Count) { return }
+    $kept = $Matched.Kernel::Keep($Phones); $long = $Matched.Match.Last($Phones, $kept, $Matched.Asks::Ask($Phones, $Contexts.From, $Contexts.To, $Contexts.Types), (Get-StudentSoundTypes $Contexts $Phones.Length))
+    for ($i = 1; $i -le $Phones.Length; $i++) { $Durations[$i] = 0 }; $first = 0
+    while ($first -lt $kept.Length) {
+        $end = $first; if (' ,.!?;:"'.IndexOf($Phones[$kept[$first]]) -lt 0) { while ($end + 1 -lt $kept.Length -and ' ,.!?;:"'.IndexOf($Phones[$kept[$end + 1]]) -lt 0) { $end++ } }
+        $sum = 0.0; $have = 0; for ($k = $first; $k -le $end; $k++) { $sum += $long[$k]; $whole = [Math]::Max(1, [int][Math]::Floor($long[$k])); $Durations[$kept[$k] + 1] = $whole; $have += $whole }
+        for ($want = [int][Math]::Round($sum); $have -lt $want; $have++) { $best = $first; $most = -9.0; for ($k = $first; $k -le $end; $k++) { $short = $long[$k] - $Durations[$kept[$k] + 1]; if ($short -gt $most) { $most = $short; $best = $k } }; $Durations[$kept[$best] + 1]++ }
+        $first = $end + 1
+    }
+}
+# Pitch, energy and where the voice is on, for every step. 196.7 Hz is the middle the readings were measured from.
+function Set-StudentMatchedVoice($Matched, $Contexts, [string] $Phones, [int[]] $Durations, [float[]] $Pitch, [float[]] $Energy) {
+    if (!$Contexts.From.Count) { return }
+    $kept = $Matched.Kernel::Keep($Phones); $ticks = [int[]]::new($kept.Length + 2); $ticks[0] = $Durations[0]; $ticks[-1] = $Durations[-1]
+    # What a sound of ours has that hers does not, the space before a mark, is given to the one after it.
+    $k = 0; $over = 0; for ($i = 0; $i -lt $Phones.Length; $i++) { if ($k -lt $kept.Length -and $kept[$k] -eq $i) { $ticks[$k + 1] = $Durations[$i + 1] + $over; $over = 0; $k++ } else { $over += $Durations[$i + 1] } }; $ticks[-1] += $over
+    $drawn = $Matched.Match.Draw($Phones, $kept, $Matched.Asks::Ask($Phones, $Contexts.From, $Contexts.To, $Contexts.Types), (Get-StudentSoundTypes $Contexts $Phones.Length), $ticks)
+    for ($t = 0; $t -lt $Pitch.Length; $t++) { $Pitch[$t] = $drawn[3 * $t + 2] -gt 0 ? 196.7 * [Math]::Pow(2.0, $drawn[3 * $t] / 12.0) : 0.3; $Energy[$t] = $drawn[3 * $t + 1] }
+}
+
 function Open-StudentMelody($System) {
     $type = Open-KokorokuKernel $System 'MelodyKernel' 'StudentMelody'; $bytes = Read-KokorokuResource $System 'Melody'
     if ([Text.Encoding]::ASCII.GetString($bytes, 0, 4) -cne 'MEL1') { throw 'FAIL_MELODY' }
@@ -8095,11 +8357,11 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $lists = $choose.Pronunciation -ceq 'Objects' ? (Use-KokorokuPart $System 'Contexts' { Open-StudentContexts ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'ContextTypes'))) }) : $null
     $kinds = if ($lists) { Use-KokorokuPart $System 'Kinds' { $lexicon = (Open-StudentPronunciation $package).Pronounce.Method.DeclaringType.Assembly.GetType('Lexicon', $true); $known = [Collections.Generic.Dictionary[string, int]]::new([StringComparer]::Ordinal); [Func[string, int]]{ param($w) $can = 0; if ($known.TryGetValue($w, [ref]$can)) { return $can }; $asked = $w; if ($w.EndsWith("'s")) { $w = $w.Substring(0, $w.Length - 2) }; $id = $lexicon::Find($w); $can = $id -lt 0 ? 0 : $lexicon::Capabilities($id) -band 7; if ($known.Count -ge 4096) { $known.Clear() }; $known[$asked] = $can; $can }.GetNewClosure() } }
     # The words are listed once, compiled where the package has it, for every rule below.
-    if ($lists -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian') { $null = Get-StudentWords $read (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentSpoken', $true) }
-    $turned = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { $turns = $Reading ? $Reading.Turns : $null; if (!$turns) { $turns = [StudentTurns]::new($lists); $turns.Kind = $kinds; $turns.Reading = $Reading; if ($Reading) { $Reading.Turns = $turns } }; Read-StudentTurns $turns $read })
+    if ($lists -and $choose.Pitch -cin 'Learned', 'Lively', 'Matched', 'Californian') { $null = Get-StudentWords $read (Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves').Assembly.GetType('StudentSpoken', $true) }
+    $turned = @(if ($lists -and $choose.Timing -cin 'Context', 'Matched' -and $read.Complete) { $turns = $Reading ? $Reading.Turns : $null; if (!$turns) { $turns = [StudentTurns]::new($lists); $turns.Kind = $kinds; $turns.Reading = $Reading; if ($Reading) { $Reading.Turns = $turns } }; Read-StudentTurns $turns $read })
     $relations = $null; $related = @(if ($relate -and $read.Complete) { $relations = $Reading ? $Reading.Relations : $null; if (!$relations) { $about = $Reading ? $Reading.Turns : [StudentTurns]::new($lists); $about.Kind = $kinds; $relations = [StudentRelations]::new($about); if ($Reading) { $Reading.Relations = $relations } }; Read-StudentRelations $relations $read $turned })
-    $commas = @(if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) { Read-StudentCommas (Use-KokorokuPart $System 'Commas' { [StudentCommas]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'CommaRules')), $System.Manifest.Resources.CommaRules.SHA256.Substring(0, 12), $lists) }) $read })
-    if ($lists -and $choose.Timing -ceq 'Context' -and $read.Complete) {
+    $commas = @(if ($lists -and $choose.Timing -cin 'Context', 'Matched' -and $read.Complete) { Read-StudentCommas (Use-KokorokuPart $System 'Commas' { [StudentCommas]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'CommaRules')), $System.Manifest.Resources.CommaRules.SHA256.Substring(0, 12), $lists) }) $read })
+    if ($lists -and $choose.Timing -cin 'Context', 'Matched' -and $read.Complete) {
         $commas = @(@($commas) + @(Read-StudentBreaths (Use-KokorokuPart $System 'Breaths' { $made = [StudentBreaths]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'BreathRules')), $System.Manifest.Resources.BreathRules.SHA256.Substring(0, 12), $lists); $made.Kind = $kinds; $made }) $read $Reading ([int[]]@($commas.Where({ $_.Rest -lt 100 }).ForEach({ $_.Word })))) | Sort-Object Word)
     }
     $phones = [string]$read.KokoroPhones; if (!$read.Complete -or !$phones -or $phones.Length -gt 510) { throw 'FAIL_PHONEMIZER' }; & $lap 'Pronunciation'
@@ -8125,33 +8387,34 @@ function Invoke-KokorokuStages($System, [string] $Text, $Clock = @{}, $Hesitatio
     $style = [float[]]::new(128); [Array]::Copy($styles, 128 * ($phones.Length - 1), $style, 0, 128)
     $contexts = $null
     if ($choose.Timing -ceq 'Stock') { $durations = [int[]](Invoke-KokorokuStock $System $phones $style).Durations }
-    elseif ($ours) { $table = Use-KokorokuPart $System 'Timings' -Of $choose.Timing { Read-StudentTimingTable (Read-HeartResource $package "Timing$($choose.Timing)") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read; foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts ($relate -and $relations ? $relations.Calls : $null); if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
-    $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { $endings = if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively') { Use-KokorokuPart $System 'QuestionEndings' { [StudentQuestionEndings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'QuestionEndings'))) } }; if ($endings) { Set-StudentQuestionShapes $questions $endings $contexts $phones $Reading } else { Set-StudentQuestionEnds $questions $Reading }; Set-StudentTurnTime $questions $phones $durations }
+    elseif ($ours) { $tables = $choose.Timing -ceq 'Matched' ? 'Context' : $choose.Timing; $table = Use-KokorokuPart $System 'Timings' -Of $tables { Read-StudentTimingTable (Read-HeartResource $package "Timing$tables") }; $durations = (Get-StudentTiming (Open-KokorokuKernel $System 'StudentTiming' 'StudentTiming') $table $phones).Durations; if ($choose.Pronunciation -ceq 'Objects') { $contexts = Find-StudentContexts $lists $read; foreach ($w in $turned.Word) { $contexts.Types[$w] = $contexts.Types[$w] -band -bnot 1024 }; if ($choose.Timing -ceq 'Matched') { Set-StudentMatchedTime (Use-KokorokuPart $System 'MatchedLengths' { Open-StudentMatch $System 'MatchedLengths' }) $contexts $phones $durations } else { Set-StudentRests ([string]$read.KokoroPhones) $durations $contexts ($relate -and $relations ? $relations.Calls : $null); if ($commas) { Set-StudentCommaRests $commas $phones $durations $contexts } } } } else { $durations = $kernel::Duration($durationRows, $values, $model.Duration.Weights) }
+    $questions = @(if ($choose.Pronunciation -ceq 'Objects' -and $choose.Pitch -cne 'Stock' -and $phones.Contains('?')) { Find-StudentQuestions $read }); if ($questions) { $endings = if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively', 'Matched') { Use-KokorokuPart $System 'QuestionEndings' { [StudentQuestionEndings]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'QuestionEndings'))) } }; if ($endings) { Set-StudentQuestionShapes $questions $endings $contexts $phones $Reading } else { Set-StudentQuestionEnds $questions $Reading }; Set-StudentTurnTime $questions $phones $durations }
     # What is leaned on is also held: 175 ms at least, and a question word 250.
     foreach ($lean in $turned) { if (!$contexts) { break }; $have = 0; $vowel = -1; for ($i = $contexts.From[$lean.Word]; $i -le $contexts.To[$lean.Word]; $i++) { $have += $durations[$i + 1]; if ($vowel -lt 0 -and 'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ'.IndexOf($phones[$i]) -ge 0) { $vowel = $i } }; if ($vowel -ge 0 -and $have -lt $lean.Least) { $durations[$vowel + 1] += $lean.Least - $have } }
     $openings = @(if ($ours -and $contexts -and $choose.Pitch -cne 'Stock') { Find-StudentOpenings $contexts $phones }); if ($openings) { Set-StudentOpeningTime $openings $durations }; if ($ours -and $contexts) { Set-StudentTagTime $contexts $phones $durations }
-    $lone = if ($ours -and $contexts -and $Reading -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts.Types.Where({ $_ -band 4096 })) { Use-KokorokuPart $System 'LoneReplies' { [StudentLoneReplies]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'LoneReplies'))) } }; if ($lone) { Set-StudentLoneTime $lone $contexts $phones $durations $Reading }
+    $lone = if ($ours -and $contexts -and $Reading -and $choose.Pitch -cin 'Learned', 'Lively', 'Matched', 'Californian' -and $contexts.Types.Where({ $_ -band 4096 })) { Use-KokorokuPart $System 'LoneReplies' { [StudentLoneReplies]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'LoneReplies'))) } }; if ($lone) { Set-StudentLoneTime $lone $contexts $phones $durations $Reading }
     $spans = if ($Reading -and $contexts -and $contexts.Words.Count) { Set-StudentReadingTime $Reading $phones $durations $contexts ($relate ? $relations : $null) }; if ($related -and $contexts) { Set-StudentRelatedTime $related $contexts $phones $durations }; if ($ours -and $contexts) { Set-StudentErTime $phones $durations }
     if ($Hesitations) { Set-StudentHesitations $Hesitations.Asked $Hesitations.Kinds $read $durations $Hesitations.Seen }; & $lap 'Timing'
     if ($Measure) { if ($related -and $contexts) { Add-StudentRelatedHold $related $contexts $phones $durations }; return [pscustomobject]@{ Read = $read; Phones = $phones; Durations = $durations; Questions = $questions; Contexts = $contexts; Commas = $commas } }
     if ($choose.Pitch -ceq 'Stock') { $curves = Invoke-KokorokuStock $System $phones $style $durations; $pitch = [float[]]$curves.F0; $energy = [float[]]$curves.N }
+    elseif ($choose.Pitch -ceq 'Matched' -and $contexts) { $ticks = 0; foreach ($d in $durations) { $ticks += 2 * $d }; $pitch = [float[]]::new($ticks); $energy = [float[]]::new($ticks) }
     else {
         $curves = $kernel::Motion($durations, $values, $motionRows, $model.Motion.Weights); if ($null -ne $model.Calibration) { $kernel::Calibrate($curves, $model.Calibration) }
         $ticks = [int]($curves.Length / 2); $pitch = [float[]]::new($ticks); $energy = [float[]]::new($ticks); [Array]::Copy($curves, 0, $pitch, 0, $ticks); [Array]::Copy($curves, $ticks, $energy, 0, $ticks)
     }
     if ($choose.Pitch -ceq 'Steady') { $pitch = $split.Kernel::Smooth($pitch) }
-    if ($choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts) { $ticksKernel = Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves'; Set-StudentMelody (Use-KokorokuPart $System 'OpenMelody' { Open-StudentMelody $System }) $contexts $phones $durations $pitch $energy $System.Manifest.Stages.Pitch[$choose.Pitch].Range $ticksKernel; Set-StudentDips (Use-KokorokuPart $System 'Dips' { Read-StudentDips ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'EnergyDips'))) }) $phones $durations $energy $ticksKernel }
+    if ($choose.Pitch -cin 'Learned', 'Lively', 'Matched', 'Californian' -and $contexts) { $ticksKernel = Open-KokorokuKernel $System 'CurvesKernel' 'StudentCurves'; if ($choose.Pitch -ceq 'Matched') { Set-StudentMatchedVoice (Use-KokorokuPart $System 'MatchedVoice' { Open-StudentMatch $System 'MatchedVoice' }) $contexts $phones $durations $pitch $energy } else { Set-StudentMelody (Use-KokorokuPart $System 'OpenMelody' { Open-StudentMelody $System }) $contexts $phones $durations $pitch $energy $System.Manifest.Stages.Pitch[$choose.Pitch].Range $ticksKernel; Set-StudentDips (Use-KokorokuPart $System 'Dips' { Read-StudentDips ([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'EnergyDips'))) }) $phones $durations $energy $ticksKernel } }
     if ($spans) { Set-StudentReadingPitch $spans $durations $pitch 196.7 }
     if ($contexts -and $System.Manifest.Stages.Pitch[$choose.Pitch].Accents) { Set-StudentAccents (Use-KokorokuPart $System 'Leans' { [StudentLeans]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'WordLeans'))) }) $contexts $phones $durations $pitch $energy $Reading $System.Manifest.Stages.Pitch[$choose.Pitch].Accents $ticksKernel }
     if ($turned -and $contexts -and $choose.Pitch -cne 'Stock') { Set-StudentLeaned @($turned.Where({ ($contexts.Types[$_.Word] -band 64) -eq 0 })) $contexts $phones $durations $pitch $energy }
     if ($related -and $contexts -and $ticksKernel) { $pitch, $energy = Add-StudentRelatedHold $related $contexts $phones $durations $pitch $energy; Set-StudentRelatedVoice $related $contexts $phones $durations $pitch $energy $ticksKernel $relations }
-    if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian') { if ($lone) { Set-StudentLoneReplies $lone $contexts $phones $durations $pitch $Reading } else { Set-StudentLoneFalls $contexts $phones $durations $pitch } }
+    if ($contexts -and $choose.Pitch -cin 'Learned', 'Lively', 'Matched', 'Californian') { if ($lone) { Set-StudentLoneReplies $lone $contexts $phones $durations $pitch $Reading } else { Set-StudentLoneFalls $contexts $phones $durations $pitch } }
     if ($questions) { if ($endings) { Set-StudentQuestionVoice $questions $contexts $phones $durations $pitch $energy; $plain = $questions.Where({ !$_.Shape }); if ($plain) { Set-StudentAskingHeight $plain $phones $durations $pitch $Reading } } else { Set-StudentRises $questions $phones $durations $pitch $energy $contexts $Reading ($choose.Pitch -ceq 'Californian') } }
     if ($Hesitations) { Set-StudentClimbs $Hesitations.Asked.Where({ $_.At -ge 0 -and !$Hesitations.Done.Contains($_) }) $durations $pitch $energy; foreach ($h in $Hesitations.Asked) { if ($h.At -ge 0) { $null = $Hesitations.Done.Add($h) } } }
     if ($openings) { Set-StudentOpeningVoice $openings $durations $pitch $energy }
     if ($choose.Pitch -cin 'Learned', 'Lively', 'Californian' -and $contexts) { Set-StudentVoicing (Use-KokorokuPart $System 'Voicing' { [StudentVoicing]::new([Text.Encoding]::UTF8.GetString((Read-KokorokuResource $System 'VoiceRules'))) }) $phones $durations $pitch $ticksKernel }
     # Every rule above speaks at Heart's height. Another voice says the same melody at its own, by the ratio of the two middles.
-    $height = $System.Manifest.VoicePacks.Height ? $System.Manifest.VoicePacks.Height[$choose.Voice] : $null; if ($height -and $choose.Pitch -cin 'Learned', 'Lively', 'Californian') { for ($t = 0; $t -lt $pitch.Length; $t++) { if ($pitch[$t] -ge 40) { $pitch[$t] *= $height } } }; & $lap 'Pitch'
+    $height = $System.Manifest.VoicePacks.Height ? $System.Manifest.VoicePacks.Height[$choose.Voice] : $null; if ($height -and $choose.Pitch -cin 'Learned', 'Lively', 'Matched', 'Californian') { for ($t = 0; $t -lt $pitch.Length; $t++) { if ($pitch[$t] -ge 40) { $pitch[$t] *= $height } } }; & $lap 'Pitch'
     if ($Haste.Shaped) { & $Haste.Shaped $pitch $style }
     if ($decoder) { $field = $Haste ? (Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy ([Math]::Max(1, [int]$Haste.Threads)) ([int]$Haste.Lead) $Haste.Early) : (Invoke-StudentSmallDecoder $decoder $tokens $durations $pitch $energy) }
         elseif ($choose.Field -ceq 'Stock') { $field = [float[]](Invoke-KokorokuStock $System $phones $style $durations $pitch $energy).Features }
