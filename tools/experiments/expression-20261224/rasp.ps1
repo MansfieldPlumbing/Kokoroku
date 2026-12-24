@@ -1,0 +1,7 @@
+$ErrorActionPreference='Stop'; [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'; $src="$PWD/Kokoroku.ps1"; . $src; $all=Open-Kokoroku $src 'C:/Dev/Kokoroku-Heart-release-assets' 'Preferred'
+$ours=$all; $stock=$all.With('Stock').With(@{Pronunciation='Objects'})
+$sys=[ordered]@{stock=$stock; ours=$ours; stockOurField=$stock.With(@{Field='Streaming'}); oursStockField=$ours.With(@{Field='Stock'}); stockFidelity=$stock.With(@{Field='Fidelity'}); stockReference=$stock.With(@{Field='Reference'}); oursStockPitch=$ours.With(@{Pitch='Stock';Field='Stock'}); stockOurPitch=$stock.With(@{Pitch='Learned'})}
+$g=Open-KokorokuGenerator $all; $d0="$PWD/build/lit/rasp"; $null=mkdir -Force $d0; $n=0
+foreach($l in 'Why?','Why, what a surprise!','Why wait for Walt White?','We were with him in my mind.','I tried to find my way home, but the fire was dying.'){ $n++; foreach($k in $sys.Keys){ try{ $m=Invoke-KokorokuStages $sys[$k] $l @{} $null $false ([StudentReading]::new(42)) }catch{ "$n $k : $_"; continue }
+  $f="$d0/$n-$k.wav"; if([IO.File]::Exists($f)){[IO.File]::Delete($f)}; $pcm = & $g { param($f,$s,$p) $profile.Clear(); $d=New-OfflineDraws (300*$p.Length); [float[]]$o=Invoke-OfflineGenerator $f $s $p $d.Uniform $d.Harmonic $d.Extra; ,$o } $m.Field $m.Style $m.F0; Write-OfflineWave $f $pcm
+  [IO.File]::WriteAllText("$d0/$n-$k.json",(@{P=[string]$m.Read.KokoroPhones;D=[int[]]$m.Durations;F=[float[]]$m.F0;E=[float[]]$m.N;Field=[float[]]$m.Field;S=[float[]]$m.Style}|ConvertTo-Json -Compress)); "$n $k $((Get-Date).ToString('T'))" } }

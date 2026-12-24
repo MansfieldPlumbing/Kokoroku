@@ -1,0 +1,7 @@
+$ErrorActionPreference='Stop'; [Diagnostics.Process]::GetCurrentProcess().PriorityClass='BelowNormal'; $src="$PWD/Kokoroku.ps1"; . $src; $all=Open-Kokoroku $src 'C:/Dev/Kokoroku-Heart-release-assets' 'Preferred'
+$sys=[ordered]@{stock=$all.With('Stock').With(@{Pronunciation='Objects'});ours=$all;stockTimingOurPitch=$all.With(@{Timing='Stock'})}
+$g=Open-KokorokuGenerator $all; $null=mkdir -Force "$PWD/build/lit/flatwav"; $o=[IO.StreamWriter]::new("$PWD/build/lit/flat.jsonl"); $n=0; $bad=@{}; $time=@{}; $o.AutoFlush=$true
+foreach($l in [IO.File]::ReadAllLines("$PWD/build/lit/flat.txt")){ $n++; if($n -gt 24){break}; foreach($k in $sys.Keys){ try{ $wav=$k -in 'stock','ours','related' -and $false; $sw=[Diagnostics.Stopwatch]::StartNew(); $m=Invoke-KokorokuStages $sys[$k] $l @{} $null $false ([StudentReading]::new(42)) ($wav ? $null : @{Bare=$true}); $time[$k]+=$sw.Elapsed.TotalSeconds }catch{ $bad["$k $_"]++; continue }
+  $o.WriteLine((@{N=$n;K=$k;P=[string]$m.Read.KokoroPhones;D=[int[]]$m.Durations;F=[float[]]$m.F0;E=[float[]]$m.N}|ConvertTo-Json -Compress)); if($wav){ $f="$PWD/build/lit/flatwav/$n-$k.wav"; if([IO.File]::Exists($f)){[IO.File]::Delete($f)}; $pcm = & $g { param($f,$s,$p) $profile.Clear(); $d=New-OfflineDraws (300*$p.Length); [float[]]$o=Invoke-OfflineGenerator $f $s $p $d.Uniform $d.Harmonic $d.Extra; ,$o } $m.Field $m.Style $m.F0; Write-OfflineWave $f $pcm } } }
+$o.Dispose(); "$n"; $bad.GetEnumerator()|%{"$($_.Value) $($_.Key)"}
+$time.GetEnumerator()|%{"$($_.Key) $([int]$_.Value) s"}

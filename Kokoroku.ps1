@@ -8238,7 +8238,7 @@ function Set-StudentAmazedVoice($Amazed, $Contexts, [string] $Phones, [int[]] $D
         $last = [Math]::Max($v, $Phones.LastIndexOfAny([char[]]'AIOWYaeiouæɑɐɒɔəɚɛɜɪʊʌᵻ', $q.To)); $stop = [Math]::Min($Pitch.Length, (Get-StudentQuestionStop $Phones $starts $Energy $last $q.To)); $begin = $starts[$ask]
         # Why before it is asked in itself: from above, down, and up again at its end. Startled, it only comes down. The tables hold it nine semitones up.
         if ($m.Ask -gt 0 -and $m.Ask -eq $q.Open + 1) {
-            $first = $starts[$Contexts.From[$q.Open]]; $over = $starts[$Contexts.To[$q.Open] + 1]; $way = $env:KOKOROKU_WHY -ceq 'Startled' ? @(6.5, 6.0, 3.5, 1.0) : @(4.0, 2.5, 3.0, 6.0)
+            $first = $starts[$Contexts.From[$q.Open]]; $over = $starts[$Contexts.To[$q.Open] + 1]; $way = @(6.5, 6.0, 3.5, 1.0)   # PROTOTYPE: startled, chosen by ear. A rule for one word, see student/ExpressionHandover.md
             for ($t = $first; $t -lt $begin; $t++) { if ($Pitch[$t] -lt 40) { continue }; $y = [Math]::Min(2.999, 3.0 * ($t - $first) / [double][Math]::Max(1, $over - $first)); $k = [int][Math]::Floor($y); $Pitch[$t] = 196.7 * [Math]::Pow(2.0, ($way[$k] + ($way[$k + 1] - $way[$k]) * ($y - $k)) / 12.0) }
         }
         # Readers do not jump on earth: beside what it is level or a little higher (LibriTTS-R, three of them). The end that falls is Scott's pick by ear, 2026-12-24.
@@ -8264,7 +8264,7 @@ function Set-StudentCallRest([string] $Phones, [int[]] $Durations, $Contexts, [b
 }
 function Set-StudentLeadIn($Contexts, [string] $Phones, [int[]] $Durations) {
     for ($w = 0; $w + 1 -lt $Contexts.Words.Count; $w++) {
-        $said = $Contexts.Words[$w].ToLowerInvariant(); if ($said -cnotin 'why', 'well', 'oh', 'now', 'yes', 'no') { continue }; $most = $said -cne 'why' ? 3 : $env:KOKOROKU_WHY -ceq 'Startled' ? 5 : 8
+        $said = $Contexts.Words[$w].ToLowerInvariant(); if ($said -cnotin 'why', 'well', 'oh', 'now', 'yes', 'no') { continue }; $most = $said -cne 'why' ? 3 : 5
         if ($w -and $Phones.IndexOfAny([char[]]'.?!;:“"', $Contexts.To[$w - 1] + 1, $Contexts.From[$w] - $Contexts.To[$w - 1] - 1) -lt 0) { continue }; $comma = $false; $other = $false
         for ($i = $Contexts.To[$w] + 1; $i -lt $Contexts.From[$w + 1]; $i++) { if ($Phones[$i] -ceq [char]44) { $comma = $true } elseif ($Phones[$i] -cne [char]32) { $other = $true } }; if (!$comma -or $other) { continue }
         if ($said -ceq 'why') { $v = Get-StudentStressed $Phones $Contexts $w; if ($v -ge 0) { $Durations[$v + 1] = [Math]::Max($Durations[$v + 1], $most -eq 8 ? 8 : 6) } }
