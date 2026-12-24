@@ -164,7 +164,7 @@ Start with the repository's pinned PowerShell development environment and the re
 ```powershell
 git clone https://github.com/MansfieldPlumbing/Kokoroku.git
 Set-Location Kokoroku
-git checkout 378e376   # the experiment scripts were removed from main later
+git checkout 378e376   # the experiment scripts were removed from main later; the phone steps at this commit need tools/Kokoro.Evaluator.psm1's archive folder fix, made after it
 
 # Read project status without accessing the phone.
 pwsh -NoProfile -File ./Invoke-KokoroDevelopment.ps1
