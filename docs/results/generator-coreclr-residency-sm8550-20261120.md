@@ -66,7 +66,7 @@ with `New-ManagedGeneratorAssembly.ps1` and the primary fixture. Run
 control uses the normal export directory and `-CapturePcm` alone.
 Reuse the same package for the second-seed fixture, whose immutable
 weights and tables match the primary fixture. The
-[per-invocation comparison](../../tools/experiments/generator-throughput-20261119/exact-coreclr-residency-runs.csv)
+[per-invocation comparison](https://github.com/MansfieldPlumbing/Kokoroku/blob/378e376/tools/experiments/generator-throughput-20261119/exact-coreclr-residency-runs.csv)
 includes cold runs and verified ELF and PCM hashes.
 
 ## DSP history and addressing screens
@@ -92,7 +92,7 @@ advance bank ownership, including span boundaries. This preserves
 the original activation and convolution arithmetic. The exact short
 screen measured 100.321 ms. The candidate ELF SHA-256 was
 `C02A97CDD4816AEF3E5FE5DA668057A0C143DD282E81926DDB6FB1F164C8F9EF`.
-The [four-warm screening data](../../tools/experiments/generator-throughput-20261119/exact-history-screening-runs.csv)
+The [four-warm screening data](https://github.com/MansfieldPlumbing/Kokoroku/blob/378e376/tools/experiments/generator-throughput-20261119/exact-history-screening-runs.csv)
 records the ELF hashes, exact PCM and verified startup restoration.
 
 The full history-bank comparison measured **101.255 / 100.309 /
@@ -100,7 +100,7 @@ The full history-bank comparison measured **101.255 / 100.309 /
 measured 101.958 ms. Both candidates were slower than the fresh
 control despite the favorable short screen. All 44 invocations
 matched their reference PCM, verified the staged ELF and restored
-startup. [Per-run history-bank timing and host overhead](../../tools/experiments/generator-throughput-20261119/exact-history-banks-runs.csv).
+startup. [Per-run history-bank timing and host overhead](https://github.com/MansfieldPlumbing/Kokoroku/blob/378e376/tools/experiments/generator-throughput-20261119/exact-history-banks-runs.csv).
 
 The 99.868 ms HMX group-loop checkpoint remains the fastest qualified
 primary result. It exceeds the 98.125 ms exact-PCM target by 1.743 ms.

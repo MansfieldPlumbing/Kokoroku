@@ -14,6 +14,8 @@ This page names the current way to do each job. If a file, a result or your memo
 | Feeding it | On `live-generator`: `src/runspace/Kokoro.LiveSession.ps1` and `Kokoro.LiveInput.ps1`. |
 | Voice levels | Live levels, which follow the speech. Never one set for each passage or cut of the text. Design: [the stream contract](docs/results/generator-stream-contract-20261221.md). |
 | Phone run | On `live-generator`: `tools/Invoke-GeneratorTailProbe.ps1 -Live -Composition Preferred -Silent`. |
+| Phone app | `./Build-PhoneApp.ps1` builds the APK with a key made on this PC. |
+| New users | `README.md` and `./Speak-OnPhone.ps1`, which builds and installs what is missing and then speaks. |
 | Build the pair | `./Restore-KokorokuAssets.ps1`, then `./Build-Kokoroku.ps1 -OutputDirectory <folder>`. |
 | Tests | `./Test-Kokoroku.ps1 -Package <folder>`. For the live files, `tools/Test-LiveInput.ps1` and `tools/Test-LiveSession.ps1` on their branch. |
 | Repository checks | `./Invoke-KokoroDevelopment.ps1`, whose default is `Verify`. |
@@ -27,6 +29,7 @@ Name the current choice yourself until these change:
 
 - `Kokoroku.ps1` picks `Shipping`, the December 18 front end, when no composition is given. Pass `-Composition Preferred`.
 - `student/Invoke-HeartUtterance.ps1` uses one level set for each passage (`-LevelMode Passage`) and runs the generator by windows.
+- `Speak-OnPhone.ps1` goes through that script, so it still uses window generation and passage levels. It moves to the live generator before release.
 - `hexagon-sound/Generator-default.dll` in the assets is the 208x window generator, not the live one.
 
 ## Kept only to compare against

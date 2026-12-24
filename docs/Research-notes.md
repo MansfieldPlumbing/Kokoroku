@@ -1,6 +1,6 @@
 # Kokoroku research notes
 
-This was the front page until Preview 4. It keeps the measurements, methods and history. To run Kokoroku, use the [README](../README.md).
+This was the front page until Preview 4. It keeps the measurements, methods and history, and is a record, not instructions: [AGENTS.md](../AGENTS.md) names the current way to do each job. Links to files that were later removed open them as they were at commit `378e376`. To run Kokoroku, use the [README](../README.md).
 
 ## Phone measurements, December 23
 
@@ -84,9 +84,9 @@ Read the [November 19 throughput report](results/generator-depth-first-throughpu
 
 The experimental **Heart indexed procedural frontend** is now banked on main. On warm Linux x64 / PowerShell 7.7, its text-to-FP32 acoustic-field path processed 222.45 speech seconds in 229.5082 ms (**969.25× real time**); a subsequent preloaded verification run measured **771.82×**. Direct text-to-packed DSP activation measured **409.53×** (543.1782 ms for the same speech duration), without allocating a full FP32 field. The 40-case suite matched the compact reference tensors exactly, with 6,814,592 byte-identical packed activation bytes.
 
-These are frontend-only aggregate throughput figures, not speedups relative to the compact reference or end-to-end Snapdragon performance. Heart coverage, private generated resources, current resident-generator calibration, native coefficient admission, and device integration remain separate gates. See the [indexed checkpoint and verification receipts](../student/heart-checkpoint/indexed/README.md).
+These are frontend-only aggregate throughput figures, not speedups relative to the compact reference or end-to-end Snapdragon performance. Heart coverage, private generated resources, current resident-generator calibration, native coefficient admission, and device integration remain separate gates. See the [indexed checkpoint and verification receipts](https://github.com/MansfieldPlumbing/Kokoroku/blob/378e376/student/heart-checkpoint/indexed/README.md).
 
-The next research objective is independent procedural acoustic generation without repeatedly executing AdaIN and Snake. Nine-voice reference-derived harmonic/noise resynthesis has produced encouraging informal listening results, but the acoustic controls still depend on teacher PCM; replay is not independent generation. See the [December 15–16 consolidated generator handoff](../student/heart-checkpoint/PROCEDURAL-GENERATOR-HANDOFF-20261216.md). The existing qualified generator and default execution paths are unchanged.
+The next research objective is independent procedural acoustic generation without repeatedly executing AdaIN and Snake. Nine-voice reference-derived harmonic/noise resynthesis has produced encouraging informal listening results, but the acoustic controls still depend on teacher PCM; replay is not independent generation. See the [December 15–16 consolidated generator handoff](https://github.com/MansfieldPlumbing/Kokoroku/blob/378e376/student/heart-checkpoint/PROCEDURAL-GENERATOR-HANDOFF-20261216.md). The existing qualified generator and default execution paths are unchanged.
 
 ## December 21 generator study
 
@@ -164,6 +164,7 @@ Start with the repository's pinned PowerShell development environment and the re
 ```powershell
 git clone https://github.com/MansfieldPlumbing/Kokoroku.git
 Set-Location Kokoroku
+git checkout 378e376   # the experiment scripts were removed from main later
 
 # Read project status without accessing the phone.
 pwsh -NoProfile -File ./Invoke-KokoroDevelopment.ps1
@@ -208,7 +209,7 @@ The current **48 kHz FM-air examples are offline auditions**, derived from the m
 | [`src/jobs/Kokoro.Generator60x16Run.ps1`](../src/jobs/Kokoro.Generator60x16Run.ps1) | Generator schedules, weights, buffers, and source/residual sections |
 | [`src/jobs/Kokoro.DecoderRun16.ps1`](../src/jobs/Kokoro.DecoderRun16.ps1) | DSP decoder |
 | [`phonemizer/Invoke-EnglishPhonemizer.ps1`](../phonemizer/Invoke-EnglishPhonemizer.ps1) | English phonemizer |
-| [`student/Invoke-Student.ps1`](../student/Invoke-Student.ps1) | Procedural Student research |
+| [`student/Invoke-Student.ps1`](https://github.com/MansfieldPlumbing/Kokoroku/blob/378e376/student/Invoke-Student.ps1) | Procedural Student research |
 | [`tools/experiments/generator-throughput-20261119`](../tools/experiments/generator-throughput-20261119) | Reconstructible optimization candidates and per-invocation timing |
 | [`docs/results`](results) | Measurements, failures, and hardware investigations |
 
@@ -218,7 +219,7 @@ The [PSC integration roadmap](https://github.com/MansfieldPlumbing/PSC#integrati
 
 - **D4 — Hexagon:** [instruction forms, encoding, packet grouping and ELF emission](../Invoke-HexagonDevelopment.ps1). The catalog includes scalar, HVX and HMX forms; general duplex and extender coverage is not established. Acquisition must preserve emitted-byte parity and device results.
 - **D5 — SIMD:** [offline numerical kernels](../tools/Invoke-KokoroPrecomputedDecoder.ps1) contain typed Vector128, Vector256 and Vector512 operations, packing and parallel workers. The [ARM64 phone receipt](results/frontend-phone-cpu-sm8550-20261027.md) records portable Vector128 acceleration; Vector256 was not hardware-accelerated on that runtime. These kernels are evidence for portable numerical operations, not a claim of a complete NEON or AVX instruction emitter.
-- **X5 — Percepts:** [Providence.Field](../student/Providence.Field.psm1) implements referent-bound observations, capability composition, withdrawal and restoration; [the compiled percept seed](../student/seed/README.md) documents typed static graph realization and retained reference identity. Speech-specific controls, weights and generator schedules remain application-owned.
+- **X5 — Percepts:** [Providence.Field](https://github.com/MansfieldPlumbing/Kokoroku/blob/378e376/student/Providence.Field.psm1) implements referent-bound observations, capability composition, withdrawal and restoration; [the compiled percept seed](https://github.com/MansfieldPlumbing/Kokoroku/blob/378e376/student/seed/README.md) documents typed static graph realization and retained reference identity. Speech-specific controls, weights and generator schedules remain application-owned.
 - **I4 — checkpoint intake:** model reading and weight preparation are candidates for format-independent intake and typed data realization.
 
 These are acquisition candidates, not claims that PSC already contains the mechanisms. Preserve the existing exact-PCM and timing contracts when reconverging on shared implementations.
