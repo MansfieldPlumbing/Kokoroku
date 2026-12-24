@@ -13,9 +13,8 @@ One selectable voice that joins what was acquired after the December 18 release:
 ```powershell
 ./student/Build-StudentAcousticField.ps1 -Compiler $psc -RuntimeDirectory $sts -OutputPath $out/StudentFieldSplit.dll -ClassName StudentFieldSplit
 ./student/percepts/Build-HeartPercepts.ps1 -Baseline $baseline -StudentAssembly $student -TimingAssembly $timing -PronunciationCandidate -FieldAssembly $out/StudentFieldSplit.dll -CheckpointPath $checkpoint -OutputDirectory $out/package
-./student/Export-HeartConsole.ps1 -Directory $out/package -TimingCandidate -PronunciationCandidate -BaselineCandidate
 ./student/Test-HeartBaseline.ps1 -PackagePath $out/package/Kokoroku.dll
-& $out/package/Kokoroku.ps1 -Voice Baseline -Text 'The photographer left her camera by the door.'
+./Kokoroku.ps1 -Mode Speak -Composition Baseline -Text 'The photographer left her camera by the door.' -Out photographer.wav
 ```
 
 ## Checked
