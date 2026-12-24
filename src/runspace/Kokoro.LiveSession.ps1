@@ -92,6 +92,13 @@ function Add-KokoroLivePrepared($Live, [object[]] $Prepared) { foreach ($job in 
 # A worker already on it finishes that passage; the others are never begun.
 function Stop-KokoroLiveText([object[]] $Prepared) { foreach ($job in $Prepared) { $job.Dropped = $true } }
 
+# Speech the front end has finished already, in pieces of any size up to 942 ticks that follow each other without a seam: Field, F0 and
+# Style, as Step-KokorokuTalk of the front end's moving window gives them. Nothing uses this unless its caller does: text still goes
+# through the workers. Give a new voice's pieces its name.
+function Add-KokoroLivePiece($Live, [object[]] $Piece, [string] $Voice) {
+    foreach ($one in $Piece) { $Live.Waiting.Enqueue([hashtable]::Synchronized(@{ Voice = $Voice; Cells = $Live.Session.InputType::Round($one.Field, $Live.Session.Scales); F0 = $one.F0; Style = $one.Style; Done = $true; Error = $null; Dropped = $false; Ms = 0.0 })) }
+}
+
 # The next span into its slot, with its level sets. False while one of those is still being made.
 function Send-KokoroLiveSpan($Live) {
     $M = $Live.M; $r = $Live.Ring; $feed = $Live.Feed; $k = $feed.Next; $q = $k % $r.Slots

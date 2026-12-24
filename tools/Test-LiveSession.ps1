@@ -1,7 +1,7 @@
 # The live session on this PC with the real front end, and in the DSP's place a stand-in that keeps its side of the protocol and
 # "speaks" the pitch: every sample is its tick's pitch. So each sound that comes out can be checked, tick by tick, against what the
 # front end made. -Pair is a folder from Build-Kokoroku.ps1. It also checks that overlapping parts of consecutive spans agree. It says nothing about the generator itself.
-param([Parameter(Mandatory)][string]$Assembly,[Parameter(Mandatory)][string]$Tables,[Parameter(Mandatory)][string]$Scales,[Parameter(Mandatory)][string]$Pair,[ValidateSet('Document','Talk','Voices')][string]$Part='Document',[int]$Workers=2,[int]$SpanMs=23,[switch]$OwnState,[switch]$FollowPitch)
+param([Parameter(Mandatory)][string]$Assembly,[Parameter(Mandatory)][string]$Tables,[Parameter(Mandatory)][string]$Scales,[Parameter(Mandatory)][string]$Pair,[ValidateSet('Document','Talk','Voices','Pieces')][string]$Part='Document',[int]$Workers=2,[int]$SpanMs=23,[switch]$OwnState,[switch]$FollowPitch)
 $ErrorActionPreference='Stop'; $M=[Runtime.InteropServices.Marshal]
 . "$PSScriptRoot/../src/runspace/Kokoro.LiveSession.ps1"; $systemScript=(Resolve-Path "$Pair/Kokoroku.ps1").Path; . $systemScript
 $ring=@{Slots=4;At=4096;SlotBytes=462848;XBytes=458752;SeedsAt=460416;PcmAt=1855488;PcmSlotBytes=233472;LevelsAt=2789376;LevelSlotBytes=446464;LoopFirst=2;Closing=2;Tiles=5299;InputBytes=4575232;OutputBytes=4096}
@@ -67,6 +67,12 @@ try{ try{
         Start-KokoroLive $live; Add-KokoroLiveText $live $text[0]; Add-KokoroLiveText $live $text[1] -Voice af_alloy; Add-KokoroLiveText $live $text[0]; Wait-KokoroLive $live -Stop; & $same (& $got) ([int16[]]($a+$b+$a)) 'Two voices'; & $own @($text[0],$text[1],$text[0]) @($first,$other,$first)
         if((Get-KokorokuGeneratorCoefficients $live.Style (Invoke-KokorokuStages $other $text[0]).Style (Get-KokorokuVoiceLevels $first $live.Style 'af_alloy')) -join ',' -ceq ((Get-KokorokuGeneratorCoefficients $live.Style (Invoke-KokorokuStages $first $text[0]).Style (Get-KokorokuVoiceLevels $first $live.Style 'Heart')) -join ',')){ throw 'Both voices have the same levels.' }
         "Voices Seconds=$($live.Samples/24000) LevelSets=$($live.LevelSets)" }
+    if($Part -ceq 'Pieces'){
+        # Passages cut into pieces, as finished speech from outside: the same sound as the passages whole, and with an interruption.
+        $cut={param($made,[int]$size) $n=$made.F0.Length; for($at=0;$at -lt $n;$at+=$size){ $m=[Math]::Min($size,$n-$at); $f=[float[]]::new(512*$m); for($c=0;$c -lt 512;$c++){ [Array]::Copy($made.Field,$c*$n+$at,$f,$c*$m,$m) }; $h=[float[]]::new($m); [Array]::Copy($made.F0,$at,$h,0,$m); [pscustomobject]@{Field=$f;F0=$h;Style=$made.Style} } }
+        $expected=& $want $text; $made=@(foreach($l in $text){ Invoke-KokorokuStages $live.Kokoroku $l })
+        foreach($size in 384,100){ Start-KokoroLive $live; foreach($one in $made){ Add-KokoroLivePiece $live @(& $cut $one $size) }; Wait-KokoroLive $live -Stop; & $same (& $got) $expected "Pieces of $size"; "Pieces of $size right" }
+        Start-KokoroLive $live; Add-KokoroLivePiece $live @(& $cut $made[1] 384); while(-not $live.Samples){ $null=Step-KokoroLive $live }; Clear-KokoroLive $live; $heard=[int16[]](& $got); Add-KokoroLivePiece $live @(& $cut $made[0] 384); Wait-KokoroLive $live -Stop; & $same (& $got) ([int16[]]($heard+(& $want $text[0]))) 'After an interruption' }
     'Passed'
     } catch { & $mark "$($_.Exception.Message) $($_.ScriptStackTrace) sent $($live.Feed.Next) done $($M::ReadInt32($live.Base,128)) taken $($live.Taken) end $($live.Feed.Spans) call $($live.Calling.IsCompleted) $($live.Call.Streams.Error)"; throw }
 } finally { Close-KokoroLive $live; foreach($p in $payloads){ $M::FreeHGlobal($p.Pointer) } }
