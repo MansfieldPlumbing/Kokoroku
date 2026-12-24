@@ -179,7 +179,7 @@
         Package = @{ In = 'Assets'; File = 'heart-baseline/package/Kokoroku.dll'; Kind = 'Realization'; SHA256 = '16DE4727CE313AC1019B68DE71E72E9D1BC0CC427403488FBA5F8AADB41E3A50'
             Source = 'Released Heart package: phonemizer, tables, timing tables, readings and the CPU generator of Kokoro 82M v1.0 (Apache-2.0)'
             Producer = 'student/percepts/Build-HeartPercepts.ps1' }
-        WordPartsKernel = @{ Pack = $true; In = 'Assets'; File = 'word-parts/build/StudentWordParts-pull.dll'; Kind = 'Realization'; SHA256 = 'CA371ED30D2897F8366582E644ABFD4C1944E7C6675411B557155A23E98BB4D3'
+        WordPartsKernel = @{ Pack = $true; In = 'Assets'; File = 'word-parts/build/StudentWordParts-tables.dll'; Kind = 'Realization'; SHA256 = 'CC938C8FCAF566A5B9D524C265B12812CFD634A9959689597E5CD0E9127B31F5'
             Source = 'StudentWordParts in Kokoroku.ps1, compiled by PSC'
             Producer = 'student/Build-StudentAcousticField.ps1' }
         LearnerKernel = @{ Pack = $true; In = 'Assets'; File = 'front-end-ratchet/build/StudentLearner.dll'; Kind = 'Realization'; SHA256 = '69CAE3A53E3BFC2ED1517F321382DFFE7D35801C1C49E83E0F8D71D484E4C437'
