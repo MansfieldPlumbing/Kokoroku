@@ -116,8 +116,8 @@ A speed is only meaningful with its device, input and boundary, so each is given
 | --- | --- | ---: |
 | Text to sound, warm | Live, `8206a70` | **200.1×** |
 | Text to sound, first pass | Live, `8206a70` | 131× |
-| Text to sound, repeat on a warm phone | Live, quicker-start branch `2e21a00`, not in `main` yet | 197.3× |
-| Text to sound, first pass, same repeat | Live, quicker-start branch `2e21a00`, not in `main` yet | 136.1× |
+| Text to sound, repeat on a warm phone | Live, with the quicker start, `2e21a00` | 197.3× |
+| Text to sound, first pass, same repeat | Live, with the quicker start, `2e21a00` | 136.1× |
 | Text to sound, 597 s story chapter, five passes | Document stream, `4f76ace` | 145–148× |
 | Generator alone | Live, `8206a70` | 215× |
 | Generator alone, 35.3 s in one call | Document stream, `a0b2c27` | 208× |
