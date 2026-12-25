@@ -1,7 +1,7 @@
 #requires -Version 7.7
 <#
 .SYNOPSIS
-Chatterbox's vocoder on Kokoroku's own generator: a mel spectrogram in, 24 kHz sound out, a passage at a time.
+Chatterbox's vocoder on this repository's own generator: a mel spectrogram in, 24 kHz sound out, a passage at a time.
 .DESCRIPTION
 Chatterbox and Kokoro use the same family of generator with other sizes. Invoke-OfflineGenerator in Kokoroku.ps1 is the
 generator; this file holds what is Chatterbox's own: its sizes, its weights' names, its pitch reader, and the three places
