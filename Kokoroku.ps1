@@ -8375,10 +8375,12 @@ function Open-KokorokuGeneratorStyle($System, [byte[]] $Tables, [switch] $Interp
 # The levels a voice speaks with: one steady set, measured for that voice, whatever it says. With -Follow they move from there with the
 # running pitch and its spread, starting at the voice's middle ones. Neither knows a passage's length or where the text is cut.
 function Get-KokorokuVoiceLevels($System, $Style, [string] $Voice, [switch] $Follow, [double] $Middle, [double] $Wide) {
-    $name = $System.Manifest.VoicePacks.Levels.ContainsKey($Voice) ? $Voice : 'Heart'; $raw = Read-KokorokuResource $System "VoiceLevels:$name"; $slopes = $Style.Slopes; $size = [int]($slopes.Length / 2)
-    if ($raw.Length -ne 4 * $size) { throw "FAIL_VOICE_LEVELS $name has levels for another generator." }
+    # A voice has a file of its own, or a row of the one that holds the other packs, or else Heart's.
+    $packs = $System.Manifest.VoicePacks; $slopes = $Style.Slopes; $size = [int]($slopes.Length / 2); $row = $packs.Levels.ContainsKey($Voice) ? -1 : [Array]::IndexOf($packs.LevelRows, $Voice)
+    $name = $row -ge 0 ? 'PackLevels' : "VoiceLevels:$($packs.Levels.ContainsKey($Voice) ? $Voice : 'Heart')"; $raw = Read-KokorokuResource $System $name
+    if ($raw.Length -ne 4 * $size * ($row -ge 0 ? $packs.LevelRows.Length : 1)) { throw "FAIL_VOICE_LEVELS $name has levels for another generator." }
     # The kernel's table: the levels themselves, then what a length, a voiced share, the pitch and its spread add. The first three of those add nothing.
-    $table = [float[]]::new(6 * $size); [Buffer]::BlockCopy($raw, 0, $table, 0, $raw.Length)
+    $table = [float[]]::new(6 * $size); [Buffer]::BlockCopy($raw, 4 * $size * [Math]::Max(0, $row), $table, 0, 4 * $size)
     if ($Follow) { for ($i = 0; $i -lt $size; $i++) { $m = $slopes[$i]; $s = $slopes[$size + $i]; $table[$i] = [float]([double]$table[$i] - $m * $Middle / 200 - $s * $Wide / 50); $table[4 * $size + $i] = $m; $table[5 * $size + $i] = $s } }
     , $table
 }
