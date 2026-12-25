@@ -2,6 +2,7 @@ name: stable-diffusion
 
 on:
   push:
+    branches: [main]
     paths: ['stable-diffusion/**', '.github/workflows/stable-diffusion.yml']
   pull_request:
     paths: ['stable-diffusion/**', '.github/workflows/stable-diffusion.yml']
