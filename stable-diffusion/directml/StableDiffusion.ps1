@@ -883,8 +883,8 @@ class CompiledDmlGraph {
     [IntPtr[]] $InputBuffers
     [IntPtr[]] $OutputBuffers
 
-    CompiledDmlGraph([D3D12Context] $ctx) {
-        $this.Ctx = $ctx
+    CompiledDmlGraph([D3D12Context] $context) {
+        $this.Ctx = $context
     }
 
     [void] Run([System.Collections.Generic.Dictionary[string, byte[]]] $dynamicInputs) {
@@ -956,8 +956,8 @@ class DmlGraph {
     [System.Collections.Generic.List[DmlTensorRef]] $Outputs = [System.Collections.Generic.List[DmlTensorRef]]::new()
     [System.Collections.Generic.Dictionary[string, DmlTensorRef]] $WeightCache = [System.Collections.Generic.Dictionary[string, DmlTensorRef]]::new([StringComparer]::Ordinal)
 
-    DmlGraph([D3D12Context] $ctx) {
-        $this.Ctx = $ctx
+    DmlGraph([D3D12Context] $context) {
+        $this.Ctx = $context
     }
 
     static [ulong] ComputeBytes([uint] $dtype, [uint[]] $sizes, [uint[]] $strides) {
@@ -1068,19 +1068,19 @@ class DmlGraph {
         return $tr
     }
 
-    [DmlTensorRef[]] AddNode([uint] $opType, [IntPtr] $descPtr, [DmlTensorRef[]] $inputs, [DmlTensorSpec[]] $outputs) {
+    [DmlTensorRef[]] AddNode([uint] $opType, [IntPtr] $descPtr, [DmlTensorRef[]] $from, [DmlTensorSpec[]] $specs) {
         $idx = $this.Nodes.Count
         $n = [DmlNodeDef]::new()
         $n.Index = $idx
         $n.OpType = $opType
         $n.OpDescPtr = $descPtr
-        $n.Inputs = $inputs
-        $n.Outputs = $outputs
+        $n.Inputs = $from
+        $n.Outputs = $specs
         $this.Nodes.Add($n)
-        $refs = [DmlTensorRef[]]::new($outputs.Length)
-        for ($i = 0; $i -lt $outputs.Length; $i++) {
+        $refs = [DmlTensorRef[]]::new($specs.Length)
+        for ($i = 0; $i -lt $specs.Length; $i++) {
             $r = [DmlTensorRef]::new()
-            $r.Spec = $outputs[$i]
+            $r.Spec = $specs[$i]
             $r.ProducerNodeIndex = $idx
             $r.ProducerOutputIndex = $i
             $refs[$i] = $r
@@ -1326,25 +1326,21 @@ class DmlGraph {
     }
 
     # Slices, not DML_OPERATOR_SPLIT: on a V340L a * sigmoid(b) of a SPLIT's halves came out as b * sigmoid(b). Here GEGLU and the encoder's mean depend on it.
-    [DmlTensorRef[]] Split([DmlTensorRef] $x, [int] $count, [uint] $axis) {
+    # One of count equal parts. A part that nobody reads must not be cut at all: DirectML refuses a graph with a loose end (0x80070057).
+    [DmlTensorRef] Part([DmlTensorRef] $x, [int] $which, [int] $count, [uint] $axis) {
         $xs = $x.Spec.Sizes
-        $partSizes = [uint[]]$xs.Clone()
-        $partSizes[$axis] = [uint]($xs[$axis] / $count)
+        $size = [uint[]]$xs.Clone(); $size[$axis] = [uint]($xs[$axis] / $count)
         $steps = [uint[]]::new($xs.Length); [Array]::Fill($steps, [uint]1)
-        $parts = [DmlTensorRef[]]::new($count)
-        for ($i = 0; $i -lt $count; $i++) {
-            $from = [uint[]]::new($xs.Length); $from[$axis] = [uint]($i * $partSizes[$axis])
-            $outSpec = [DmlGraph]::MakeSpec($x.Spec.DataType, [uint]0, $partSizes, $null)
-            $d = $this.Ctx.Arena.Alloc(48)
-            [NativeArena]::WP($d, 0, $this.AllocTensorDesc($x.Spec))
-            [NativeArena]::WP($d, 8, $this.AllocTensorDesc($outSpec))
-            [NativeArena]::W32($d, 16, [uint]$xs.Length)
-            [NativeArena]::WP($d, 24, $this.Ctx.Arena.UInt32Array($from))
-            [NativeArena]::WP($d, 32, $this.Ctx.Arena.UInt32Array($partSizes))
-            [NativeArena]::WP($d, 40, $this.Ctx.Arena.UInt32Array($steps))
-            $parts[$i] = $this.AddNode([uint]60, $d, [DmlTensorRef[]]@($x), [DmlTensorSpec[]]@($outSpec))[0]
-        }
-        return $parts
+        $from = [uint[]]::new($xs.Length); $from[$axis] = [uint]($which * $size[$axis])
+        $outSpec = [DmlGraph]::MakeSpec($x.Spec.DataType, [uint]0, $size, $null)
+        $d = $this.Ctx.Arena.Alloc(48)
+        [NativeArena]::WP($d, 0, $this.AllocTensorDesc($x.Spec))
+        [NativeArena]::WP($d, 8, $this.AllocTensorDesc($outSpec))
+        [NativeArena]::W32($d, 16, [uint]$xs.Length)
+        [NativeArena]::WP($d, 24, $this.Ctx.Arena.UInt32Array($from))
+        [NativeArena]::WP($d, 32, $this.Ctx.Arena.UInt32Array($size))
+        [NativeArena]::WP($d, 40, $this.Ctx.Arena.UInt32Array($steps))
+        return $this.AddNode([uint]60, $d, [DmlTensorRef[]]@($x), [DmlTensorSpec[]]@($outSpec))[0]
     }
 
     [DmlTensorRef] Join([DmlTensorRef[]] $tensors, [uint] $axis) {
@@ -2158,14 +2154,14 @@ class LcmScheduler {
         $this.Init(1000, 0.00085, 0.012)
     }
 
-    [void] Init([int] $trainSteps, [float] $betaStart, [float] $betaEnd) {
-        $this.TrainSteps = $trainSteps
-        $this.AlphasCumprod = [float[]]::new($trainSteps)
+    [void] Init([int] $trained, [float] $betaStart, [float] $betaEnd) {
+        $this.TrainSteps = $trained
+        $this.AlphasCumprod = [float[]]::new($trained)
         $start = [float][Math]::Sqrt($betaStart)
         $end = [float][Math]::Sqrt($betaEnd)
         [float]$cumprod = 1.0
-        for ($i = 0; $i -lt $trainSteps; $i++) {
-            $t = [float]$i / [float]($trainSteps - 1)
+        for ($i = 0; $i -lt $trained; $i++) {
+            $t = [float]$i / [float]($trained - 1)
             $betaSqrt = $start + $t * ($end - $start)
             $alpha = 1.0 - ($betaSqrt * $betaSqrt)
             $cumprod *= $alpha
@@ -2307,7 +2303,7 @@ class SdModelBuilder {
 
         $n3 = $g.LayerNorm($h, "$tb.norm3.weight", "$tb.norm3.bias", 1e-5)
         $proj = $g.Linear($n3, "$tb.ff.net.0.proj.weight", "$tb.ff.net.0.proj.bias", $c, [uint]($c * 8))
-        $parts = $g.Split($proj, 2, 3)
+        $parts = [DmlTensorRef[]]@($g.Part($proj, 0, 2, 3), $g.Part($proj, 1, 2, 3))
         $geglu = $g.Mul($parts[0], $g.Gelu($parts[1]))
         $ff = $g.Linear($geglu, "$tb.ff.net.2.weight", "$tb.ff.net.2.bias", [uint]($c * 4), $c)
         $h = $g.Add($h, $ff)
@@ -2519,8 +2515,7 @@ class SdModelBuilder {
         $h = $g.Silu($g.GroupNorm($h, 32, "$f.encoder.norm_out.weight", "$f.encoder.norm_out.bias", 1e-6))
         $h = $g.Conv2d($h, "$f.encoder.conv_out.weight", "$f.encoder.conv_out.bias", 512, 8, 3, 1, 1, 1)
         $h = $g.Conv2d($h, "$f.quant_conv.weight", "$f.quant_conv.bias", 8, 8, 1, 1, 0, 0)
-        $meanLogvar = $g.Split($h, 2, 1)
-        $g.Outputs.Add($meanLogvar[0])
+        $g.Outputs.Add($g.Part($h, 0, 2, 1))        # the mean; the spread is not used
         return $g.Compile($weights)
     }
 
@@ -2846,12 +2841,12 @@ class ImageBuffer {
         return $res
     }
 
-    static [ImageBuffer] FromNchwFloat([float[]] $rgb, [int] $w, [int] $h, [bool] $zeroToOne) {
+    static [ImageBuffer] FromNchwFloat([float[]] $planes, [int] $w, [int] $h, [bool] $zeroToOne) {
         $img = [ImageBuffer]::new($w, $h)
         $hw = $w * $h
         for ($i = 0; $i -lt $hw; $i++) {
             for ($c = 0; $c -lt 3; $c++) {
-                $v = $rgb[$c * $hw + $i]
+                $v = $planes[$c * $hw + $i]
                 $scaled = if ($zeroToOne) { $v * 255.0 } else { ($v * 0.5 + 0.5) * 255.0 }
                 $img.Rgb[$i * 3 + $c] = [byte][Math]::Clamp([Math]::Round($scaled), 0, 255)
             }

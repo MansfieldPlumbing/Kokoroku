@@ -5,7 +5,7 @@ Paints into a hole in a picture, adds new sides to it, or makes one from words. 
 | File | What it is |
 |---|---|
 | `directml/StableDiffusion.ps1` | Text encoder, U-Net, both decoders and encoders, LoRA merging, the sampler, and everything around them that inpainting needs |
-| `directml/Test-StableDiffusion.ps1` | Checks five networks on a real DirectML, with no weights downloaded. GitHub runs it on Microsoft's software renderer |
+| `directml/Test-StableDiffusion.ps1` | Checks all six networks on a real DirectML, with no weights downloaded. GitHub runs it on Microsoft's software renderer |
 | `directml/Test-Inpaint.ps1` | Checks what happens around the networks, with stand-ins for them. Needs no graphics card |
 
 ```powershell
@@ -53,14 +53,18 @@ For new sides, keep at least half of the view old picture. A large extension goe
 |---|---|---:|
 | Text encoder and both halves of the VAE, real weights, their operators worked out in 32 bits on a processor | Transformers and Diffusers | 116 to 131 dB |
 | U-Net, 1,170 operators, made-up weights, the same way | Diffusers | 117 dB |
-| All five networks on DirectML | the same operators on a processor | `Test-StableDiffusion.ps1`, 40 dB or better |
+| All six networks on DirectML in half precision, Microsoft's software renderer | the same operators on a processor | text 53.5 dB, U-Net 52.4 dB, decoder 48.2 dB, small decoder 48.7 dB |
 | Around the networks: nothing old left under the mask, no byte changed far from it | | 9 of 9 checks |
 
 `Test-StableDiffusion.ps1` runs every network twice. A healthy card gives the same bytes both times; one Radeon Pro V340L at high clocks did not.
 
 **Not yet done:** a finished picture from this version on a real graphics card.
 
-Two things that DirectML would not do on a V340L, and that the script goes around: softmax over `n, 1, 1, w` is refused, so it goes in as `1, 1, n, w`; and `SPLIT` gave the second reader the first half, so halves are cut out with two slices.
+Three things that DirectML would not do, and that the script goes around:
+
+- Softmax over `n, 1, 1, w` was refused on a V340L, so it goes in as `1, 1, n, w`.
+- `SPLIT` gave the second reader the first half, so halves are cut out with slices.
+- A graph with an operator that nobody reads is refused, so an unused half is never cut out.
 
 ## On Hexagon
 
