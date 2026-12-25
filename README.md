@@ -42,7 +42,8 @@ Set-Location Kokoroku
 | Chip | Hexagon | VTCM | Status |
 | --- | --- | ---: | --- |
 | Snapdragon 8 Gen 2 (SM8550) | v73 | 8 MiB | Qualified on a OnePlus 11, with the sound matched to the PC by ear and by measurement |
-| Snapdragon 8s Gen 3 (SM8635) | v75 | 4 MiB | Not supported yet: the program loads, but the generator needs 7.6 MiB of VTCM |
+| Snapdragon 8 Gen 3 (SM8650) | v75 | 8 MiB | Earlier builds of the generator ran on a Qualcomm Device Cloud test phone on December 23, 2026, with sound identical to the OnePlus 11's: [205× for the live generator and 195× for the document stream one](docs/results/newer-snapdragon-chips-20261223.md). The current library hasn't run there |
+| Snapdragon 8s Gen 3 (SM8635) | [v73](https://docs.qualcomm.com/nav/home/QNN_general_overview.html?product=924033590759186372) | 4 MiB | Not supported yet: the program loads, but the generator needs 7.6 MiB of VTCM |
 
 VTCM is the DSP's fast on-chip memory. A 4 MiB layout has to be the same generator with the same audio, not a reduced one, and is open work.
 
@@ -115,6 +116,8 @@ A speed is only meaningful with its device, input and boundary, so each is given
 | --- | --- | ---: |
 | Text to sound, warm | Live, `8206a70` | **200.1×** |
 | Text to sound, first pass | Live, `8206a70` | 131× |
+| Text to sound, repeat on a warm phone | Live, with the quicker start, `2e21a00` | 197.3× |
+| Text to sound, first pass, same repeat | Live, with the quicker start, `2e21a00` | 136.1× |
 | Text to sound, 597 s story chapter, five passes | Document stream, `4f76ace` | 145–148× |
 | Generator alone | Live, `8206a70` | 215× |
 | Generator alone, 35.3 s in one call | Document stream, `a0b2c27` | 208× |
@@ -122,6 +125,18 @@ A speed is only meaningful with its device, input and boundary, so each is given
 The live generator's library has the SHA-256 `8DA42660FF83727B936D252EB6F8690DC17175D39F63339E80F7B9F6CCD888B4`, and the same source always gives the same bytes. Its figures are from one run each. The ready-made generator in `assets/` is still the document stream build.
 
 The generator is an integer implementation with activations rounded between layers, a form approved by listening. It is not bit-identical to upstream PyTorch. The GPU is not used. Earlier results, with their methods and hashes, are in the [speed history](docs/results/speed-history.md).
+
+### An option that does less work
+
+The generator refines the sound in 24 small steps, called residual pairs. `-PairAverages` builds it without four of them and adds each one's average in its place. **It is off by default and changes the sound slightly.** The sound the phone makes with it is still to be approved by listening.
+
+| Generator alone, 35.3 s in one call, 15 runs each | Today's build | Without 4 of 24 pairs |
+| --- | ---: | ---: |
+| Median | 214.5× | 239.7× |
+| Slowest after the first run | 201.4× | 229.3× |
+| First run | 199.5× | 207.4× |
+
+Both ran in one session on a warm phone, today's build first. Text to sound has not been measured with this option. [Method and hashes](docs/results/generator-leave-out-pairs-sm8550-20261224.md).
 
 ## Development
 
