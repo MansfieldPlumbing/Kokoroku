@@ -273,6 +273,10 @@ function New-KokoroGenerator60x16RunSteps {
         # Between spans a section's rings move only the tiles its next step still reads. The first span saves the whole state,
         # so its weights, records and tables stand in the slot from then on; later saves leave them there.
         [switch]$LiveState,
+        # The voice generator without 4 of its 24 residual pairs: all of noise_res.0, whose input then goes straight to the 256-channel front, and
+        # the middle pair of noise_res.1. It changes the sound. Their average outputs belong in the tables: Layout.PairAverages says
+        # where (Kokoro.PairAverages.ps1).
+        [switch]$SkipPairs,
         # Only the kernels, not the job that calls them (tools/Export-LiveGenerator.ps1 -KernelsOnly).
         [switch]$KernelsOnly,
         # The matrix lock changes hands through compute_resource_hmx_lock and _unlock with the wrapper's context, not raw QuRT
@@ -385,6 +389,7 @@ function New-KokoroGenerator60x16RunSteps {
                 # noise_res.1 steps [H0, H1) on noise_convs.1 tiles [G0, G1) for the 128-channel front.
                 $r1=if($in1 -eq $slowTiles){$slowSteps}else{[math]::Min($slowSteps,[int][math]::Ceiling(($in1+3)/$BatchTiles))}
                 $c1=if($r1 -eq $slowSteps){$slowTiles}else{[math]::Min($slowTiles,$BatchTiles*$r1)}
+                if($SkipPairs){ $r1=0; $c1=$in1 }   # no noise_res.0: the front takes noise_convs.0's tiles as they are
                 $span+=[ordered]@{C0=$reached.C;C1=$c1;R0=$reached.R;R1=$r1}; $reached.C=$c1; $reached.R=$r1
                 if($two){
                     $h1=if($f1 -eq $fastTiles){$fastSteps}else{[math]::Min($fastSteps,[int][math]::Ceiling(($f1+3)/$BatchTiles))}
@@ -403,6 +408,7 @@ function New-KokoroGenerator60x16RunSteps {
     if($PcmRing -and (-not $InputRingMailbox -or $ValidPcmSpans -or $DocumentStream)){ throw 'The PCM ring needs -InputRingMailbox, without -ValidPcmSpans or -DocumentStream.' }
     if($LevelBanks -and -not ($InputRingMailbox -and $RoundedKernels -and $OnePass -and $TallBlocks -and $MatrixThread -and $Brigade -and $HostCoefficients) -or ($LevelBanks -and $ControllerContact)){ throw 'Level banks need -InputRingMailbox and the rounded generator with all its options.' }
     if($JoinedTail -and -not ($Tail -and $WorkspaceWindows -and $RoundedKernels -and $MatrixThread -and $Brigade) -or ($JoinedTail -and ($ValidPcmSpans -or $DocumentStream))){ throw 'The joined tail needs -Tail -WorkspaceWindows and the rounded generator with all its options, without -ValidPcmSpans or -DocumentStream.' }
+    if($SkipPairs -and -not ($spanMode -and $Source -and $sections.Count -eq 2 -and $MatrixThread -and $FoldGroups -and $WeightPlanes -eq 1 -and $ResidentSourceChannels -contains 128)){ throw 'Leaving out pairs is an option of the whole rounded voice generator in spans.' }
     if($SpanClock -and -not $InputRingMailbox){ throw 'The span clock needs -InputRingMailbox.' }
     if($InputRingMailbox -and (-not $InputRing -or $InputRingSelfFeed)){ throw 'The ring mailbox needs -InputRing without -InputRingSelfFeed.' }
     if($StreamSeeds -and -not $InputRingOnly){ throw '-StreamSeeds needs -InputRingOnly.' }
@@ -449,7 +455,8 @@ function New-KokoroGenerator60x16RunSteps {
         $wsSteps={param([string]$role,[int]$wsAt,[int]$j0,[int]$j1,[int]$count)
             if($j1 -le $j0){ return }
             $wsBatch=if($role -eq 'Main256'){$slowBatch}else{$BatchTiles}
-            & $wsAdd "$role.Input" $wsAt 'Read' ($wsBatch*$j0) ([math]::Min($count,$wsBatch*$j1))
+            $wsLag=if($SkipPairs -and $role -eq 'Source128'){1}else{0}
+            & $wsAdd "$role.Input" $wsAt 'Read' ([math]::Max(0,$wsBatch*$j0-$wsLag)) ([math]::Min($count,$wsBatch*$j1-$wsLag))
             & $wsAdd "$role.Final" $wsAt 'Write' ([math]::Max(0,$wsBatch*$j0-3)) ([math]::Min($count,$wsBatch*$j1-3)) }
         $wsHarDone=0; $wsSrcDone=0; $ringReads=[Collections.Generic.List[object]]::new()
         foreach($wsSpan in $spans){
@@ -476,7 +483,7 @@ function New-KokoroGenerator60x16RunSteps {
             $ringReads.Add([pscustomobject]@{Span=$wsAt;XFirst=$ringX[0];XEnd=$ringX[1];F0First=$(if($two -and $SpanSource){$ringF0[0]}else{0});F0End=$(if($two -and $SpanSource){$ringF0[1]}else{0})})
             if($wsSpan.D1 -gt $wsSpan.D0){
                 & $wsAdd 'x' $wsAt 'Read' ([math]::Max(0,$wsSpan.D0-1)) ([math]::Min($decTilesAll,$wsSpan.D1+1))
-                if($Source){ & $wsAdd 'Source256.Final' $wsAt 'Read' (10*$wsSpan.D0) ([math]::Min($wsSlow,10*$wsSpan.D1)) }
+                if($Source){ & $wsAdd $(if($SkipPairs){'Source256.Input'}else{'Source256.Final'}) $wsAt 'Read' (10*$wsSpan.D0) ([math]::Min($wsSlow,10*$wsSpan.D1)) }
                 & $wsAdd 'Main256.Input' $wsAt 'Write' (10*$wsSpan.D0) ([math]::Min($wsSlow,10*$wsSpan.D1))
             }
             & $wsSteps 'Main256' $wsAt $wsSpan.J0 $wsSpan.J1 $wsSlow
@@ -655,6 +662,9 @@ function New-KokoroGenerator60x16RunSteps {
     $tiles=$layout.Tiles; $tensorBytes=$layout.TensorBytes; $R=$layout.Regions; $planeStride=$layout.PlaneStride
     # The matrix thread's section: every tile of the eight-tile rings has its own matrix output slot.
     $pull=$MatrixThread -and $Channels -eq 128 -and (-not $sec.Source -or $ResidentSourceChannels -contains 128) -and $WeightPlanes -eq 1 -and $Schedule -eq 'Backward'
+    # The stages this section runs. Without its middle pair noise_res.1 takes each input tile one step later, so its last pair and its
+    # output keep their places: the first pair's level then stands where the middle one's did.
+    $shortened=$SkipPairs -and $sfx -ceq '_n128'; $stageList=if($shortened){0,1,4,5}else{0..5}; $inputLag=if($shortened){1}else{0}
     $planeTiles=$(if($pull){8}else{$batch}); if($pull){ if($batch -ne 4 -or $ControllerContact){throw 'The matrix thread serves blocks of four tiles without controller input.'}; $planeStride=8L*$tileBytes }
     # The fronts and noise convolutions keep the common block size, whatever this section's own.
     $frontStride=[long]$BatchTiles*$tileBytes
@@ -915,9 +925,11 @@ function New-KokoroGenerator60x16RunSteps {
     # Performance counters (as Kokoro.Generator60xResidentRun.ps1; record at r25 + scratch).
     $pmuCategories=@('Setup','Dma','Coefficients','AdaInSnake','HmxConv','Combine','Moments','Mean','Sync','TileFix')
     $pmuCategories+=@('Source','Decoder','Tail','Boundary','Lockstep')
-    $pmuStages=@('Setup','Decoder','Source','HarLayout','Front256','Noise256','Ups256','Res256_0','Res256_1','Res256_2','Mean256','Front128','Noise128','Ups128','Res128_0','Res128_1','Res128_2','Mean128','Tail','Exit')
+    $pmuStages=@('Setup','Decoder','Source','HarLayout','Front256','Noise256','Ups256','Res256_0','Res256_1','Res256_2','Mean256','Front128','Noise128','Ups128','Res128_0','Res128_1','Res128_2','Mean128','Tail','Exit','Main128')
     $pmuCategories+=@($pmuStages | ForEach-Object {"Stage.$_"})
     $pmuCategories+=@('Unmarked')
+    # All events zero: only the clocks are read, and the performance counters are left alone.
+    $pmuCounters=[bool]@($PmuEvents | Where-Object { $_ }).Count
     $pmuStage=[string[]]@('Setup')
     $pmuOffset=$scratchOffset
     # Per-site records use unused scratch between the pool and its stacks.
@@ -947,7 +959,7 @@ function New-KokoroGenerator60x16RunSteps {
     $mark={param([string]$category,[string]$nextStage='',[int]$site=-1)
         if(-not $PmuEvents -or $marksOff){return}
         $c=[array]::IndexOf($pmuCategories,$category); if($c -lt 0){throw "Unknown PMU category $category"}
-        $stageIndex=[array]::IndexOf($pmuCategories,"Stage.$($pmuStage[0])"); if($stageIndex -lt 0){throw 'Unknown PMU stage'}
+        $stageIndex=[array]::IndexOf($pmuCategories,"Stage.$($pmuStage[0])"); if($stageIndex -lt 0){throw "Unknown PMU stage [$($pmuStage[0])] at $category $site $((Get-PSCallStack | Select-Object -First 4 | ForEach-Object ScriptLineNumber) -join ',')"}
         $recordOffset=256+64*$c
         if($category -ceq 'Unmarked'){if($site -cnotin $pmuSites.Index){throw 'Invalid Unmarked PMU site.'};$recordOffset=$pmuSiteOffset+64*$site}
         & $ptr 0 25 ($pmuOffset+$recordOffset); & $ptr 1 25 ($pmuOffset+256+64*$stageIndex); & $call 'body_pmu_mark'
@@ -1196,9 +1208,9 @@ function New-KokoroGenerator60x16RunSteps {
         & $ptr 4 25 ($pmuOffset+$pmuSiteOffset); for($k=0;$k -lt [math]::Ceiling(64*$pmuSiteRecordCount/128);$k++){$s.Add(@{Op='vstore';s=4;t=0;Offset=(128*($k%8))}); if($k%8 -eq 7){$s.Add(@{Op='addi';d=4;s=4;i=1024})}}
         foreach($row in $(if($MatrixThread){0,1,2}else{,0})){ & $ptr 4 25 ($lockstepTelemetryOffset-4096*$row); $s.Add(@{Op='vstore';s=4;t=0;Offset=0}); $s.Add(@{Op='vstore';s=4;t=0;Offset=128}) }
         & $ptr 4 25 ($pmuOffset+64); $s.Add(@{Op='store-d';s=4;t=26;Offset=32}); $s.Add(@{Op='upcycle';d=6}); $s.Add(@{Op='store-d';s=4;t=6;Offset=40})
-        $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x55}); & $ptr 2 25 $pmuOffset; $s.Add(@{Op='store';s=2;t=0;Offset=4})
-        foreach($w in @(@(4,$pmucfg),@(5,$evtcfg),@(10,$evtcfg1))){ $s.Add(@{Op='imm';d=0;i=$w[0]}); & $imm 1 $w[1]; $s.Add(@{Op='imm';d=2;i=1}); $s.Add(@{Op='trap0';i=0x4a}) }
-        $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=1;i=1}); $s.Add(@{Op='imm';d=2;i=0}); $s.Add(@{Op='trap0';i=0x4a})
+        if($pmuCounters){ $s.Add(@{Op='imm';d=5;i=2}); $s.Add(@{Op='trap0';i=0x55}); & $ptr 2 25 $pmuOffset; $s.Add(@{Op='store';s=2;t=0;Offset=4}) }
+        foreach($w in @(@(4,$pmucfg),@(5,$evtcfg),@(10,$evtcfg1))){ $s.Add(@{Op='imm';d=0;i=$w[0]}); & $imm 1 $w[1]; $s.Add(@{Op='imm';d=2;i=1}); if($pmuCounters){ $s.Add(@{Op='trap0';i=0x4a}) } }
+        $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=1;i=1}); $s.Add(@{Op='imm';d=2;i=0}); if($pmuCounters){ $s.Add(@{Op='trap0';i=0x4a}) }
         & $ptr 2 25 $pmuOffset; & $imm 4 $pmucfg; $s.Add(@{Op='store';s=2;t=4;Offset=16}); & $imm 4 $evtcfg; $s.Add(@{Op='store';s=2;t=4;Offset=20}); & $imm 4 $evtcfg1; $s.Add(@{Op='store';s=2;t=4;Offset=24})
         & $mark 'Setup'
     }
@@ -1509,7 +1521,7 @@ function New-KokoroGenerator60x16RunSteps {
     # keeps both backward. Stage st's conv-input row R of branch b holds position row R - stageRows; level p's residual
     # tile m holds position tile m - p; the mean tile m holds position tile m - 3.
     $pairReach={param([int]$branch,[int]$p) [int]((1+2*$p)*($sectionKernels[$branch]-1)/2)}
-    $stageRows={param([int]$branch,[int]$st) $p=[int][math]::Floor($st/2); if($st % 2){ 32*$p+(& $pairReach $branch $p) } else { 32*$p }}
+    $stageRows={param([int]$branch,[int]$st) $p=[int][math]::Floor($st/2); $late=32*($p+$(if($p -eq 0){$inputLag}else{0})); if($st % 2){ $late+(& $pairReach $branch $p) } else { $late }}
     $tapDelay={param([int]$branch,[int]$st) $p=[int][math]::Floor($st/2); if($st % 2){ 32-(& $pairReach $branch $p) } else { & $pairReach $branch $p }}
     # A conv-input tile's edge treatment: $null inside the section's frames, 'Zero' wholly outside, else the row range
     # (first, end) outside, set to the conv-input zero after the fill.
@@ -1526,21 +1538,23 @@ function New-KokoroGenerator60x16RunSteps {
         if($batch*$block+$batch -gt $tiles -or $batch*$block -lt 3){ return $true }
         # As $edgeFix over every branch and stage: the first tile with the most rows back, the last with the fewest.
         if(-not [object]::ReferenceEquals($edgeRows.Of,$sectionKernels)){
-            $all=for($st=0;$st -lt 6;$st++){ for($branch=0;$branch -lt $branches;$branch++){ & $stageRows $branch $st } }
+            $all=foreach($st in $stageList){ for($branch=0;$branch -lt $branches;$branch++){ & $stageRows $branch $st } }
             $edgeRows.Most=($all | Measure-Object -Maximum).Maximum; $edgeRows.Fewest=($all | Measure-Object -Minimum).Minimum; $edgeRows.Of=$sectionKernels
         }
         if(32*$batch*$block -lt $edgeRows.Most -or 32*($batch*$block+$batch-1)-$edgeRows.Fewest+31 -ge $Frames){ return $true }
         for($w=0;$w -lt $batch;$w++){
-            for($p=0;$p -lt 3;$p++){ $lo=32*($batch*$block+$w-$p-1); if($lo -lt $Frames -and $lo+31 -ge $Frames){ return $true } }
+            for($p=$inputLag;$p -lt 3;$p++){ $lo=32*($batch*$block+$w-$p-1); if($lo -lt $Frames -and $lo+31 -ge $Frames){ return $true } }
         }
         $false
     }
     # Pair p's stage buffer, the next fill's source; tall blocks reuse one for all three pairs.
     $stageAt={param([int]$p) $tileRegions.Stage+[long]$branches*$(if($tall){0}else{$p})*$ringBytes}
+    # The level pair p (after the first) starts from and adds to.
+    $levelBefore={param([int]$p) if($shortened -and $p -eq 2){0}else{$p-1}}
     $fillSource={param([int]$st)
         if($st -eq 0){ return ,@($tileRegions.Input,'shared') }
         if($st % 2){ return ,@((& $stageAt (($st-1)/2)),'branch') }
-        ,@(($tileRegions.Levels+[long]$branches*($st/2-1)*$ringBytes),'branch')
+        ,@(($tileRegions.Levels+[long]$branches*(& $levelBefore ($st/2))*$ringBytes),'branch')
     }
     # Lockstep threads. QuRT matrix lock traps (Kokoro.HmxMatrixProbe.ps1): try-lock is r5 = 2, trap0(#0x1d), 0 in
     # r0 on success; unlock2(0) is r0 = 0, r5 = 1.
@@ -1610,22 +1624,22 @@ function New-KokoroGenerator60x16RunSteps {
         # The mirrored slot and the two-batch ring share the same block parity.
         $ringBlock = if ($RoundedKernels -and $null -eq $block -and $ringTiles -eq 2*$batch) { $parity } else { $block }
         & $tickStart $thread
-        if($null -eq $block -or $tile -lt $tiles){
-            if($null -ne $block){ & $dma 18 ($tileRegions.Input+($tile % $ringTiles)*[long]$tileBytes) $r0Base ($r0Offset+$tile*[long]$tileBytes) $tileBytes }
+        if($null -eq $block -or ($tile -ge $inputLag -and $tile-$inputLag -lt $tiles)){
+            if($null -ne $block){ & $dma 18 ($tileRegions.Input+($tile % $ringTiles)*[long]$tileBytes) $r0Base ($r0Offset+($tile-$inputLag)*[long]$tileBytes) $tileBytes }
             else {
                 # In a looped span's run-time steps a windowed input moves with the span, so its tiles are addressed from
                 # the run's end step (r16, which the kernels keep, as they keep r17), keeping the code the same in every
                 # looped span. Elsewhere (unrolled step loops, whole tensors) tiles are addressed from step 0.
                 if($runtimeStep -and $workspace["$wsRole.Input"] -and $workspace["$wsRole.Input"].Windowed){
-                    $s.Add(@{Op='sub';d=1;s=17;t=16}); $s.Add(@{Op='asl-i';d=1;s=1;i=$blockShift}); & $imm 15 ($r0Offset+($batch*[long]$j1+$w)*$tileBytes)
-                } else { $s.Add(@{Op='asl-i';d=1;s=17;i=$blockShift}); & $imm 15 ($r0Offset+$w*[long]$tileBytes) }
+                    $s.Add(@{Op='sub';d=1;s=17;t=16}); $s.Add(@{Op='asl-i';d=1;s=1;i=$blockShift}); & $imm 15 ($r0Offset+($batch*[long]$j1+$w-$inputLag)*$tileBytes)
+                } else { $s.Add(@{Op='asl-i';d=1;s=17;i=$blockShift}); & $imm 15 ($r0Offset+($w-$inputLag)*[long]$tileBytes) }
                 $s.Add(@{Op='add';d=1;s=1;t=15}); $s.Add(@{Op='add';d=1;s=1;t=$r0Base})
                 & $tileAt 2 $tileRegions.Input $ringTiles $ringBlock $w
                 & $dmaRegisters $tileBytes
             }
         }
         & $tickAdd $thread 24
-        for($st=0;$st -lt 6;$st++){
+        foreach($st in $stageList){
             $p=[int][math]::Floor($st/2); $half=$st % 2; $src=& $fillSource $st
             $highBase=$fillAt["High.$st"]+$guardBytes; $lowBase=$fillAt["Low.$st"]+$guardBytes
             & $tileAt 0 $src[0] $ringTiles $ringBlock $w; & $tileAt 1 $highBase $ringTiles $ringBlock $w; & $tileAt 2 $lowBase $ringTiles $ringBlock $w
@@ -1663,11 +1677,11 @@ function New-KokoroGenerator60x16RunSteps {
             & $ptr 0 18 ($tileRegions.Planes+$w*[long]$tileBytes); & $ptr 2 18 ($rAt+$ratiosAt); $s.Add(@{Op='imm';d=3;i=1})
             if($half -eq 0){ & $tileAt 1 ($tileRegions.Stage+[long]$branches*$p*$ringBytes) $ringTiles $ringBlock $w; & $call "body_combine_convB$sfx" }
             else {
-                $residual=if($p -eq 0){@($tileRegions.Input,'shared')}else{@(($tileRegions.Levels+[long]$branches*($p-1)*$ringBytes),'branch')}
+                $residual=if($p -eq 0){@($tileRegions.Input,'shared')}else{@(($tileRegions.Levels+[long]$branches*(& $levelBefore $p)*$ringBytes),'branch')}
                 & $tileAt 1 ($tileRegions.Levels+[long]$branches*$p*$ringBytes) $ringTiles $ringBlock $w; & $tileAt 5 $residual[0] $ringTiles $ringBlock ($w-1)
                 & $call "body_combine_residualB_$($residual[1])$sfx"
                 if($null -ne $block){
-                    $lo=32*($tile-$p-1)
+                    $lo=32*($tile-$p-1-$(if($p -eq 0){$inputLag}else{0}))
                     if($lo -lt $Frames -and $lo+31 -ge $Frames){ for($branch=0;$branch -lt $branches;$branch++){ & $padRows ($tileRegions.Levels+([long]$branches*$p+$branch)*$ringBytes+($tile % $ringTiles)*[long]$tileBytes) 0x8000 ($Frames-$lo) 32 } }
                 }
             }
@@ -1878,25 +1892,25 @@ function New-KokoroGenerator60x16RunSteps {
         $mine=& $label; $s.Add(@{Op='label';Name=$same}); $s.Add(@{Op='addi';d=4;s=21;i=1}); $s.Add(@{Op='store-locked';d=0;s=2;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$mine}); & $jump $idle
         $s.Add(@{Op='label';Name=$mine}); $s.Add(@{Op='addi';d=17;s=21;i=0}); & $setState $taken; $s.Add(@{Op='imm';d=19;i=($taken-1)})
         $s.Add(@{Op='label';Name=$got}); $busy=& $label; $s.Add(@{Op='imm';d=4;i=0}); $s.Add(@{Op='eq';d=0;s=23;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$busy}); $s.Add(@{Op='imm';d=23;i=0}); & $tickAdd $thread 8; $s.Add(@{Op='label';Name=$busy})
-        $jobs=@(for($st=0;$st -lt $phases;$st++){ & $label }); for($st=0;$st -lt $phases;$st++){ $s.Add(@{Op='imm';d=4;i=(2*$st+1)}); $s.Add(@{Op='eq';d=0;s=19;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$jobs[$st]}) }
+        $jobs=@(for($st=0;$st -lt $phases;$st++){ & $label }); foreach($st in @($stageList)+@(if($tailJoin){6,7})){ $s.Add(@{Op='imm';d=4;i=(2*$st+1)}); $s.Add(@{Op='eq';d=0;s=19;t=4}); $s.Add(@{Op='jump-p';u=0;Label=$jobs[$st]}) }
         $st=0; & $tickStart $thread
         # In a looped span a windowed tensor moves with the span: its tiles are addressed from the region's limit r27, which is
         # there the run's planned end, as $lockstepTile addresses them from r16.
         $windowedIn=$runtimeStep -and $workspace["$wsRole.Input"] -and $workspace["$wsRole.Input"].Windowed; $windowedOut=$runtimeStep -and $workspace["$wsRole.Final"] -and $workspace["$wsRole.Final"].Windowed
-        if($windowedIn){ $s.Add(@{Op='sub';d=1;s=17;t=27}); $s.Add(@{Op='asl-i';d=1;s=1;i=$tileShift}); & $imm 15 ($r0Offset+$batch*[long]$j1*$tileBytes) }
-        else { $s.Add(@{Op='asl-i';d=1;s=17;i=$tileShift}); & $imm 15 $r0Offset }
+        if($windowedIn){ $s.Add(@{Op='sub';d=1;s=17;t=27}); $s.Add(@{Op='asl-i';d=1;s=1;i=$tileShift}); & $imm 15 ($r0Offset+($batch*[long]$j1-$inputLag)*$tileBytes) }
+        else { $s.Add(@{Op='asl-i';d=1;s=17;i=$tileShift}); & $imm 15 ($r0Offset-$inputLag*$tileBytes) }
         $s.Add(@{Op='add';d=1;s=1;t=15}); $s.Add(@{Op='add';d=1;s=1;t=$r0Base}); & $tileAt 2 $tileRegions.Input $ringTiles $null 0; & $dmaRegisters $tileBytes
         & $tickAdd $thread 24; & $pullFill 0; & $jump $loop
-        for($st=0;$st -lt 6;$st++){
+        foreach($st in $stageList){
             $p=[int][math]::Floor($st/2); $s.Add(@{Op='label';Name=$jobs[$st]}); & $tickStart $thread
             & $tileAt 0 $tileRegions.Planes $ringTiles $null 0; & $ptr 2 18 ($tileRegions.Records+$st*$recordBytes+$ratiosAt); $s.Add(@{Op='imm';d=3;i=1})
             if($st % 2 -eq 0){ & $tileAt 1 ($tileRegions.Stage+[long]$branches*$p*$ringBytes) $ringTiles $null 0; & $call "body_combine_convB$sfx" }
             else {
-                $residual=if($p -eq 0){@($tileRegions.Input,'shared')}else{@(($tileRegions.Levels+[long]$branches*($p-1)*$ringBytes),'branch')}
+                $residual=if($p -eq 0){@($tileRegions.Input,'shared')}else{@(($tileRegions.Levels+[long]$branches*(& $levelBefore $p)*$ringBytes),'branch')}
                 & $tileAt 1 ($tileRegions.Levels+[long]$branches*$p*$ringBytes) $ringTiles $null 0; & $tileAt 5 $residual[0] $ringTiles $null -1
                 & $call "body_combine_residualB_$($residual[1])$sfx" }
             & $tickAdd $thread 16
-            if($st -lt 5){ & $pullFill ($st+1); & $jump $loop; continue }
+            if($st -lt 5){ & $pullFill $(if($shortened -and $st -eq 1){4}else{$st+1}); & $jump $loop; continue }
             & $tickStart $thread
             if($branches -eq 3){
                 for($branch=0;$branch -lt 3;$branch++){ & $tileAt $branch ($tileRegions.Levels+(6L+$branch)*$ringBytes) $ringTiles $null 0 }
@@ -1958,11 +1972,14 @@ function New-KokoroGenerator60x16RunSteps {
         $s.Add(@{Op='label';Name=$busy}); & $tickStart $thread
         $jobs=@(for($st=0;$st -lt $phases;$st++){ & $label })
         $s.Add(@{Op='imm';d=15;i=7}); $s.Add(@{Op='and';d=6;s=17;t=15}); $s.Add(@{Op='lsr-i';d=24;s=17;i=3}); $s.Add(@{Op='and';d=24;s=24;t=15}); $s.Add(@{Op='asl-i';d=24;s=24;i=$tileShift}); $s.Add(@{Op='add';d=24;s=24;t=18})
+        if($shortened){ foreach($st in 0,1,4){ $s.Add(@{Op='imm';d=7;i=$st}); $s.Add(@{Op='eq';d=0;s=6;t=7}); $s.Add(@{Op='jump-p';u=0;Label=$jobs[$st]}) } }
+        else {
         for($st=0;$st -lt 5;$st++){ $s.Add(@{Op='imm';d=(7+$st);i=$st}) }; foreach($st in 0,1,2){ $s.Add(@{Op='eq';d=$st;s=6;t=(7+$st)}) }
         foreach($st in 0,1,2){ $s.Add(@{Op='jump-p';u=$st;Label=$jobs[$st]}); if($st -lt 2){ $s.Add(@{Op='eq';d=$st;s=6;t=(10+$st)}) } }
         foreach($st in 3,4){ $s.Add(@{Op='jump-p';u=($st-3);Label=$jobs[$st]}) }
+        }
         if($tailJoin){ foreach($st in 5,6){ $s.Add(@{Op='imm';d=7;i=$st}); $s.Add(@{Op='eq';d=0;s=6;t=7}); $s.Add(@{Op='jump-p';u=0;Label=$jobs[$st]}) } }
-        foreach($st in @(if($tailJoin){7,6})+@(5,4,3,2,1,0)){
+        foreach($st in @(if($tailJoin){7,6})+@($stageList | Sort-Object -Descending)){
             $s.Add(@{Op='label';Name=$jobs[$st]})
             if($st -ge 6){
                 if($st -eq 6){ & $ptr 0 24 ($tileRegions.TailHigh+8192); & $ptr 1 24 ($tileRegions.TailLow+8192); & $ptr 2 18 $tileRegions.TailWeights; & $ptr 3 18 $tileRegions.TailTables }
@@ -1976,7 +1993,7 @@ function New-KokoroGenerator60x16RunSteps {
                 & $call "body_convB_b${branch}_s$st$sfx" } }
             $s.Add(@{Op='syncht'}); & $tickAdd $thread 4
             # Ready for a hand: 16 t + 2 st + 1 is twice the job plus one. Then this tile's next stage, or tile t + 8's first.
-            $s.Add(@{Op='imm';d=15;i=28}); $s.Add(@{Op='lsr-i';d=2;s=17;i=1}); $s.Add(@{Op='and';d=2;s=2;t=15}); $s.Add(@{Op='asl-i';d=1;s=17;i=1}); $s.Add(@{Op='addi';d=1;s=1;i=1}); if($tailJoin){ $s.Add(@{Op='lsr-i';d=5;s=17;i=3}); $s.Add(@{Op='asl-i';d=5;s=5;i=4}); $s.Add(@{Op='add';d=1;s=1;t=5}) }; $s.Add(@{Op='add';d=3;s=2;t=29}); $s.Add(@{Op='add';d=2;s=2;t=26}); $s.Add(@{Op='addi';d=4;s=17;i=$(if($st -eq $phases-1){65-$phases}else{1})})
+            $s.Add(@{Op='imm';d=15;i=28}); $s.Add(@{Op='lsr-i';d=2;s=17;i=1}); $s.Add(@{Op='and';d=2;s=2;t=15}); $s.Add(@{Op='asl-i';d=1;s=17;i=1}); $s.Add(@{Op='addi';d=1;s=1;i=1}); if($tailJoin){ $s.Add(@{Op='lsr-i';d=5;s=17;i=3}); $s.Add(@{Op='asl-i';d=5;s=5;i=4}); $s.Add(@{Op='add';d=1;s=1;t=5}) }; $s.Add(@{Op='add';d=3;s=2;t=29}); $s.Add(@{Op='add';d=2;s=2;t=26}); $s.Add(@{Op='addi';d=4;s=17;i=$(if($st -eq $phases-1){65-$phases}elseif($shortened -and $st -eq 1){3}else{1})})
             $s.Add(@{Op='store';s=2;t=1;Offset=128}); $s.Add(@{Op='store';s=3;t=4;Offset=$nextAt}); $s.Add(@{Op='store';s=3;t=4;Offset=($nextAt+32)}); & $go $(if($st -eq $phases-1){$advance}else{$loop})
         }
         # The oldest tile moves on past every tile with no convolutions left.
@@ -2472,7 +2489,7 @@ function New-KokoroGenerator60x16RunSteps {
         if($ValidPcmSpans){ $frontEnd=& $label; if($d0){ & $checkExtent $frontEnd (960*(10*$d0-8)) } }
         $F=$spanFront; $n=$d1-$d0; $first=[math]::Max(0,$d0-1); $last=[math]::Min($decTiles,$d1+1)
         $t0=10*$d0; $t1=[math]::Min($tiles,10*$d1)
-        & $wsCheck 'x' $span.Index 'Read' $first $last; if($Source){ & $wsCheck 'Source256.Final' $span.Index 'Read' $t0 $t1 }; & $wsCheck 'Main256.Input' $span.Index 'Write' $t0 $t1
+        & $wsCheck 'x' $span.Index 'Read' $first $last; if($Source){ & $wsCheck $(if($SkipPairs){'Source256.Input'}else{'Source256.Final'}) $span.Index 'Read' $t0 $t1 }; & $wsCheck 'Main256.Input' $span.Index 'Write' $t0 $t1
         $pairs=if($d1 -eq $decTiles){[int][math]::Ceiling(($decFrames-32*$d0+1)/2)}else{16*$n}
         & $dma 18 $F.Tables 22 $frontParameterOffset 163840
         if($InputRing){ $ringAtStep=$s.Count; & $dma 18 ($F.Input+($first-$d0+1)*32768L) $ringReg (& $ringSlot $span.Index 0) (($last-$first)*32768L); & $ringTag $ringAtStep 0 }
@@ -2648,9 +2665,9 @@ function New-KokoroGenerator60x16RunSteps {
     $liveParts={param([int]$j,[switch]$Constants)
         $slot=($batch*[long]$j) % $ringTiles; $read=if($tall){0L}else{($slot+$ringTiles-1) % $ringTiles}
         if($sectionSchedule -eq 'Chunked'){ if(-not $tall){ throw 'The live state is worked out for tall blocks.' }; ,@($tileRegions.History,(6L*$historyBytes)) }
-        else { foreach($plane in $(if($noLowRings){,'High'}else{'High','Low'})){ for($st=0;$st -lt 6;$st++){ for($b=0;$b -lt $branches;$b++){ ,@(($fillAt["$plane.$st"]+$b*$fillBytes+$slot*$tileBytes),$guardBytes) } } } }
+        else { foreach($plane in $(if($noLowRings){,'High'}else{'High','Low'})){ foreach($st in $stageList){ for($b=0;$b -lt $branches;$b++){ ,@(($fillAt["$plane.$st"]+$b*$fillBytes+$slot*$tileBytes),$guardBytes) } } } }
         ,@(($tileRegions.Input+$read*$tileBytes),[long]$tileBytes)
-        for($b=0;$b -lt 2*$branches;$b++){ ,@(($tileRegions.Levels+$b*$ringBytes+$read*$tileBytes),[long]$tileBytes) }
+        for($b=0;$b -lt $(if($shortened){1}else{2})*$branches;$b++){ ,@(($tileRegions.Levels+$b*$ringBytes+$read*$tileBytes),[long]$tileBytes) }
         if($Constants){ $from=if($LevelBanks){$tileRegions.Records}else{$tileRegions.Kms}; ,@($from,($stateFrom+$stateBytes-$from)) }
         elseif($sectionSchedule -eq 'Backward'){ ,@($tileRegions.Progress,128L) } }
     $moveParts={param([object[]]$parts,[switch]$Save)
@@ -2745,6 +2762,7 @@ function New-KokoroGenerator60x16RunSteps {
         $ledgerSpan=if($Generic){"$u0-$($u1-1)"}else{"$($span.Index)"}
         if($StopAfterSpanStage -eq 'Start'){ $spanStopped=$true }
         if($spanStopped){ return }
+        if($PmuEvents){ $pmuStage[0]='Source' }
         & $windowMoves $span.Index
         if($InputRingMailbox){
             # Wait until the producer has filled this span's slot (produced > k), at most InputRingWaitMs; past that the
@@ -2779,6 +2797,7 @@ function New-KokoroGenerator60x16RunSteps {
         if($Source){
             . $bindSpan $sourceSectionOf[0] $span.Index; $sourceAt=$finalOffset; $sourceBase=25; & $mark 'Boundary' 'Noise256'
             if($span.C1 -gt $span.C0){ & $spanNoise $span.C0 $span.C1; if($StopAfterSpanStage -eq 'Noise256'){ $spanStopped=$true; return } }
+            if($SkipPairs){ $sourceAt=$r0Slot }
             . $sourceSpan $span.C0 $span.C0 $span.R0 $span.R1 $slowSteps -Generic:$Generic; if($span.R1 -gt $span.R0 -and $StopAfterSpanStage -eq 'Source256'){ $spanStopped=$true; return }
         }
         else { $sourceBase=20; $sourceAt=$sourceStreams[0].InputOffset }
@@ -3076,7 +3095,7 @@ function New-KokoroGenerator60x16RunSteps {
     & $poolStop
     & $mark 'Boundary' 'Exit'
     if($PmuEvents){
-        $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=1;i=0}); $s.Add(@{Op='imm';d=2;i=0}); $s.Add(@{Op='trap0';i=0x4a})
+        $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='imm';d=1;i=0}); $s.Add(@{Op='imm';d=2;i=0}); if($pmuCounters){ $s.Add(@{Op='trap0';i=0x4a}) }
         & $ptr 2 25 $pmuOffset; & $imm 4 0x31554D50L; $s.Add(@{Op='store';s=2;t=4;Offset=0})
     }
     $s.Add(@{Op='hwticks';d=0});$s.Add(@{Op='store-d';s=23;t=26;Offset=0});$s.Add(@{Op='store-d';s=23;t=0;Offset=8})
@@ -3103,12 +3122,14 @@ function New-KokoroGenerator60x16RunSteps {
             -MaxSamples (5*($sections[1].Frames-1)) -CoefficientsOffset $hostCoefficientsOffset -CoefficientsBytes $kmsAt
     }
 
-    $foldedTables=[Collections.Generic.List[object]]::new()
+    $foldedTables=[Collections.Generic.List[object]]::new(); $pairAverages=[Collections.Generic.List[object]]::new()
     $bodies=[Collections.Generic.List[object]]::new()
     for($section=0;$section -lt $sections.Count;$section++){
     if($sections.Count -gt 1){ . $bind $section }
     $foldHere=$FoldGroups -and $WeightPlanes -eq 1 -and $sectionSchedule -eq 'Backward' -and $sfx -cnotlike '*_c256'
     if($foldHere){ foreach($g in $tileStages){ $foldedTables.Add([pscustomobject]@{Offset=[long]$g.RecordOffset+$tablesAt;Rest=[long]$g.RecordOffset+$ratiosAt+1024;Channels=$Channels}) } }
+    if($shortened){ $g=$tileStages[1]; $pairAverages.Add([pscustomobject]@{Convolution='noise_res.1 stage 1';Channels=$Channels;Tables=[long]$g.RecordOffset+$tablesAt;Ratios=[long]$g.RecordOffset+$ratiosAt;RatioForm='Words';Shifts=-1L}) }
+    if($SkipPairs -and $sfx -ceq '_n256'){ $pairAverages.Add([pscustomobject]@{Convolution='noise_convs.0';Channels=$Channels;Tables=[long]$sec.ConvTables;Ratios=[long]$sec.ConvTables+12288;RatioForm='HalfwordVectors';Shifts=[long]$sec.ConvTables+13312}) }
     $onePassHere=$OnePass -and $WeightPlanes -eq 1 -and $sfx -clike '*_c256'
     if($ContinuousFill){ if($ControllerContact){ throw 'The continuous fill has no controller input.' }; $bodies.Add(@("body_turns$sfx",@(New-KokoroAdaInSnakeContinuousSteps -NextLabel $(if($FillSetupOnce){"body_turns${sfx}_next"}) -OnePass:$onePassHere -Channels $Channels -LabelPrefix "adainsnaketurns$sfx"))) }
     else { $bodies.Add(@("body_turns$sfx",@(& $fillPackets @(New-KokoroAdaInSnakeTurnsSteps -OnePass:$onePassHere -HighPlaneOnly:($RoundedKernels -and $WeightPlanes -eq 1 -and $sfx -notlike '*_c256') -TurnsBits 22 -Channels $Channels -LabelPrefix "adainsnaketurns$sfx" -ControllerContact:$ControllerContact -Pipelined:$RoundedKernels)))) }
@@ -3306,7 +3327,15 @@ function New-KokoroGenerator60x16RunSteps {
         $s.Add(@{Op='label';Name=$idle}); & $futexWait 17 18; & $jump $loop
         $s.Add(@{Op='label';Name=$quit}); $s.Add(@{Op='imm';d=0;i=0}); $s.Add(@{Op='got-call';Import='qurt_thread_exit';d=14})
     }
-    if($PmuEvents){
+    if($PmuEvents -and -not $pmuCounters){
+        # Clocks only: the ticks since the last mark go to the records at r0 and r1, with a count of marks in each.
+        $s.Add(@{Op='label';Name='body_pmu_mark'}); $s.Add(@{Op='hwticks';d=6}); & $ptr 3 25 ($pmuOffset+64)
+        $s.Add(@{Op='load';d=4;s=3;Offset=32}); $s.Add(@{Op='store';s=3;t=6;Offset=32}); $s.Add(@{Op='sub';d=6;s=6;t=4})
+        foreach($r in 0,1){ $s.Add(@{Op='load';d=4;s=$r;Offset=32}); $s.Add(@{Op='add';d=4;s=4;t=6}); $s.Add(@{Op='store';s=$r;t=4;Offset=32})
+            $s.Add(@{Op='load';d=4;s=$r;Offset=48}); $s.Add(@{Op='addi';d=4;s=4;i=1}); $s.Add(@{Op='store';s=$r;t=4;Offset=48}) }
+        $s.Add(@{Op='return'})
+    }
+    elseif($PmuEvents){
         $s.Add(@{Op='label';Name='body_pmu_mark'}); $s.Add(@{Op='allocframe';Bytes=16}); $s.Add(@{Op='store';s=29;t=0;Offset=0}); $s.Add(@{Op='store';s=29;t=1;Offset=4})
         $s.Add(@{Op='imm';d=5;i=0}); $s.Add(@{Op='trap0';i=0x63})
         & $ptr 9 25 ($pmuOffset+128); for($k=0;$k -lt 8;$k++){ $s.Add(@{Op='store';s=9;t=(1+$k);Offset=(4*$k)}) }
@@ -3357,6 +3386,7 @@ function New-KokoroGenerator60x16RunSteps {
     }
     $resultLayout.RoundedKernels=[bool]$RoundedKernels
     if($FoldGroups){$resultLayout.FoldedTables=$foldedTables.ToArray()}
+    if($SkipPairs){$resultLayout.PairAverages=$pairAverages.ToArray()}
     $resultLayout.WeightRegions=$weightRegions.ToArray()
     $resultLayout.SourceStreams=@($sourceStreams | Where-Object { $null -ne $_ })
     $resultLayout.Spans=$spans
