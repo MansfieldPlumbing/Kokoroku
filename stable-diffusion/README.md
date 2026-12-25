@@ -53,7 +53,7 @@ For new sides, keep at least half of the view old picture. A large extension goe
 |---|---|---:|
 | Text encoder and both halves of the VAE, real weights, their operators worked out in 32 bits on a processor | Transformers and Diffusers | 116 to 131 dB |
 | U-Net, 1,170 operators, made-up weights, the same way | Diffusers | 117 dB |
-| All six networks on DirectML in half precision, Microsoft's software renderer | the same operators on a processor | text 53.5 dB, U-Net 52.4 dB, decoder 48.2 dB, small decoder 48.7 dB |
+| All six networks on DirectML in half precision, Microsoft's software renderer | the same operators on a processor | text 53.5, U-Net 52.4, encoder 49.4, decoder 48.2, small encoder 51.7, small decoder 48.7 dB |
 | Around the networks: nothing old left under the mask, no byte changed far from it | | 9 of 9 checks |
 
 `Test-StableDiffusion.ps1` runs every network twice. A healthy card gives the same bytes both times; one Radeon Pro V340L at high clocks did not.
