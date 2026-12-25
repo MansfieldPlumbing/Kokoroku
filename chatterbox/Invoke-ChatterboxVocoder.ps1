@@ -10,7 +10,7 @@ Chatterbox itself adds Resemble AI's Perth watermark after this step.
 .EXAMPLE
 ./chatterbox/Invoke-ChatterboxVocoder.ps1 -Weights ../s3gen_meanflow.safetensors -Text 'The little bird flew home.' -Out ../bird
 #>
-param([Parameter(Mandatory)][string] $Weights, [Parameter(Mandatory)][string] $Out, [string] $Text = 'The little bird flew home before the rain began.', [string] $Voice = 'Heart', [string] $Assets)
+param([Parameter(Mandatory)][string[]] $Weights, [Parameter(Mandatory)][string] $Out, [string] $Text = 'The little bird flew home before the rain began.', [string] $Voice = 'Heart', [string] $Assets)
 $ErrorActionPreference = 'Stop'; . "$PSScriptRoot/Chatterbox.Generator.ps1"
 $Out = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Out)
 $kokoroku = & "$PSScriptRoot/../Kokoroku.ps1" -Mode Api -Assets $Assets; $said = $kokoroku.Voices[$Voice].Speak($Text)

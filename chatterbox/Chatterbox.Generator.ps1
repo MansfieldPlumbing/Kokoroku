@@ -29,8 +29,10 @@ function ConvertTo-ChatterboxTensorName([string] $Name) {
 
 # The vocoder's tensors from a safetensors file: eight bytes of length, that much text naming each tensor's type, shape and place, then the numbers. Only these are read,
 # about 70 MB of the file's gigabyte. Float32 and float16.
-function Read-ChatterboxWeights([string] $Path) {
-    $file = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+# The vocoder may also come in several files that each hold some of the tensors.
+function Read-ChatterboxWeights([string[]] $Path) {
+    if ($Path.Count -gt 1) { $all = [ordered]@{}; foreach ($p in $Path) { $some = Read-ChatterboxWeights $p; foreach ($name in $some.Keys) { $all.Add($name, $some[$name]) } }; return $all }
+    $file = [IO.File]::OpenRead($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path[0]))
     try {
         $reader = [IO.BinaryReader]::new($file); $size = $reader.ReadInt64(); if ($size -lt 2 -or $size -gt 100MB) { throw 'This is not a safetensors file.' }
         $header = [Text.Encoding]::UTF8.GetString($reader.ReadBytes([int]$size)); $tensors = [ordered]@{}
@@ -46,7 +48,7 @@ function Read-ChatterboxWeights([string] $Path) {
             $tensors[$to] = @{ Shape = [int[]]@(& $read 'shape'); Values = $values }
         }
     } finally { $file.Dispose() }
-    if ($tensors.Count -eq 0) { throw "$Path holds no mel2wav tensors. The vocoder is in Chatterbox's s3gen files." }
+    if ($tensors.Count -eq 0) { throw "$($Path[0]) holds no mel2wav tensors. The vocoder is in Chatterbox's s3gen files." }
     $tensors
 }
 
@@ -63,7 +65,7 @@ function Import-GeneratorTransform([string] $Root) {
 }
 
 # The generator with Chatterbox's form and weights, in a module of its own like Kokoro's (Open-KokorokuGenerator).
-function Open-ChatterboxGenerator($System, [string] $Weights, [int] $Threads = 4) {
+function Open-ChatterboxGenerator($System, [string[]] $Weights, [int] $Threads = 4) {
     $tensors = Read-ChatterboxWeights $Weights
     New-Module -ArgumentList "$($System.Root)/Kokoroku.ps1", (Open-KokorokuPackage $System), $tensors, $Threads, $System.Root, ${function:Import-GeneratorTransform} -ScriptBlock {
         param($Source, $Package, $Tensors, $Threads, $Root, $ImportTransform)
