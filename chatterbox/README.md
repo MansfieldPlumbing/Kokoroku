@@ -48,9 +48,13 @@ Heart is the same to the bit from this checkout and from main, in all three sent
 
 The makers' own model files, and the steps of an ONNX program that sends the start token twice, were also run on a PC's processor: both speak clearly, so the second start token does no harm. The published ONNX files turn the tokenizer's two end marks into the same two start tokens.
 
+## On the phone
+
+[hexagon/](hexagon/README.md) builds the vocoder for the Hexagon chip, for one passage, and the test that times it there. Its kernels and the builder that lays them out are PSC's.
+
 ## Not here yet
 
-- The Hexagon generator. Its passage mode (`-Schedule Layer` in `src/jobs/Kokoro.Generator60x16Run.ps1`) still knows only 256 and 128 channels, steps of 10 and 6 and a transform of 20. It needs a 64-channel section, steps of 8, 5 and 3 and a transform of 16, and scales measured on real speech. Kernels that are not about speech go to PSC.
+- The last inverse transform on the chip, and one program for passages of any length.
 - The stages before the vocoder: the text model, and the one that turns its tokens into the mel.
 
 ## Licences and watermark
