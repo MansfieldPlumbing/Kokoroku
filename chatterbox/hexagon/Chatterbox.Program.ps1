@@ -61,9 +61,9 @@ class ChatterboxProgram {
     hidden [long] Bring([long]$from, [int]$first, [int]$last, [int]$blocks) { [int]$line = 2048 * $blocks; [long]$x = $this.Builder.Take([long]($last - $first + 2) * $line) + $line; $this.Builder.Copy($from + ([long]$first - 1) * $line, $x - $line, [long]($last - $first + 2) * $line); return $x }
 
     # Mel: frames by 80. Spectrum: 120 rows a frame and one more, 9 real and 9 imaginary numbers each.
-    ChatterboxProgram($builder, $tensors, $largest, [double[,]]$mel, [double[,]]$spectrum) {
-        $this.Builder = $builder; $this.Tensors = $tensors; $this.Largest = $largest; $this.Frames = $mel.GetLength(0); if ($mel.GetLength(1) -ne 80 -or $spectrum.GetLength(1) -ne 18 -or $spectrum.GetLength(0) -ne 120 * $this.Frames + 1) { throw [ArgumentException]::new('The mel has 80 bands, and the source 120 spectra a frame and one more.') }
-        $b = $builder; [int]$channels = 512; [int]$rows = $this.Frames; [int]$tiles = ($rows + 32) -shr 5; $this.Stages.Add(@('way in', 0)); $sh = $this.Step('h')
+    ChatterboxProgram($layout, $weightTensors, $measured, [double[,]]$mel, [double[,]]$spectrum) {
+        $this.Builder = $layout; $this.Tensors = $weightTensors; $this.Largest = $measured; $this.Frames = $mel.GetLength(0); if ($mel.GetLength(1) -ne 80 -or $spectrum.GetLength(1) -ne 18 -or $spectrum.GetLength(0) -ne 120 * $this.Frames + 1) { throw [ArgumentException]::new('The mel has 80 bands, and the source 120 spectra a frame and one more.') }
+        $b = $layout; [int]$channels = 512; [int]$rows = $this.Frames; [int]$tiles = ($rows + 32) -shr 5; $this.Stages.Add(@('way in', 0)); $sh = $this.Step('h')
         $given = [double[,]]::new(32 * $tiles, 80); [Array]::Copy($mel, $given, $mel.Length); $in = $this.Step('mel'); [long]$x = $b.KeepTensor($tiles, 16); $step = $this.Step('pre')
         [long]$far = $b.Give([ChatterboxProgram]::Tiles($given, $in)) + 6144; [long]$mark = $b.Mark(); [long]$a = $this.Bring($far, 0, $tiles, 3); [long]$y = $b.Tensor($tiles, 16, $true)
         $this.Convolve('conv_pre', $a, $in, $y, $step, $tiles, 1); $b.Blank($y, $rows, $tiles, 16); $b.Copy($y, $x, [long]$tiles * 32768); $b.Back($mark)
