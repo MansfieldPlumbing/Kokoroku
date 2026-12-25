@@ -17,6 +17,7 @@ This page names the current way to do each job. If a file, a result or your memo
 | Build the pair | `./Restore-KokorokuAssets.ps1`, then `./Build-Kokoroku.ps1 -OutputDirectory <folder>`. |
 | Tests | `./Test-Kokoroku.ps1 -Package <folder>`. For the live files, `tools/Test-LiveInput.ps1` and every part of `tools/Test-LiveSession.ps1`, each with and without `-FollowPitch`. |
 | Repository checks | `./Invoke-KokoroDevelopment.ps1`, whose default is `Verify`. |
+| Six stems of a song on the phone's DSP | `demucs/hexagon`, its own model with its own page, `demucs/hexagon/README.md`. `phone/New-PhoneJob.ps1` makes the job, `phone/Test-OnPhone.ps1` runs and times it. The Python and C in `model/` build and check the job ahead of time; nothing of them goes to the phone. No part of the speech system. |
 | DSP emitter | PSC's `Hexagon` faculty, loaded by `src/hexagon/Kokoro.Psc.ps1`: instructions, packets, merging, the state check and the library writer. `Invoke-HexagonDevelopment.ps1` hands it the jobs in `src/jobs` and the kernels in `src/kernels`. Always today's PSC, never a pinned one. |
 | Check a kernel without the phone | `tools/Invoke-HexagonSimulator.ps1`, on Linux. `Check` tests every packet with Qualcomm's assembler; `Run` runs the library in Qualcomm's simulator. Testing only: never commit Qualcomm's files. Its cycle counts are not phone timings. |
 

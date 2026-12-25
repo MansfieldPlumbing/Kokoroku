@@ -298,6 +298,9 @@ $script:KokoroJsonFiles = @(
 $script:KokoroJsonUses = @(
     'Invoke-HexagonDevelopment.ps1'
     'Invoke-KokoroDevelopment.ps1'
+    # What model/threads.py says of a job, and what the phone runner reads of every job.
+    'demucs/hexagon/phone/New-PhoneJob.ps1'
+    'demucs/hexagon/phone/Test-OnPhone.ps1'
     'Kokoroku.ps1'
     'phonemizer/Invoke-EnglishPhonemizer.ps1'
     'src/build/Import-PwshBuildFunction.ps1'
