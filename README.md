@@ -1,8 +1,8 @@
-# Kokoroku
+# PowerML
 
 **Offline neural speech synthesis on the Qualcomm Hexagon DSP, written in PowerShell.**
 
-Kokoroku turns English text into 24 kHz speech on a phone, with no network and no machine learning runtime. It is an independent implementation of the [Kokoro-82M](https://github.com/hexgrad/kokoro) voice model. A procedural front end reads the text on the CPU, and a depth-first generator renders the sound on the DSP. The generator's machine code is emitted directly from PowerShell: no C or C++ compiler, LLVM, QNN, ONNX Runtime or PyTorch takes part.
+PowerML turns English text into 24 kHz speech on a phone, with no network and no machine learning runtime. It is an independent implementation of the [Kokoro-82M](https://github.com/hexgrad/kokoro) voice model. A procedural front end reads the text on the CPU, and a depth-first generator renders the sound on the DSP. The generator's machine code is emitted directly from PowerShell: no C or C++ compiler, LLVM, QNN, ONNX Runtime or PyTorch takes part.
 
 | OnePlus 11, Snapdragon 8 Gen 2 (SM8550) | Speed |
 | --- | ---: |
@@ -10,9 +10,9 @@ Kokoroku turns English text into 24 kHz speech on a phone, with no network and n
 | Text to sound, first pass after opening | 131× |
 | Generator alone | 215× |
 
-*December 24, 2026, commit `8206a70`, live generator, one run each. [How these are measured](#performance).*
+*Latest documented end-to-end phone measurement: December 24, 2026, commit `8206a70`, live generator, one run each. No newer full text-to-sound phone measurement was found in the checked-in results as of December 25, 2026. [How these are measured](#performance).*
 
-*It's Kokoro. It's Hexagon. It's Pwsh.*
+*It's PowerML. It's Hexagon. It's Pwsh.*
 
 > **Status:** working research software. Speech runs end to end on the phone, but there is no packaged Android app or system text-to-speech service yet.
 
@@ -25,15 +25,15 @@ Kokoroku turns English text into 24 kHz speech on a phone, with no network and n
 You need Windows x64 and [PowerShell 7.7](https://github.com/PowerShell/PowerShell/releases). Everything else is in the repository.
 
 ```powershell
-git clone https://github.com/MansfieldPlumbing/Kokoroku.git
-Set-Location Kokoroku
+git clone https://github.com/MansfieldPlumbing/PowerML.git
+Set-Location PowerML
 ./Restore-KokorokuAssets.ps1                                 # model data, into ../Kokoroku-Heart-release-assets
 ./Build-Kokoroku.ps1 -OutputDirectory ../Kokoroku-pair       # writes Kokoroku.ps1 and Kokoroku.dll
 ./Test-Kokoroku.ps1 -Package ../Kokoroku-pair                # every check should pass
 ../Kokoroku-pair/Kokoroku.ps1 -Mode Speak -Text 'The little bird flew home.' -Out ../hello.wav
 ```
 
-`Kokoroku.ps1` and `Kokoroku.dll` are the whole PC release. Copy the two together into any writable folder. Large files are stored under `assets/` in parts of less than 45 MiB; restoring them checks each one against its SHA-256 in `Kokoroku.psd1`.
+`Kokoroku.ps1` and `Kokoroku.dll` are the current PC release filenames. Copy the two together into any writable folder. The source scripts and generated artifacts still use these legacy identifiers; the project name is PowerML. Large files are stored under `assets/` in parts of less than 45 MiB; restoring them checks each one against its SHA-256 in `Kokoroku.psd1`.
 
 **On a phone:** follow [Speak on the phone from a fresh clone](student/HeartOnDevice.md#speak-on-the-phone-from-a-fresh-clone). It needs a supported phone attached over USB, with the debug build of the host app installed.
 
@@ -73,9 +73,9 @@ VTCM is the DSP's fast on-chip memory. A 4 MiB layout has to be the same generat
 
 ## PSC
 
-[PSC](https://github.com/MansfieldPlumbing/PSC) is the PowerShell compiler that Kokoroku is built with. It compiles the typed PowerShell in this repository into `Kokoroku.dll`, and it provides the compiled tools that turn kernels into DSP programs. Everything specific to speech stays here. Everything reusable lives in PSC, where other models can use it.
+[PSC](https://github.com/MansfieldPlumbing/PSC) is the PowerShell compiler that PowerML is built with. It compiles the typed PowerShell in this repository into `Kokoroku.dll`, and it provides the compiled tools that turn kernels into DSP programs. Everything specific to speech stays here. Everything reusable lives in PSC, where other models can use it.
 
-Kokoroku always uses the current PSC: `$env:KOKOROKU_PSC` if it names a `PSC.ps1`, then a `PSC` folder beside this checkout, then the newest commit on GitHub. Each library is written with a file that names the PSC commit and hash that made it.
+PowerML always uses the current PSC: `$env:KOKOROKU_PSC` if it names a `PSC.ps1`, then a `PSC` folder beside this checkout, then the newest commit on GitHub. The environment variable retains its existing name. Each library is written with a file that names the PSC commit and hash that made it.
 
 ### Hexagon
 
@@ -126,6 +126,17 @@ The live generator's library has the SHA-256 `8DA42660FF83727B936D252EB6F8690DC1
 
 The generator is an integer implementation with activations rounded between layers, a form approved by listening. It is not bit-identical to upstream PyTorch. The GPU is not used. Earlier results, with their methods and hashes, are in the [speed history](docs/results/speed-history.md).
 
+### Latest Chatterbox stage reports
+
+GitHub PR state and heads below were checked on December 25, 2026 at 12:17 ET. These are **open draft PR reports**, not merged PowerML results and not independent reproductions. Their numbers compare individual stages; they do not replace the end-to-end phone measurements above.
+
+| Draft | Reported comparison | Validation boundary |
+| --- | --- | --- |
+| [PR 18](https://github.com/MansfieldPlumbing/PowerML/pull/18), head `40a9b4d` | Text-model scores: 114 dB at 41 steps; post-sampling probabilities: 116 dB; mel: 118 dB. Text-to-token checks: 1,504 inputs, all matched. | PC stage code checked against stand-in weights and a small tokenizer of the same kind. Real weights, real tokenizer and Hexagon execution are not checked. |
+| [PR 19](https://github.com/MansfieldPlumbing/PowerML/pull/19), head `d21eadf` | Simulator output: 60.7 dB against the floating-point vocoder; reported sound comparison: 53.4 dB against Chatterbox output, with every word right. Both Hexagon libraries reportedly match the test ZIP byte for byte. | Draft source has not run on a phone. It handles one passage, leaves the final inverse transform on the PC and skips the Perth watermark. |
+
+The current branch is `chatterbox` at `3ba483a`. PR 18 and PR 19 are based on that commit and remain open drafts; their measurements are not results from this branch's current checked-in code.
+
 ### An option that does less work
 
 The generator refines the sound in 24 small steps, called residual pairs. `-PairAverages` builds it without four of them and adds each one's average in its place. **It is off by default and changes the sound slightly.** The sound the phone makes with it is still to be approved by listening.
@@ -173,4 +184,4 @@ Open work:
 
 [Apache License 2.0](LICENSE). The voice model derives from Kokoro-82M by hexgrad, also Apache-2.0. See [`NOTICE`](NOTICE) and [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).
 
-Kokoroku is an independent project, not a product of Qualcomm or the Kokoro authors.
+PowerML is an independent project, not a product of Qualcomm or the Kokoro authors.
