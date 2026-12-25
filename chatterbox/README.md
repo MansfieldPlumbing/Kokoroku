@@ -67,7 +67,7 @@ The mel stage also works through the voice's own 10 seconds, each time, before t
 | Text model, scores at 41 steps, one token at a time | 114 dB |
 | Text model, chances after temperature, top-k, top-p and the penalty for repeats | 116 dB |
 | Mel | 118 dB |
-| Text to tokens, 1,504 odd texts, with a small tokenizer of the same kind | all the same |
+| Text to tokens, 1,504 odd texts, with a small list of joins in place of the real one | all the same |
 
 ## Not here yet
 

@@ -876,28 +876,32 @@ class ChatterboxWords {
     [int[]] $TagTokens
     [string[]] $Letters        # the sign that stands for each byte
 
-    # Pieces with their tokens, and the list of joins, a pair with a space between on each line. Lines that start with #version are skipped.
-    static [ChatterboxWords] Create([string[]] $names, [int[]] $tokens, [string[]] $pairs, [string[]] $tags, [int[]] $tagTokens) {
+    # From the list of joins, a pair with a space between on each line; lines that start with #version are skipped. Tokens follow from it as GPT-2 made
+    # them: first the 256 bytes, those that print before the others, then each join that makes a new piece, then a sign for the end of a text, then the tags.
+    static [ChatterboxWords] Create([string[]] $pairs, [string[]] $tags) {
         [ChatterboxWords] $w = [ChatterboxWords]::new()
         $w.Pieces = [System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
-        for ([int] $i = 0; $i -lt $names.Length; $i++) { $w.Pieces[$names[$i]] = $tokens[$i] }
         $w.Joins = [System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
+        $w.Letters = [string[]]::new(256)
+        for ([int] $b = 0; $b -lt 256; $b++) {
+            if (($b -ge 33 -and $b -le 126) -or ($b -ge 161 -and $b -le 172) -or $b -ge 174) { $w.Letters[$b] = [string][char]$b; $w.Pieces.Add($w.Letters[$b], $w.Pieces.Count) }
+        }
+        [int] $next = 256
+        for ([int] $b = 0; $b -lt 256; $b++) {
+            if ([object]::ReferenceEquals($w.Letters[$b], $null)) { $w.Letters[$b] = [string][char]$next; $next++; $w.Pieces.Add($w.Letters[$b], $w.Pieces.Count) }
+        }
         for ([int] $i = 0; $i -lt $pairs.Length; $i++) {
             if ($pairs[$i].Length -lt 3 -or $pairs[$i].StartsWith('#version', [StringComparison]::Ordinal)) { continue }
             $w.Joins[$pairs[$i]] = $w.Joins.Count
+            [string] $piece = $pairs[$i].Replace(' ', '')
+            if (-not $w.Pieces.ContainsKey($piece)) { $w.Pieces.Add($piece, $w.Pieces.Count) }
         }
         $w.Tags = $tags
-        $w.TagTokens = $tagTokens
+        $w.TagTokens = [int[]]::new($tags.Length)
         [int[]] $sizes = [int[]]::new($tags.Length)
-        for ([int] $i = 0; $i -lt $tags.Length; $i++) { $sizes[$i] = -$tags[$i].Length }
+        for ([int] $i = 0; $i -lt $tags.Length; $i++) { $w.TagTokens[$i] = $w.Pieces.Count + $i; $sizes[$i] = -$tags[$i].Length }
         [Array]::Sort($sizes.Clone(), $w.TagTokens)
         [Array]::Sort($sizes, $w.Tags)
-        $w.Letters = [string[]]::new(256)
-        [int] $next = 256
-        for ([int] $b = 0; $b -lt 256; $b++) {
-            [bool] $plain = ($b -ge 33 -and $b -le 126) -or ($b -ge 161 -and $b -le 172) -or $b -ge 174
-            if ($plain) { $w.Letters[$b] = [string][char]$b } else { $w.Letters[$b] = [string][char]$next; $next++ }
-        }
         return $w
     }
 

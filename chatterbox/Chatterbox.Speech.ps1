@@ -43,14 +43,10 @@ function Read-ChatterboxMatrix($File, [string] $Name, [switch] $Turned) {
 }
 function Read-ChatterboxNorm($File, [string] $Name) { , [float[]]((Read-ChatterboxNumbers $File "$Name.weight") + (Read-ChatterboxNumbers $File "$Name.bias")) }
 
-# The text model's words, from vocab.json, merges.txt and added_tokens.json in the folder of the weights.
-function Open-ChatterboxWords([string] $Root, [string] $Folder) {
-    Import-ChatterboxStages $Root; $Folder = (Resolve-Path -LiteralPath $Folder).Path
-    $read = { param($name) $names = [Collections.Generic.List[string]]::new(); $numbers = [Collections.Generic.List[int]]::new(); $path = "$Folder/$name"
-        if ([IO.File]::Exists($path)) { $bytes = [IO.File]::ReadAllBytes($path); foreach ($part in ([type] 'JsonPart')::Read(([type] 'ByteSource')::Over($bytes), 0, $bytes.Length).Parts) { $names.Add($part.Name); $numbers.Add([int] $part.Whole()) } }
-        @{ Names = $names.ToArray(); Numbers = $numbers.ToArray() } }
-    $pieces = & $read 'vocab.json'; $tags = & $read 'added_tokens.json'
-    ([type] 'ChatterboxWords')::Create($pieces.Names, $pieces.Numbers, [IO.File]::ReadAllLines("$Folder/merges.txt"), $tags.Names, $tags.Numbers)
+# The text model's words, from GPT-2's list of joins (merges.txt beside the weights). Turbo's tags come after GPT-2's own tokens, in this order.
+$script:ChatterboxTags = @('<|endoftext|>') + @('angry', 'fear', 'surprised', 'whispering', 'advertisement', 'dramatic', 'narration', 'crying', 'happy', 'sarcastic', 'clear throat', 'sigh', 'shush', 'cough', 'groan', 'sniff', 'gasp', 'chuckle', 'laugh').ForEach({ "[$_]" })
+function Open-ChatterboxWords([string] $Root, [string] $Joins, [string[]] $Tags = $script:ChatterboxTags) {
+    Import-ChatterboxStages $Root; ([type] 'ChatterboxWords')::Create([IO.File]::ReadAllLines((Resolve-Path -LiteralPath $Joins).Path), @($Tags))
 }
 function ConvertTo-ChatterboxText($Words, [string] $Text) { , $Words.Tokens(([type] 'ChatterboxWords')::Tidy($Text)) }
 
