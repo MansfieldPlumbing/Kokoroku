@@ -48,10 +48,32 @@ Heart is the same to the bit from this checkout and from main, in all three sent
 
 The makers' own model files, and the steps of an ONNX program that sends the start token twice, were also run on a PC's processor: both speak clearly, so the second start token does no harm. The published ONNX files turn the tokenizer's two end marks into the same two start tokens.
 
+## Text to the mel
+
+`SpeechStages.ps1` holds the two stages before the vocoder, for Chatterbox Turbo, and the way from text to the first one's tokens. PSC compiles it on first use. `Chatterbox.Speech.ps1` reads the weights with PSC's safetensors reader and starts the threads.
+
+| Stage | What it is | Work for each second of speech |
+|---|---|---|
+| Text model | GPT-2: 24 layers of 1,024 channels, 16 heads. One speech token at a time, 25 a second | 7.6 billion multiplications, nearly all of them weights read once a token |
+| Mel, first half | 6 layers at 25 rows a second, then 4 at 50; 512 channels | under 0.3 billion |
+| Mel, second half | 14 blocks with 4 layers each, 256 channels, run twice | 6.7 billion, more with the length: every frame looks at every other |
+
+The mel stage also works through the voice's own 10 seconds, each time, before the new speech. That is a fixed cost.
+
+`Test-ChatterboxSpeech.ps1 -Reference <folder>` compares both with numbers from Chatterbox's own Python. **So far only with stand-in weights of the real shapes:**
+
+| | Match |
+|---|---:|
+| Text model, scores at 41 steps, one token at a time | 114 dB |
+| Text model, chances after temperature, top-k, top-p and the penalty for repeats | 116 dB |
+| Mel | 118 dB |
+| Text to tokens, 1,504 odd texts, with a small tokenizer of the same kind | all the same |
+
 ## Not here yet
 
 - The Hexagon generator. Its passage mode (`-Schedule Layer` in `src/jobs/Kokoro.Generator60x16Run.ps1`) still knows only 256 and 128 channels, steps of 10 and 6 and a transform of 20. It needs a 64-channel section, steps of 8, 5 and 3 and a transform of 16, and scales measured on real speech. Kernels that are not about speech go to PSC.
-- The stages before the vocoder: the text model, and the one that turns its tokens into the mel.
+- The Hexagon form of the two stages before the vocoder.
+- Making a voice from a recording: Chatterbox's own voice encoder, speech tokenizer and speaker print. Its built-in voice comes ready made.
 
 ## Licences and watermark
 
