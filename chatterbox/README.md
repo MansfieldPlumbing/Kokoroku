@@ -22,7 +22,7 @@ It works on a passage at a time. The speed goal is only to be quicker than speec
 | Source blocks | kernels 7, 11 | 7, 7, 11 | same idea, other size |
 | Source transform | 20 long, every 5, as level and angle | 16 long, every 4, as real and imaginary | same idea, small change |
 | Last transform | 20 long, every 5 | 16 long, every 4, level stops at 100, sound at 0.99 | same idea, other size |
-| Numbers in the weights | 19.7 million | 17.5 million | |
+| Numbers in the weights | 19.7 million | 17.5 million, and 3.3 million for the pitch | |
 
 So the frame rate is not what keeps Chatterbox's mel out of Kokoro's generator. Kokoro's own field taken from 80 to 50 a second and back keeps every word. The 80 mel bands and the 512 channels mean different things.
 
@@ -44,11 +44,13 @@ PSC beside the checkout compiles `GeneratorTransform.ps1` on first use.
 
 `Test-Chatterbox.ps1 -Reference <folder>` compares every number with what Chatterbox's own Python made from the same weights, mel and draws. With stand-in weights, on 2.4 s: the mel matches to 131 dB, the pitch to 119 dB, the source to 136 dB and the sound to 122 dB. With the pitch read from the mel, rounding adds up in the phase and the sound matches to 68 dB. That difference is far below the sound.
 
-**Not checked:** Chatterbox's real weights. They could not be downloaded where this was written, so nobody has heard them on this generator yet. The names of the tensors come from Chatterbox's code.
+With Chatterbox's real weights (`s3gen_meanflow.safetensors`, SHA-256 `d65cb687...`) and the mel that its own text model made for "The little bird flew home before the rain began." the pitch matches to 126 dB and the sound to 97 dB. A speech recognizer reads every word right in that sentence and one of 19 words.
+
+The makers' own model files, and the steps of an ONNX program that sends the start token twice, were also run on a PC's processor: both speak clearly, so the second start token does no harm. The published ONNX files turn the tokenizer's two end marks into the same two start tokens.
 
 ## Not here yet
 
-- The Hexagon generator. Its passage mode (`-Schedule Layer` in `src/jobs/Kokoro.Generator60x16Run.ps1`) still knows only 256 and 128 channels, steps of 10 and 6 and a transform of 20. It needs a 64-channel section, steps of 8, 5 and 3 and a transform of 16, and scales measured on the real weights. Kernels that are not about speech go to PSC.
+- The Hexagon generator. Its passage mode (`-Schedule Layer` in `src/jobs/Kokoro.Generator60x16Run.ps1`) still knows only 256 and 128 channels, steps of 10 and 6 and a transform of 20. It needs a 64-channel section, steps of 8, 5 and 3 and a transform of 16, and scales measured on real speech. Kernels that are not about speech go to PSC.
 - The stages before the vocoder: the text model, and the one that turns its tokens into the mel.
 
 ## Licences and watermark
