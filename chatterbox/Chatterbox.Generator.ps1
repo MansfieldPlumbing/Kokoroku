@@ -19,9 +19,9 @@ $sound = Invoke-ChatterboxGenerator $chatterbox $mel
 param()
 
 # The names Chatterbox gives its vocoder's tensors, as the generator in Kokoroku.ps1 knows them. $null: not the vocoder's.
-function ConvertTo-ChatterboxTensorName([string] $Name) {
-    if (!$Name.StartsWith('mel2wav.', [StringComparison]::Ordinal)) { return $null }
-    $name = $Name.Substring(8).Replace('.parametrizations.weight.original0', '.weight_g').Replace('.parametrizations.weight.original1', '.weight_v')
+function ConvertTo-ChatterboxTensorName([string] $Tensor) {
+    if (!$Tensor.StartsWith('mel2wav.', [StringComparison]::Ordinal)) { return $null }
+    $name = $Tensor.Substring(8).Replace('.parametrizations.weight.original0', '.weight_g').Replace('.parametrizations.weight.original1', '.weight_v')
     if ($name.StartsWith('f0_predictor.', [StringComparison]::Ordinal)) { return 'pitch.' + $name.Substring(13) }
     $name = $name.Replace('source_downs.', 'noise_convs.').Replace('source_resblocks.', 'noise_res.') -creplace '\.activations([12])\.(\d)\.alpha$', '.alpha$1.$2'
     'decoder.module.generator.' + $name
@@ -74,7 +74,7 @@ function Open-ChatterboxGenerator($System, [string[]] $Weights, [int] $Threads =
         $convolutionCache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal); $generatorBlockCache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal)
         $adaInCache = [Collections.Generic.Dictionary[string, object]]::new([StringComparer]::Ordinal); $weightCache = [Collections.Generic.Dictionary[string, float[]]]::new([StringComparer]::Ordinal); $checkpoint = @{ Tensors = @{} }
         foreach ($key in $Tensors.Keys) { $checkpoint.Tensors[$key] = @{ Shape = $Tensors[$key].Shape }; $weightCache.Add($key, $Tensors[$key].Values) }
-        function Read-OfflineWeight([string] $Name) { if (!$weightCache.ContainsKey($Name)) { throw "Missing weight $Name" }; , $weightCache[$Name] }
+        function Read-OfflineWeight([string] $Tensor) { if (!$weightCache.ContainsKey($Tensor)) { throw "Missing weight $Tensor" }; , $weightCache[$Tensor] }
         . Initialize-HeartConvolutionBindings $assembly; . Initialize-HeartRenderBindings $assembly
         . ([scriptblock]::Create("function Import-GeneratorTransform { $ImportTransform }"))
         $transform = (Import-GeneratorTransform $Root).GetType('GeneratorTransform', $true); $kernels = [Activator]::CreateInstance($transform)
