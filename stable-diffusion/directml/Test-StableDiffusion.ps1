@@ -35,7 +35,7 @@ function Get-Made([int]$Index,$Entry){
         $v=[float[]]::new(65521); [float]$by=1/(1024*[Math]::Pow(2,[Math]::Max(0,$kind))); for([int]$n=0;$n -lt $v.Length;$n++){ $v[$n]=$kind -lt 0 ? 1+($numbers[$n] -shr 2)/1024 : $numbers[$n]*$by }
         [byte[]]$once=[SafeTensorFile]::FloatsToHalfBytes($v); $twice=[byte[]]::new(262084); foreach($half in 0,131042){ [Buffer]::BlockCopy($once,0,$twice,$half,131042) }; $scaled[$kind]=$twice
     }
-    $from=$scaled[$kind]; $out=[byte[]]::new(2*$count); [int]$round=131042; for([long]$at=0;$at -lt $out.Length;$at+=$round){ [Buffer]::BlockCopy($from,2*$start,$out,$at,[Math]::Min($round,$out.Length-$at)) }
+    $from=$scaled[$kind]; $out=[byte[]]::new($Entry.Spec.Bytes); [int]$round=131042; for([long]$at=0;$at -lt $out.Length;$at+=$round){ [Buffer]::BlockCopy($from,2*$start,$out,$at,[Math]::Min($round,$out.Length-$at)) }
     ,$out
 }
 $answers=@{
