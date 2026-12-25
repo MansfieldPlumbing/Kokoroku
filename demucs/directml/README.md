@@ -33,11 +33,17 @@ pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -TestSteps encoder.1 -Repeat 20 
 
 It ends in RIGHT, WRONG but the same every time, or UNSTABLE.
 
-## Two things DirectML would not do
-- **Softmax over [n,1,1,w]** is refused on the V340L with 0x80070057. It goes in as [1,1,n,w].
-- **SPLIT in a gate** gives the second reader the first half, the same way on every run, on the V340L, a P2000 and the software renderer. Halves are cut out with two slices instead. `Test-Demucs.ps1 -Split` takes the fault apart.
+## Two things DirectML gets in the way of
+**Softmax over [n,1,1,w]** is refused on the V340L with 0x80070057. It goes in as [1,1,n,w].
 
-`-UseSplit` puts SPLIT back for a test. The answers it is held against are always made with slices and checked against the ones saved in the file.
+**A gate after SPLIT gives wrong numbers, and the fault is DirectML's.** Ask for `part1 x sigmoid(part2)` and you get `part2 x sigmoid(part2)`, the same on every run. Halves are cut out with two slices here instead, which is right everywhere.
+
+- SPLIT itself is right, alone and in a graph. So are the same parts added, joined, or multiplied with no sigmoid. Only a product of one part and the sigmoid of another goes wrong.
+- Alignment, strides, axis, size and the driver's own kernels change nothing. An IDENTITY on either part, or a second SPLIT, puts it right.
+- DirectML 1.8.2, 1.10.1 and 1.12.1 are right. 1.13.1, 1.14.2, 1.15.0, 1.15.4 and the 1.15.6 inside Windows Server 2025 are wrong, on Microsoft's software renderer. A V340L and a P2000 show it too.
+- The likely cause, not confirmed by Microsoft: 1.13 brought an operator for `x * sigmoid(x)`, called SWISH. It seems to stand in for `x * sigmoid(y)` whenever both come from the same operator, even when they are different results of it.
+
+`Test-Demucs.ps1 -Split` runs all 31 graphs. `-UseSplit` puts SPLIT back into the model for a test. The answers it is held against are always made with slices and checked against the ones saved in the file.
 
 ## Switches for looking closer
 `-CutAfter` ends a graph after the steps named. The default is one graph. `-Keep` keeps a step's result. `-TestSteps` joins only some steps. `-FindFault` finds the first operator that goes wrong and shrinks the graph round it, but stops if the card doesn't repeat itself. `Get-Help .\Demucs.ps1 -Full` has them all.

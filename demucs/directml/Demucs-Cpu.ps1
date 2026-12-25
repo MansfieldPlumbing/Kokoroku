@@ -330,32 +330,32 @@ class NativeArena {
 # Reads any song Windows can decode (MP3, FLAC, M4A, WAV) through Media Foundation, or a WAV file directly.
 # Always hands back 44.1 kHz stereo as interleaved 32 bit floats.
 class SongFile {
-    static [float[]] Read([string] $path) {
+    static [float[]] Read([string] $Path) {
         $head = [byte[]]::new(12)
-        $fs = [System.IO.File]::OpenRead($path)
+        $fs = [System.IO.File]::OpenRead($Path)
         try { $null = $fs.Read($head, 0, 12) } finally { $fs.Dispose() }
         if ([Text.Encoding]::ASCII.GetString($head, 0, 4) -eq 'RIFF') {
-            $wav = [SongFile]::ReadWav($path)
+            $wav = [SongFile]::ReadWav($Path)
             if ($null -ne $wav) { return $wav }
         }
-        if (-not $global:IsWindows) { throw "Only 44.1 kHz stereo WAV files can be read away from Windows: $path" }
-        return [SongFile]::ReadMediaFoundation($path)
+        if (-not $global:IsWindows) { throw "Only 44.1 kHz stereo WAV files can be read away from Windows: $Path" }
+        return [SongFile]::ReadMediaFoundation($Path)
     }
 
     # returns null when the file is a WAV that needs converting
-    static [float[]] ReadWav([string] $path) {
-        $b = [System.IO.File]::ReadAllBytes($path)
+    static [float[]] ReadWav([string] $Path) {
+        $b = [System.IO.File]::ReadAllBytes($Path)
         [long]$p = 12; [int]$format = 0; [int]$bits = 0; [int]$chan = 0; [int]$rate = 0
         while ($p + 8 -le $b.Length) {
             $id = [Text.Encoding]::ASCII.GetString($b, [int]$p, 4)
-            [long]$len = [BitConverter]::ToUInt32($b, [int]$p + 4)
+            [long]$Len = [BitConverter]::ToUInt32($b, [int]$p + 4)
             if ($id -eq 'fmt ') {
                 $format = [BitConverter]::ToUInt16($b, [int]$p + 8); $chan = [BitConverter]::ToUInt16($b, [int]$p + 10)
                 $rate = [int][BitConverter]::ToUInt32($b, [int]$p + 12); $bits = [BitConverter]::ToUInt16($b, [int]$p + 22)
                 if ($format -eq 0xFFFE) { $format = [BitConverter]::ToUInt16($b, [int]$p + 32) }
             } elseif ($id -eq 'data') {
                 $at = [int]$p + 8
-                [long]$bytes = [Math]::Min($len, $b.Length - $at)
+                [long]$bytes = [Math]::Min($Len, $b.Length - $at)
                 if ($rate -ne 44100 -or $chan -ne 2) { return $null }
                 if ($format -eq 3 -and $bits -eq 32) {
                     $x = [float[]]::new([int]([Math]::Floor($bytes / 8) * 2))
@@ -371,12 +371,12 @@ class SongFile {
                 }
                 return $null
             }
-            $p += 8 + $len + ($len % 2)
+            $p += 8 + $Len + ($Len % 2)
         }
-        throw "No audio found in $path"
+        throw "No audio found in $Path"
     }
 
-    static [float[]] ReadMediaFoundation([string] $path) {
+    static [float[]] ReadMediaFoundation([string] $Path) {
         $bind = [NativeBinder]::new()
         $mem = [NativeArena]::new()
         $tP = [IntPtr]; $tU = [uint]; $tI = [int]
@@ -384,9 +384,9 @@ class SongFile {
         try {
             [NativeArena]::CheckHr([int]$bind.CallExport('mfplat.dll', 'MFStartup', $tI, [Type[]]@($tU, $tU), [object[]]@([uint]0x00020070, [uint]0)), 'MFStartup')
             $out = $mem.Alloc(8)
-            $url = [System.Runtime.InteropServices.Marshal]::StringToHGlobalUni($path)
+            $url = [System.Runtime.InteropServices.Marshal]::StringToHGlobalUni($Path)
             try {
-                [NativeArena]::CheckHr([int]$bind.CallExport('mfreadwrite.dll', 'MFCreateSourceReaderFromURL', $tI, [Type[]]@($tP, $tP, $tP), [object[]]@($url, [IntPtr]::Zero, $out)), "Opening $path")
+                [NativeArena]::CheckHr([int]$bind.CallExport('mfreadwrite.dll', 'MFCreateSourceReaderFromURL', $tI, [Type[]]@($tP, $tP, $tP), [object[]]@($url, [IntPtr]::Zero, $out)), "Opening $Path")
             } finally { [System.Runtime.InteropServices.Marshal]::FreeHGlobal($url) }
             $reader = [NativeArena]::RP($out, 0)
             [NativeArena]::CheckHr([int]$bind.CallExport('mfplat.dll', 'MFCreateMediaType', $tI, [Type[]]@($tP), [object[]]@($out)), 'MFCreateMediaType')
@@ -442,10 +442,10 @@ class SongFile {
         }
     }
 
-    static [void] WriteWav([string] $path, [float[]] $x) {
+    static [void] WriteWav([string] $Path, [float[]] $x) {
         $raw = [byte[]]::new($x.Length * 4)
         [Buffer]::BlockCopy($x, 0, $raw, 0, $raw.Length)
-        $f = [System.IO.BinaryWriter]::new([System.IO.File]::Create($path))
+        $f = [System.IO.BinaryWriter]::new([System.IO.File]::Create($Path))
         try {
             $f.Write([Text.Encoding]::ASCII.GetBytes('RIFF')); $f.Write([uint]($raw.Length + 36)); $f.Write([Text.Encoding]::ASCII.GetBytes('WAVEfmt ')); $f.Write([uint]16)
             $f.Write([ushort]3); $f.Write([ushort]2); $f.Write([uint]44100); $f.Write([uint](44100 * 8)); $f.Write([ushort]8); $f.Write([ushort]32)
@@ -490,7 +490,7 @@ class OnnxGraph {
 class ProtoReader {
     [byte[]]$B; [int]$P; [int]$End
     [int]$Field; [int]$Wire; [long]$Num; [int]$Start; [int]$Len
-    ProtoReader([byte[]]$b, [int]$start, [int]$len) { $this.B = $b; $this.P = $start; $this.End = $start + $len }
+    ProtoReader([byte[]]$raw, [int]$from, [int]$size) { $this.B = $raw; $this.P = $from; $this.End = $from + $size }
     [long] Varint() {
         [ulong]$v = 0; $shift = 0
         while ($true) {
@@ -675,10 +675,10 @@ function Write-Onnx([OnnxGraph]$g, [string]$Path) {
 
 class Weight { [int[]]$Dims; [float[]]$Data }
 
-function ConvertFrom-RawTensor([byte[]]$File, [long]$Offset, [long]$Length, [string]$Type) {
-    if ($Type -eq 'F32') { $f = [float[]]::new($Length / 4); [Buffer]::BlockCopy($File, $Offset, $f, 0, $Length); return , $f }
+function ConvertFrom-RawTensor([byte[]]$file, [long]$Offset, [long]$Length, [string]$Type) {
+    if ($Type -eq 'F32') { $f = [float[]]::new($Length / 4); [Buffer]::BlockCopy($file, $Offset, $f, 0, $Length); return , $f }
     if ($Type -eq 'F16') {
-        $h = [ushort[]]::new($Length / 2); [Buffer]::BlockCopy($File, $Offset, $h, 0, $Length)
+        $h = [ushort[]]::new($Length / 2); [Buffer]::BlockCopy($file, $Offset, $h, 0, $Length)
         $f = [float[]]::new($h.Length)
         for ($i = 0; $i -lt $h.Length; $i++) { $f[$i] = [float][BitConverter]::UInt16BitsToHalf($h[$i]) }
         return , $f
@@ -701,36 +701,36 @@ function Import-SafeTensors([string]$Path) {
     return $w
 }
 
-function ConvertTo-HalfBytes([float[]]$F) {
-    $u = [ushort[]]::new($F.Length)
-    for ($i = 0; $i -lt $u.Length; $i++) { $u[$i] = [BitConverter]::HalfToUInt16Bits([Half]$F[$i]) }
+function ConvertTo-HalfBytes([float[]]$f) {
+    $u = [ushort[]]::new($f.Length)
+    for ($i = 0; $i -lt $u.Length; $i++) { $u[$i] = [BitConverter]::HalfToUInt16Bits([Half]$f[$i]) }
     $b = [byte[]]::new($u.Length * 2); [Buffer]::BlockCopy($u, 0, $b, 0, $b.Length); return , $b
 }
-function ConvertTo-Transposed([float[]]$F, [int]$Rows, [int]$Cols) {
-    $o = [float[]]::new($F.Length)
-    for ($r = 0; $r -lt $Rows; $r++) { $p = $r * $Cols; for ($c = 0; $c -lt $Cols; $c++) { $o[$c * $Rows + $r] = $F[$p + $c] } }
+function ConvertTo-Transposed([float[]]$f, [int]$Rows, [int]$Cols) {
+    $o = [float[]]::new($f.Length)
+    for ($r = 0; $r -lt $Rows; $r++) { $p = $r * $Cols; for ($c = 0; $c -lt $Cols; $c++) { $o[$c * $Rows + $r] = $f[$p + $c] } }
     return , $o
 }
 
 function Import-ExportedOnnxWeights([string]$Path) {
     $g = Read-Onnx $Path
-    $used = @{}
-    foreach ($n in $g.Nodes) { foreach ($i in $n.In) { if ($i.StartsWith('onnx::') -and $g.Tensors.Contains($i)) { $used[$i] = $n } } }
+    $Used = @{}
+    foreach ($n in $g.Nodes) { foreach ($i in $n.In) { if ($i.StartsWith('onnx::') -and $g.Tensors.Contains($i)) { $Used[$i] = $n } } }
     $w = [ordered]@{}
     foreach ($k in $g.Tensors.Keys) {
         $t = $g.Tensors[$k]
         if ($t.Type -ne 1) { continue }
-        $name = $k; $dims = [int[]]$t.Dims; $data = ConvertFrom-RawTensor $g.File $t.Offset $t.Length 'F32'
+        $name = $k; $dims = [int[]]$t.Dims; $Data = ConvertFrom-RawTensor $g.File $t.Offset $t.Length 'F32'
         if ($k.StartsWith('onnx::')) {
             # the exporter renamed it, but the node that uses it still carries the module's path
-            $n = $used[$k]; $parts = [System.Collections.Generic.List[string]]::new()
+            $n = $Used[$k]; $parts = [System.Collections.Generic.List[string]]::new()
             foreach ($p in $n.Name.Trim('/').Split('/')) {
                 if ($parts.Count -and $p.StartsWith($parts[$parts.Count - 1] + '.')) { $parts[$parts.Count - 1] = $p } else { $parts.Add($p) }
             }
             $parts.RemoveAt($parts.Count - 1); $module = $parts -join '.'
             $kind = $k.Substring(6).Split('_')[0]
             if ($kind -eq 'MatMul') {
-                $data = ConvertTo-Transposed $data $dims[0] $dims[1]; $dims = @($dims[1], $dims[0])
+                $Data = ConvertTo-Transposed $Data $dims[0] $dims[1]; $dims = @($dims[1], $dims[0])
                 $name = $module + $(if ($module.EndsWith('_attn')) { '.in_proj_weight' } else { '.weight' })
             }
             elseif ($module -match 'dconv\.layers\.\d\.6$') { $name = "$module.scale" }
@@ -739,7 +739,7 @@ function Import-ExportedOnnxWeights([string]$Path) {
             if ($dims.Count -eq 2 -and $dims[1] -eq 1) { $dims = @($dims[0]) }
         }
         if ($w.Contains($name)) { throw "two tensors map to $name ($k)" }
-        $x = [Weight]::new(); $x.Dims = $dims; $x.Data = $data; $w[$name] = $x
+        $x = [Weight]::new(); $x.Dims = $dims; $x.Data = $Data; $w[$name] = $x
     }
     return $w
 }
@@ -763,16 +763,16 @@ Folds layer scales into the weights next to them. The arithmetic is the same wit
 #>
 param(
     [Parameter(Mandatory)][string]$Weights,
-    [Parameter(Mandatory)][string]$Out,
+    [Parameter(Mandatory)][string]$out,
     [ValidateSet('Fast', 'Dense')][string]$Fourier = 'Fast',
     [ValidateSet('Float', 'Half')][string]$Precision = 'Float',
     [switch]$Fold,
     [string]$Report
 )
 $ErrorActionPreference = 'Stop'
-$W = if ($Weights.EndsWith('.onnx')) { Import-ExportedOnnxWeights $Weights } else { Import-SafeTensors $Weights }
+$w = if ($Weights.EndsWith('.onnx')) { Import-ExportedOnnxWeights $Weights } else { Import-SafeTensors $Weights }
 
-$G = [OnnxGraph]::new(); $G.Name = 'htdemucs_6s'; $G.Producer = 'New-DemucsGraph.ps1'; $G.Opset = 20; $G.IrVersion = 9
+$g = [OnnxGraph]::new(); $g.Name = 'htdemucs_6s'; $g.Producer = 'New-DemucsGraph.ps1'; $g.Opset = 20; $g.IrVersion = 9
 $Shape = @{}                                                   # tensor name -> dimensions
 $Type = @{ mix = 1 }                                           # tensor name -> element type
 $Stat = [System.Collections.Generic.List[object]]::new()       # one row per operation: multiplies and tensor sizes
@@ -781,31 +781,31 @@ $script:Wide = $false                                          # true while writ
 $Used = [System.Collections.Generic.HashSet[string]]::new()
 
 function Size([int[]]$d) { $n = 1L; foreach ($x in $d) { $n *= $x }; return $n }
-function Const([string]$Name, [int[]]$Dims, [float[]]$Data) {
-    $type = if ($Wide) { 1 } else { $RealType }
-    if ($Wide) { $Name += '.wide' }
-    if (!$G.Tensors.Contains($Name)) {
-        if ((Size $Dims) -ne $Data.Length) { throw "$Name has $($Data.Length) values for [$($Dims -join ',')]" }
-        $t = [OnnxTensor]::new(); $t.Name = $Name; $t.Type = $type; $t.Dims = [long[]]$Dims
-        if ($type -eq 10) { $t.Raw = ConvertTo-HalfBytes $Data } else { $t.Raw = [byte[]]::new($Data.Length * 4); [Buffer]::BlockCopy($Data, 0, $t.Raw, 0, $t.Raw.Length) }
-        $G.Tensors[$Name] = $t; $Shape[$Name] = $Dims
+function Const([string]$name, [int[]]$dims, [float[]]$Data) {
+    $Type = if ($Wide) { 1 } else { $RealType }
+    if ($Wide) { $name += '.wide' }
+    if (!$g.Tensors.Contains($name)) {
+        if ((Size $dims) -ne $Data.Length) { throw "$name has $($Data.Length) values for [$($dims -join ',')]" }
+        $t = [OnnxTensor]::new(); $t.Name = $name; $t.Type = $Type; $t.Dims = [long[]]$dims
+        if ($Type -eq 10) { $t.Raw = ConvertTo-HalfBytes $Data } else { $t.Raw = [byte[]]::new($Data.Length * 4); [Buffer]::BlockCopy($Data, 0, $t.Raw, 0, $t.Raw.Length) }
+        $g.Tensors[$name] = $t; $Shape[$name] = $dims
     }
-    return $Name
+    return $name
 }
 function Num([float]$v) { return Const "n$v" @() @($v) }
 function Ints([long[]]$v) {
     $name = 'i' + ($v -join '_')
-    if (!$G.Tensors.Contains($name)) { $t = [OnnxTensor]::new(); $t.Name = $name; $t.Type = 7; $t.Dims = @($v.Length); $t.Raw = [byte[]]::new($v.Length * 8); [Buffer]::BlockCopy($v, 0, $t.Raw, 0, $t.Raw.Length); $G.Tensors[$name] = $t }
+    if (!$g.Tensors.Contains($name)) { $t = [OnnxTensor]::new(); $t.Name = $name; $t.Type = 7; $t.Dims = @($v.Length); $t.Raw = [byte[]]::new($v.Length * 8); [Buffer]::BlockCopy($v, 0, $t.Raw, 0, $t.Raw.Length); $g.Tensors[$name] = $t }
     return $name
 }
-function Param([string]$Name, [int[]]$Dims) { [void]$Used.Add($Name); return Const $Name $Dims $W[$Name].Data }
-function Emit([string]$Op, [string]$Name, [string[]]$In, [int[]]$OutShape, $Attr = @{}, [long]$Macs = 0) {
-    $n = [OnnxNode]::new(); $n.Op = $Op; $n.Name = $Name; $n.In = $In; $n.Out = @($Name)
-    foreach ($k in ($Attr.Keys | Sort-Object)) { $n.Attr[$k] = $Attr[$k] }
-    $G.Nodes.Add($n); $Shape[$Name] = $OutShape
-    $Type[$Name] = if ($Op -eq 'Cast') { $Attr.to } else { $(foreach ($i in $In) { if ($Type.ContainsKey($i)) { $Type[$i]; break } }) }
-    $Stat.Add([pscustomobject]@{ Op = $Op; Name = $Name; Macs = $Macs; In = ($Shape[$In[0]] -join 'x'); Out = ($OutShape -join 'x'); InValues = (Size $Shape[$In[0]]); OutValues = (Size $OutShape) })
-    return $Name
+function Param([string]$name, [int[]]$dims) { [void]$Used.Add($name); return Const $name $dims $w[$name].Data }
+function Emit([string]$op, [string]$name, [string[]]$in, [int[]]$OutShape, $attr = @{}, [long]$Macs = 0) {
+    $n = [OnnxNode]::new(); $n.Op = $op; $n.Name = $name; $n.In = $in; $n.Out = @($name)
+    foreach ($k in ($attr.Keys | Sort-Object)) { $n.Attr[$k] = $attr[$k] }
+    $g.Nodes.Add($n); $Shape[$name] = $OutShape
+    $Type[$name] = if ($op -eq 'Cast') { $attr.to } else { $(foreach ($i in $in) { if ($Type.ContainsKey($i)) { $Type[$i]; break } }) }
+    $Stat.Add([pscustomobject]@{ Op = $op; Name = $name; Macs = $Macs; In = ($Shape[$in[0]] -join 'x'); Out = ($OutShape -join 'x'); InValues = (Size $Shape[$in[0]]); OutValues = (Size $OutShape) })
+    return $name
 }
 function Reshape([string]$n, $x, [int[]]$s) { return Emit Reshape $n @($x, (Ints $s)) $s }
 function Transpose([string]$n, $x, [int[]]$p) { $d = $Shape[$x]; return Emit Transpose $n @($x) ([int[]]($p | ForEach-Object { $d[$_] })) @{ perm = [long[]]$p } }
@@ -823,7 +823,7 @@ function Convert-Real([string]$n, $x, [int]$to) { if ($Precision -eq 'Float') { 
 
 # ---------- layers ----------
 function Conv([string]$n, $x, [string]$p, [int[]]$k, [int[]]$stride = @(1, 1), [int[]]$pads = @(0, 0, 0, 0), [int[]]$dil = @(1, 1)) {
-    $d = $Shape[$x]; $w0 = $W["$p.weight"]; $c = $w0.Dims[0]
+    $d = $Shape[$x]; $w0 = $w["$p.weight"]; $c = $w0.Dims[0]
     $h = [Math]::Floor(($d[2] + $pads[0] + $pads[2] - $dil[0] * ($k[0] - 1) - 1) / $stride[0]) + 1
     $t = [Math]::Floor(($d[3] + $pads[1] + $pads[3] - $dil[1] * ($k[1] - 1) - 1) / $stride[1]) + 1
     $s = [int[]]@(1, $c, $h, $t)
@@ -831,7 +831,7 @@ function Conv([string]$n, $x, [string]$p, [int[]]$k, [int[]]$stride = @(1, 1), [
         @{ kernel_shape = [long[]]$k; strides = [long[]]$stride; pads = [long[]]$pads; dilations = [long[]]$dil } ((Size $s) * $d[1] * $k[0] * $k[1])
 }
 function ConvUp([string]$n, $x, [string]$p, [int[]]$k, [int[]]$stride, [int[]]$pads) {
-    $d = $Shape[$x]; $c = $W["$p.weight"].Dims[1]
+    $d = $Shape[$x]; $c = $w["$p.weight"].Dims[1]
     $s = [int[]]@(1, $c, (($d[2] - 1) * $stride[0] + $k[0] - $pads[0] - $pads[2]), (($d[3] - 1) * $stride[1] + $k[1] - $pads[1] - $pads[3]))
     return Emit ConvTranspose $n @($x, (Param "$p.weight" @($d[1], $c, $k[0], $k[1])), (Param "$p.bias" @($c))) $s `
         @{ kernel_shape = [long[]]$k; strides = [long[]]$stride; pads = [long[]]$pads } ((Size $d) * $c * $k[0] * $k[1])
@@ -852,7 +852,7 @@ function Normalize([string]$n, $x, [string]$p, [int[]]$axes, [int[]]$chan, [floa
     $dev = Same Sqrt "$n/deviation" @((Same Add "$n/variance_eps" @($var, (Num 1e-5))))
     $y = Same Div "$n/unit" @($d, $dev)
     if ($scale) {
-        $a = [float[]]$W["$p.weight"].Data.Clone(); $b = [float[]]$W["$p.bias"].Data.Clone()
+        $a = [float[]]$w["$p.weight"].Data.Clone(); $b = [float[]]$w["$p.bias"].Data.Clone()
         for ($i = 0; $i -lt $scale.Length; $i++) { $a[$i] *= $scale[$i]; $b[$i] *= $scale[$i] }      # the first half feeds the value side of the gate
         [void]$Used.Add("$p.weight"); [void]$Used.Add("$p.bias")
         $wn = Const "$p.weight" $chan $a; $bn = Const "$p.bias" $chan $b
@@ -868,12 +868,12 @@ function Gate([string]$n, $x) {       # GLU: half the channels switch the other 
 function Residual([string]$n, $x, [string]$p) {      # DConv: two small dilated branches added back
     foreach ($i in 0, 1) {
         $q = "$p.dconv.layers.$i"; $m = "$n/dconv$i"; $dil = 1 -shl $i
-        $h = $W["$q.0.weight"].Dims[0]; $c = $W["$q.3.weight"].Dims[0]
+        $h = $w["$q.0.weight"].Dims[0]; $c = $w["$q.3.weight"].Dims[0]
         $y = Conv "$m/squeeze" $x "$q.0" @(1, 3) @(1, 1) @(0, $dil, 0, $dil) @(1, $dil)
         $y = Normalize "$m/norm1" $y "$q.1" @(1, 3) @(1, $h, 1, 1)
         $y = Same Gelu "$m/gelu" @($y)
         $y = Conv "$m/expand" $y "$q.3" @(1, 1)
-        $scale = $W["$q.6.scale"].Data
+        $scale = $w["$q.6.scale"].Data
         if ($Fold) { [void]$Used.Add("$q.6.scale"); $y = Normalize "$m/norm2" $y "$q.4" @(1, 3) @(1, $c, 1, 1) $scale; $y = Gate "$m/gate" $y }
         else { $y = Normalize "$m/norm2" $y "$q.4" @(1, 3) @(1, $c, 1, 1); $y = Gate "$m/gate" $y; $y = Same Mul "$m/scale" @($y, (Param "$q.6.scale" @(1, ($c / 2), 1, 1))) }
         $x = Same Add "$m/add" @($x, $y)
@@ -886,12 +886,12 @@ function Encoder([string]$p, $x, [bool]$freq) {
     $y = Residual $p (Same Gelu "$p/gelu" @($y)) $p
     return Gate "$p/gate" (Conv "$p/rewrite" $y "$p.rewrite" @(1, 1))
 }
-function Decoder([string]$p, $x, $skip, [int]$length, [bool]$freq, [bool]$last) {
+function Decoder([string]$p, $x, $skip, [int]$Length, [bool]$freq, [bool]$last) {
     $x = Same Add "$p/skip" @($x, $skip)
     $y = if ($freq) { Conv "$p/rewrite" $x "$p.rewrite" @(3, 3) @(1, 1) @(1, 1, 1, 1) } else { Conv "$p/rewrite" $x "$p.rewrite" @(1, 3) @(1, 1) @(0, 1, 0, 1) }
     $y = Residual $p (Gate "$p/gate" $y) $p
     $y = if ($freq) { ConvUp "$p/up" $y "$p.conv_tr" @(8, 1) @(4, 1) @(2, 0, 2, 0) }
-    else { ConvUp "$p/up" $y "$p.conv_tr" @(1, 8) @(1, 4) @(0, 2, 0, ($Shape[$y][3] * 4 + 2 - $length)) }
+    else { ConvUp "$p/up" $y "$p.conv_tr" @(1, 8) @(1, 4) @(0, 2, 0, ($Shape[$y][3] * 4 + 2 - $Length)) }
     if (!$last) { $y = Same Gelu "$p/gelu_out" @($y) }
     return $y
 }
@@ -903,40 +903,40 @@ function Linear([string]$n, $x, [string]$name, [float[]]$w, [float[]]$b, [int]$c
     $y = MatMul "$n/matmul" $x (Const "$name.weight" @($cin, $cout) $t)
     return Same Add "$n/out" @($y, (Const "$name.bias" @($cout) $b))
 }
-function Part([float[]]$a, [int]$from, [int]$len) { $o = [float[]]::new($len); [Array]::Copy($a, $from, $o, 0, $len); return , $o }
+function Part([float[]]$a, [int]$from, [int]$Len) { $o = [float[]]::new($Len); [Array]::Copy($a, $from, $o, 0, $Len); return , $o }
 function Attention([string]$n, $q, $k, [string]$p, [float[]]$scale) {
     foreach ($s in 'in_proj_weight', 'in_proj_bias', 'out_proj.weight', 'out_proj.bias') { [void]$Used.Add("$p.$s") }
-    $iw = $W["$p.in_proj_weight"].Data; $ib = $W["$p.in_proj_bias"].Data; $sz = 384 * 384
-    $L = $Shape[$q][1]; $S = $Shape[$k][1]
+    $iw = $w["$p.in_proj_weight"].Data; $ib = $w["$p.in_proj_bias"].Data; $sz = 384 * 384
+    $l = $Shape[$q][1]; $s = $Shape[$k][1]
     $soft = [float[]]::new(384); [Array]::Fill($soft, [float](1 / [Math]::Sqrt(48)))        # the 1/sqrt(d) of the score goes into the query weights
     $a = Linear "$n/query" $q "$p.query" (Part $iw 0 $sz) (Part $ib 0 384) 384 384 $soft
     $b = Linear "$n/key" $k "$p.key" (Part $iw $sz $sz) (Part $ib 384 384) 384 384
     $c = Linear "$n/value" $k "$p.value" (Part $iw (2 * $sz) $sz) (Part $ib 768 384) 384 384
-    $a = Transpose "$n/query_heads" (Reshape "$n/query_split" $a @($L, 8, 48)) @(1, 0, 2)
-    $b = Transpose "$n/key_heads" (Reshape "$n/key_split" $b @($S, 8, 48)) @(1, 2, 0)
-    $c = Transpose "$n/value_heads" (Reshape "$n/value_split" $c @($S, 8, 48)) @(1, 0, 2)
+    $a = Transpose "$n/query_heads" (Reshape "$n/query_split" $a @($l, 8, 48)) @(1, 0, 2)
+    $b = Transpose "$n/key_heads" (Reshape "$n/key_split" $b @($s, 8, 48)) @(1, 2, 0)
+    $c = Transpose "$n/value_heads" (Reshape "$n/value_split" $c @($s, 8, 48)) @(1, 0, 2)
     $y = MatMul "$n/mix" (Same Softmax "$n/softmax" @((MatMul "$n/score" $a $b)) @{ axis = -1L }) $c
-    $y = Reshape "$n/merge" (Transpose "$n/merge_heads" $y @(1, 0, 2)) @(1, $L, 384)
-    return Linear "$n/project" $y "$p.out_proj" $W["$p.out_proj.weight"].Data $W["$p.out_proj.bias"].Data 384 384 $scale
+    $y = Reshape "$n/merge" (Transpose "$n/merge_heads" $y @(1, 0, 2)) @(1, $l, 384)
+    return Linear "$n/project" $y "$p.out_proj" $w["$p.out_proj.weight"].Data $w["$p.out_proj.bias"].Data 384 384 $scale
 }
 function Scaled([string]$n, $y, [string]$p) { if ($Fold) { return $y }; return Same Mul $n @($y, (Param $p @(384))) }
 function TransformerLayer([string]$p, $x, $other) {
     $g1 = $null; $g2 = $null
-    if ($Fold) { $g1 = $W["$p.gamma_1.scale"].Data; $g2 = $W["$p.gamma_2.scale"].Data; [void]$Used.Add("$p.gamma_1.scale"); [void]$Used.Add("$p.gamma_2.scale") }
+    if ($Fold) { $g1 = $w["$p.gamma_1.scale"].Data; $g2 = $w["$p.gamma_2.scale"].Data; [void]$Used.Add("$p.gamma_1.scale"); [void]$Used.Add("$p.gamma_2.scale") }
     $q = LayerNorm "$p/norm1" $x "$p.norm1"
     if ($other) { $y = Attention "$p/attention" $q (LayerNorm "$p/norm2" $other "$p.norm2") "$p.cross_attn" $g1; $nf = 'norm3' }
     else { $y = Attention "$p/attention" $q $q "$p.self_attn" $g1; $nf = 'norm2' }
     $x = Same Add "$p/add1" @($x, (Scaled "$p/scale1" $y "$p.gamma_1.scale"))
     foreach ($l in 'linear1', 'linear2') { [void]$Used.Add("$p.$l.weight"); [void]$Used.Add("$p.$l.bias") }
-    $y = Linear "$p/widen" (LayerNorm "$p/$nf" $x "$p.$nf") "$p.linear1" $W["$p.linear1.weight"].Data $W["$p.linear1.bias"].Data 384 1536
-    $y = Linear "$p/narrow" (Same Gelu "$p/gelu" @($y)) "$p.linear2" $W["$p.linear2.weight"].Data $W["$p.linear2.bias"].Data 1536 384 $g2
+    $y = Linear "$p/widen" (LayerNorm "$p/$nf" $x "$p.$nf") "$p.linear1" $w["$p.linear1.weight"].Data $w["$p.linear1.bias"].Data 384 1536
+    $y = Linear "$p/narrow" (Same Gelu "$p/gelu" @($y)) "$p.linear2" $w["$p.linear2.weight"].Data $w["$p.linear2.bias"].Data 1536 384 $g2
     $x = Same Add "$p/add2" @($x, (Scaled "$p/scale2" $y "$p.gamma_2.scale"))
     return Normalize "$p/norm_out" $x "$p.norm_out" @(1, 2) @(1, 1, 384)
 }
 
 # ---------- the transforms ----------
-$N = 4096; $Tau = 2 * [Math]::PI
-$Hann = [double[]]::new($N); for ($i = 0; $i -lt $N; $i++) { $Hann[$i] = 0.5 - 0.5 * [Math]::Cos($Tau * $i / $N) }
+$n = 4096; $Tau = 2 * [Math]::PI
+$Hann = [double[]]::new($n); for ($i = 0; $i -lt $n; $i++) { $Hann[$i] = 0.5 - 0.5 * [Math]::Cos($Tau * $i / $n) }
 # A 4096 point transform as a 64 x 64 grid: sample n = 64*a + b, frequency k = c + 64*d.
 #   window, 64 point transform down the columns, turn each cell by its twiddle, 64 point transform along the rows.
 # Each frame stays in its own 64 x 64 block from start to finish, so any number of frames can be done at a time.
@@ -967,7 +967,7 @@ function Turn([string]$n, $re, $im, $c, $s, [bool]$forward) {
     return @((Same Sub "$n/re" @($rc, $is)), (Same Add "$n/im" @($ic, $rs)))
 }
 function Get-DenseMatrices {
-    $cos = [double[]]::new($N); $sin = [double[]]::new($N); for ($i = 0; $i -lt $N; $i++) { $cos[$i] = [Math]::Cos($Tau * $i / $N); $sin[$i] = [Math]::Sin($Tau * $i / $N) }
+    $cos = [double[]]::new($n); $sin = [double[]]::new($n); for ($i = 0; $i -lt $n; $i++) { $cos[$i] = [Math]::Cos($Tau * $i / $n); $sin[$i] = [Math]::Sin($Tau * $i / $n) }
     $f = [float[]]::new(4096 * 4096); $v = [float[]]::new(4096 * 4096)
     for ($k = 0; $k -lt 2048; $k++) { $z = if ($k) { 2 } else { 1 }; $o = $k * 4096; $o2 = ($k + 2048) * 4096
         for ($n = 0; $n -lt 4096; $n++) { $j = ($k * $n) -band 4095; $h = $Hann[$n]; $f[$o + $n] = $h * $cos[$j] / 64; $f[$o2 + $n] = - $h * $sin[$j] / 64; $g = $z * $h / 1.5 / 64; $v[$o + $n] = $g * $cos[$j]; $v[$o2 + $n] = - $g * $sin[$j] } }
@@ -975,8 +975,8 @@ function Get-DenseMatrices {
 }
 
 # ---------- the model ----------
-$Len = 343980; $T = 336; $Stems = 6
-$v = [OnnxValue]::new(); $v.Name = 'mix'; $v.Type = 1; $v.Dims = @(1, 2, $Len); $G.Inputs.Add($v); $Shape['mix'] = @(1, 2, $Len)
+$Len = 343980; $t = 336; $Stems = 6
+$v = [OnnxValue]::new(); $v.Name = 'mix'; $v.Type = 1; $v.Dims = @(1, 2, $Len); $g.Inputs.Add($v); $Shape['mix'] = @(1, 2, $Len)
 
 function Standardize([string]$n, $x, [int[]]$axes) {       # always 32 bit: these sum hundreds of thousands of values
     $script:Wide = $true
@@ -992,23 +992,23 @@ function Standardize([string]$n, $x, [int[]]$axes) {       # always 32 bit: thes
 
 $pad = Emit Pad 'stft/pad' @('mix', (Ints @(0, 0, 1536, 0, 0, 1620))) @(1, 2, 347136) @{ mode = 'reflect' }
 if ($Fourier -eq 'Fast') {
-    $M = Get-FourierMatrices
+    $m = Get-FourierMatrices
     $hops = Reshape 'stft/hops' $pad @(2, 339, 1024)
-    $fr = Emit Concat 'stft/frames' @(0..3 | ForEach-Object { Slice "stft/hop$_" $hops 1 $_ ($_ + $T) }) @(2, $T, 4096) @{ axis = 2L }
-    $F = $T * 2
-    $x = Same Mul 'stft/windowed' @((Reshape 'stft/grid' (Convert-Real 'stft/half' $fr 10) @($F, 64, 64)), (Const 'stft.window' @(64, 64) $M.Window))
-    $tc = Const 'twiddle.cos' @(64, 64) $M.TwCos; $ts = Const 'twiddle.sin' @(64, 64) $M.TwSin
-    $re, $im = Turn 'stft/turn' (MatMul 'stft/columns_re' (Const 'stft.cos' @(64, 64) $M.Cos) $x) (MatMul 'stft/columns_im' (Const 'stft.sin' @(64, 64) $M.Sin) $x) $tc $ts $true
-    $x = Emit Concat 'stft/planes' @($re, $im) @($F, 64, 128) @{ axis = 2L }
-    $x = MatMul 'stft/rows' $x (Const 'stft.rows' @(128, 64) $M.Rows)                                  # [frame, c, (re|im) d]
-    $x = Transpose 'stft/time_last' (Reshape 'stft/flat' $x @(2, $T, 4096)) @(0, 2, 1)
-    $x = Transpose 'stft/order' (Reshape 'stft/bins' $x @(2, 64, 64, $T)) @(0, 2, 1, 3)
-    $spec = Reshape 'stft/spectrum' $x @(1, 4, 2048, $T)
+    $fr = Emit Concat 'stft/frames' @(0..3 | ForEach-Object { Slice "stft/hop$_" $hops 1 $_ ($_ + $t) }) @(2, $t, 4096) @{ axis = 2L }
+    $f = $t * 2
+    $x = Same Mul 'stft/windowed' @((Reshape 'stft/grid' (Convert-Real 'stft/half' $fr 10) @($f, 64, 64)), (Const 'stft.window' @(64, 64) $m.Window))
+    $tc = Const 'twiddle.cos' @(64, 64) $m.TwCos; $ts = Const 'twiddle.sin' @(64, 64) $m.TwSin
+    $re, $im = Turn 'stft/turn' (MatMul 'stft/columns_re' (Const 'stft.cos' @(64, 64) $m.Cos) $x) (MatMul 'stft/columns_im' (Const 'stft.sin' @(64, 64) $m.Sin) $x) $tc $ts $true
+    $x = Emit Concat 'stft/planes' @($re, $im) @($f, 64, 128) @{ axis = 2L }
+    $x = MatMul 'stft/rows' $x (Const 'stft.rows' @(128, 64) $m.Rows)                                  # [frame, c, (re|im) d]
+    $x = Transpose 'stft/time_last' (Reshape 'stft/flat' $x @(2, $t, 4096)) @(0, 2, 1)
+    $x = Transpose 'stft/order' (Reshape 'stft/bins' $x @(2, 64, 64, $t)) @(0, 2, 1, 3)
+    $spec = Reshape 'stft/spectrum' $x @(1, 4, 2048, $t)
 }
 else {
-    $M = Get-DenseMatrices
-    $x = Emit Conv 'stft/conv' @((Convert-Real 'stft/half' (Reshape 'stft/mono' $pad @(2, 1, 1, 347136)) 10), (Const 'stft.dense' @(4096, 1, 1, 4096) $M.F)) @(2, 4096, 1, $T) @{ kernel_shape = [long[]]@(1, 4096); strides = [long[]]@(1, 1024); pads = [long[]]@(0, 0, 0, 0); dilations = [long[]]@(1, 1) } (2L * 4096 * $T * 4096)
-    $spec = Reshape 'stft/spectrum' $x @(1, 4, 2048, $T)
+    $m = Get-DenseMatrices
+    $x = Emit Conv 'stft/conv' @((Convert-Real 'stft/half' (Reshape 'stft/mono' $pad @(2, 1, 1, 347136)) 10), (Const 'stft.dense' @(4096, 1, 1, 4096) $m.F)) @(2, 4096, 1, $t) @{ kernel_shape = [long[]]@(1, 4096); strides = [long[]]@(1, 1024); pads = [long[]]@(0, 0, 0, 0); dilations = [long[]]@(1, 1) } (2L * 4096 * $t * 4096)
+    $spec = Reshape 'stft/spectrum' $x @(1, 4, 2048, $t)
 }
 $sf = Standardize 'spectrum' (Convert-Real 'spectrum/full' $spec 1) @(1, 2, 3)
 $st = Standardize 'waveform' 'mix' @(1, 2)
@@ -1022,7 +1022,7 @@ foreach ($i in 0..3) {
     $x = Encoder "encoder.$i" $x $true
     if ($i -eq 0) {
         [void]$Used.Add('freq_emb.embedding.weight')
-        $e = ConvertTo-Transposed $W['freq_emb.embedding.weight'].Data 512 48; for ($j = 0; $j -lt $e.Length; $j++) { $e[$j] = $e[$j] * 10 * 0.2 }
+        $e = ConvertTo-Transposed $w['freq_emb.embedding.weight'].Data 512 48; for ($j = 0; $j -lt $e.Length; $j++) { $e[$j] = $e[$j] * 10 * 0.2 }
         $x = Same Add 'encoder.0/frequency' @($x, (Const 'freq_emb' @(1, 48, 512, 1) $e))
     }
     $skips += $x
@@ -1033,7 +1033,7 @@ $pt = [float[]]::new(1344 * 384); for ($p = 0; $p -lt 1344; $p++) { for ($i = 0;
 $pf = [float[]]::new(2688 * 384)
 for ($i = 0; $i -lt 96; $i++) {
     $f = [Math]::Exp(2 * $i * - ([Math]::Log(10000) / 192))
-    for ($t1 = 0; $t1 -lt $T; $t1++) { for ($fq = 0; $fq -lt 8; $fq++) {
+    for ($t1 = 0; $t1 -lt $t; $t1++) { for ($fq = 0; $fq -lt 8; $fq++) {
             $o = ($t1 * 8 + $fq) * 384
             $pf[$o + 2 * $i] = [Math]::Sin($t1 * $f); $pf[$o + 2 * $i + 1] = [Math]::Cos($t1 * $f); $pf[$o + 192 + 2 * $i] = [Math]::Sin($fq * $f); $pf[$o + 193 + 2 * $i] = [Math]::Cos($fq * $f)
         } }
@@ -1046,7 +1046,7 @@ foreach ($i in 0..4) {
     if ($i % 2) { $old = $x; $x = TransformerLayer "crosstransformer.layers.$i" $x $xt; $xt = TransformerLayer "crosstransformer.layers_t.$i" $xt $old }
     else { $x = TransformerLayer "crosstransformer.layers.$i" $x $null; $xt = TransformerLayer "crosstransformer.layers_t.$i" $xt $null }
 }
-$x = Transpose 'crosstransformer/from_tokens' (Reshape 'crosstransformer/grid' $x @(1, $T, 8, 384)) @(0, 3, 2, 1)
+$x = Transpose 'crosstransformer/from_tokens' (Reshape 'crosstransformer/grid' $x @(1, $t, 8, 384)) @(0, 3, 2, 1)
 $xt = Transpose 'crosstransformer/from_tokens_t' (Reshape 'crosstransformer/grid_t' $xt @(1, 1, 1344, 384)) @(0, 3, 1, 2)
 
 foreach ($i in 0..3) {
@@ -1058,15 +1058,15 @@ $k = $Stems * 2
 $sdev = Convert-Real 'spectrum/deviation_half' $sf.Dev 10; $smean = Convert-Real 'spectrum/mean_half' $sf.Mean 10
 $x = Same Add 'istft/offset' @((Same Mul 'istft/loudness' @($x, $sdev)), $smean)
 if ($Fourier -eq 'Fast') {
-    $F = $k * $T
-    $x = Transpose 'istft/order' (Reshape 'istft/bins' $x @($k, 64, 64, $T)) @(0, 2, 1, 3)
-    $x = Transpose 'istft/time_first' (Reshape 'istft/flat' $x @($k, 4096, $T)) @(0, 2, 1)
+    $f = $k * $t
+    $x = Transpose 'istft/order' (Reshape 'istft/bins' $x @($k, 64, 64, $t)) @(0, 2, 1, 3)
+    $x = Transpose 'istft/time_first' (Reshape 'istft/flat' $x @($k, 4096, $t)) @(0, 2, 1)
     $wt = [float[]]::new(4096); [Array]::Fill($wt, [float]2); $wt[0] = 1; $wt[32] = 1       # half the spectrum is stored, so it counts twice, except the constant term
-    $x = Same Mul 'istft/weighted' @((Reshape 'istft/planes' $x @($F, 64, 64)), (Const 'istft.weight' @(64, 64) $wt))
-    $x = MatMul 'istft/rows' $x (Const 'istft.rows' @(64, 128) $M.RowsBack)                            # [frame, c, (re|im) b]
+    $x = Same Mul 'istft/weighted' @((Reshape 'istft/planes' $x @($f, 64, 64)), (Const 'istft.weight' @(64, 64) $wt))
+    $x = MatMul 'istft/rows' $x (Const 'istft.rows' @(64, 128) $m.RowsBack)                            # [frame, c, (re|im) b]
     $re, $im = Turn 'istft/turn' (Slice 'istft/re' $x 2 0 64) (Slice 'istft/im' $x 2 64 128) $tc $ts $false
-    $x = MatMul 'istft/columns' (Const 'istft.columns' @(64, 128) $M.ColsBack) (Emit Concat 'istft/stack' @($re, $im) @($F, 128, 64) @{ axis = 1L })
-    $fr = Reshape 'istft/frames' (Same Mul 'istft/windowed' @($x, (Const 'istft.window' @(64, 64) $M.OutWindow))) @($k, $T, 4096)
+    $x = MatMul 'istft/columns' (Const 'istft.columns' @(64, 128) $m.ColsBack) (Emit Concat 'istft/stack' @($re, $im) @($f, 128, 64) @{ axis = 1L })
+    $fr = Reshape 'istft/frames' (Same Mul 'istft/windowed' @($x, (Const 'istft.window' @(64, 64) $m.OutWindow))) @($k, $t, 4096)
     $sum = $null
     foreach ($j in 0..3) {
         $piece = Slice "istft/piece$j" $fr 2 (1024 * $j) (1024 * ($j + 1))
@@ -1076,8 +1076,8 @@ if ($Fourier -eq 'Fast') {
     $x = Reshape 'istft/line' $sum @($k, 347136)
 }
 else {
-    $x = Reshape 'istft/planes' $x @($k, 4096, 1, $T)
-    $x = Emit ConvTranspose 'istft/conv' @($x, (Const 'istft.dense' @(4096, 1, 1, 4096) $M.I)) @($k, 1, 1, 347136) @{ kernel_shape = [long[]]@(1, 4096); strides = [long[]]@(1, 1024); pads = [long[]]@(0, 0, 0, 0) } ([long]$k * 4096 * $T * 4096)
+    $x = Reshape 'istft/planes' $x @($k, 4096, 1, $t)
+    $x = Emit ConvTranspose 'istft/conv' @($x, (Const 'istft.dense' @(4096, 1, 1, 4096) $m.I)) @($k, 1, 1, 347136) @{ kernel_shape = [long[]]@(1, 4096); strides = [long[]]@(1, 1024); pads = [long[]]@(0, 0, 0, 0) } ([long]$k * 4096 * $t * 4096)
     $x = Reshape 'istft/line' $x @($k, 347136)
 }
 $x = Reshape 'istft/stems' (Slice 'istft/trim' $x 1 1536 (1536 + $Len)) @(1, $Stems, 2, $Len)
@@ -1085,25 +1085,25 @@ $tdev = Convert-Real 'waveform/deviation_half' $st.Dev 10; $tmean = Convert-Real
 $xt = Reshape 'waveform/stems' $xt @(1, $Stems, 2, $Len)
 $xt = Same Add 'waveform/offset' @((Same Mul 'waveform/loudness' @($xt, $tdev)), $tmean)
 $x = Convert-Real 'stems_full' (Same Add 'stems_sum' @($x, $xt)) 1
-$last = $G.Nodes[$G.Nodes.Count - 1]; $last.Out = @('stems')
-$v = [OnnxValue]::new(); $v.Name = 'stems'; $v.Type = 1; $v.Dims = @(1, $Stems, 2, $Len); $G.Outputs.Add($v)
+$last = $g.Nodes[$g.Nodes.Count - 1]; $last.Out = @('stems')
+$v = [OnnxValue]::new(); $v.Name = 'stems'; $v.Type = 1; $v.Dims = @(1, $Stems, 2, $Len); $g.Outputs.Add($v)
 
-$left = @($W.Keys | Where-Object { !$Used.Contains($_) }); if ($left) { throw "weights never used: $($left -join ', ')" }
+$left = @($w.Keys | Where-Object { !$Used.Contains($_) }); if ($left) { throw "weights never used: $($left -join ', ')" }
 # every tensor's shape goes into the file, so a compiler has nothing to work out
-foreach ($n in $G.Nodes) {
+foreach ($n in $g.Nodes) {
     if ($n.Out[0] -eq 'stems') { continue }
-    $v = [OnnxValue]::new(); $v.Name = $n.Out[0]; $v.Dims = [object[]]$Shape[$n.Out[0]]; $v.Type = $Type[$n.Out[0]]; $G.Shapes[$v.Name] = $v
+    $v = [OnnxValue]::new(); $v.Name = $n.Out[0]; $v.Dims = [object[]]$Shape[$n.Out[0]]; $v.Type = $Type[$n.Out[0]]; $g.Shapes[$v.Name] = $v
 }
-Write-Onnx $G $Out
+Write-Onnx $g $out
 if ($Report) { $Stat | Export-Csv $Report }
-"{0}: {1} operations, {2} tensors, {3:n1} billion multiplies, {4:n0} MB" -f (Split-Path $Out -Leaf), $G.Nodes.Count, $G.Tensors.Count, (($Stat | Measure-Object Macs -Sum).Sum / 1e9), ((Get-Item $Out).Length / 1e6)
+"{0}: {1} operations, {2} tensors, {3:n1} billion multiplies, {4:n0} MB" -f (Split-Path $out -Leaf), $g.Nodes.Count, $g.Tensors.Count, (($Stat | Measure-Object Macs -Sum).Sum / 1e9), ((Get-Item $out).Length / 1e6)
 }
 # ---- running it ----
 # Runs an ONNX file through ONNX Runtime's CPU engine from PowerShell. Used for checking and timing only.
-function New-Session([string]$Path, [int]$Threads = 4, [string]$Level = 'ORT_ENABLE_ALL', [string]$SaveTo, [switch]$Profile) {
+function New-Session([string]$Path, [int]$Threads = 4, [string]$level = 'ORT_ENABLE_ALL', [string]$SaveTo, [switch]$Profile) {
     $o = [Microsoft.ML.OnnxRuntime.SessionOptions]::new()
     $o.IntraOpNumThreads = $Threads
-    $o.GraphOptimizationLevel = $Level
+    $o.GraphOptimizationLevel = $level
     $o.LogSeverityLevel = 'ORT_LOGGING_LEVEL_ERROR'
     if ($SaveTo) { $o.OptimizedModelFilePath = $SaveTo }
     if ($Profile) { $o.EnableProfiling = $true }
@@ -1124,8 +1124,8 @@ function Invoke-Session($Session, [float[]]$Data, [int[]]$Shape) {
 function Read-Floats([string]$Path) {
     $b = [IO.File]::ReadAllBytes($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path)); $f = [float[]]::new($b.Length / 4); [Buffer]::BlockCopy($b, 0, $f, 0, $b.Length); return , $f
 }
-function Write-Floats([string]$Path, [float[]]$F) {
-    $b = [byte[]]::new($F.Length * 4); [Buffer]::BlockCopy($F, 0, $b, 0, $b.Length); [IO.File]::WriteAllBytes($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path), $b)
+function Write-Floats([string]$Path, [float[]]$f) {
+    $b = [byte[]]::new($f.Length * 4); [Buffer]::BlockCopy($f, 0, $b, 0, $b.Length); [IO.File]::WriteAllBytes($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path), $b)
 }
 $names = 'drums', 'bass', 'other', 'vocals', 'guitar', 'piano'
 $full = { param($p) $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($p) }
@@ -1198,24 +1198,24 @@ $x = [SongFile]::Read($songPath)
 $count = [int]($x.Length / 2)
 $mean, $dev = [StemMix]::Loudness($x)
 $size = 343980; $fade = 85995; $hop = $size - $fade
-$stems = @(foreach ($n in $names) { , [float[]]::new($x.Length) }); $weight = [float[]]::new($count)
-$session = New-Session $Model $Threads
+$Stems = @(foreach ($n in $names) { , [float[]]::new($x.Length) }); $weight = [float[]]::new($count)
+$Session = New-Session $Model $Threads
 $in = [float[]]::new(2 * $size); $ms = 0.0; $chunks = 0; $all = [Math]::Ceiling($count / $hop)
 for ($start = 0; $start -lt $count; $start += $hop) {
     $n = [Math]::Min($size, $count - $start)
     [StemMix]::Load($x, $start, $n, $mean, $dev, $in, $size)
-    $r = Invoke-Session $session $in (1, 2, $size); $y = $r.Out['stems']; $ms += $r.Ms
+    $r = Invoke-Session $Session $in (1, 2, $size); $y = $r.Out['stems']; $ms += $r.Ms
     $w = [StemMix]::Window($size, $n, $fade, $start -eq 0, $start + $size -ge $count)
     [StemMix]::Weigh($weight, $start, $w)
-    for ($s = 0; $s -lt 6; $s++) { [StemMix]::Add($y, 2 * $s * $size, $size, $w, $stems[$s], $start) }
+    for ($s = 0; $s -lt 6; $s++) { [StemMix]::Add($y, 2 * $s * $size, $size, $w, $Stems[$s], $start) }
     $chunks++
     Write-Progress 'Separating' "chunk $chunks of $all, $([int]$r.Ms) ms" -PercentComplete (100 * $chunks / $all)
 }
 Write-Progress 'Separating' -Completed
 $dir = & $full $OutDir; $null = [IO.Directory]::CreateDirectory($dir)
 for ($s = 0; $s -lt 6; $s++) {
-    [StemMix]::Finish($stems[$s], $weight, $mean, $dev)
-    [SongFile]::WriteWav((Join-Path $dir "$($names[$s]).wav"), $stems[$s])
+    [StemMix]::Finish($Stems[$s], $weight, $mean, $dev)
+    [SongFile]::WriteWav((Join-Path $dir "$($names[$s]).wav"), $Stems[$s])
 }
 "Six stems are in $dir"
 "{0:n0} s of music in {1} chunks: {2:n1} s in the model, {3:n1} times real time" -f ($count / 44100), $chunks, ($ms / 1000), ($count / 44.1 / $ms)

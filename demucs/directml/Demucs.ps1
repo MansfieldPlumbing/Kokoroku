@@ -29,7 +29,8 @@ Joins only the steps named, feeds them the right inputs, and compares what comes
 How many times -TestSteps runs the joined steps, one straight after another, before comparing every run bit for bit. Default 2; try 20 to see
 whether the card itself can be trusted. A healthy card gives the same bits every time. Also sets how long -FindFault checks first (default 20).
 .PARAMETER UseSplit
-Halves tensors with DirectML's own SPLIT in place of two slices. It is known to give wrong answers and is here to be tested. Works with -SelfTest, -TestSteps and -Song.
+Halves tensors with DirectML's own SPLIT in place of two slices. DirectML 1.13 and later gives wrong answers
+then, on every card tried, so it is here only to be tested. Works with -SelfTest, -TestSteps and -Song.
 .PARAMETER FindFault
 Checks first that the card repeats itself, and stops if it doesn't. Then it
 joins the steps named, finds the first operator whose result goes wrong, then makes the graph as small as it can while it still goes wrong,
@@ -482,7 +483,7 @@ class D3D12Context {
     hidden [IntPtr] $IidInitializer
     hidden [IntPtr] $IidBindingTable
 
-    D3D12Context([int] $adapterIndex) {
+    D3D12Context([int] $AdapterIndex) {
         $this.Binder = [NativeBinder]::new()
         $this.Arena = [NativeArena]::new()
         $this.IidResource = $this.Arena.Guid('696442be-a72e-4059-bc79-5b5c98040fad')
@@ -491,7 +492,7 @@ class D3D12Context {
         $this.IidCompiled = $this.Arena.Guid('6b15e56a-bf5c-4902-92d8-da3a650afea4')
         $this.IidInitializer = $this.Arena.Guid('427c1113-435c-469c-8676-4d5dd072f813')
         $this.IidBindingTable = $this.Arena.Guid('29c687dc-de74-4e3b-ab00-1168f2fc3cfc')
-        $this.InitDevice($adapterIndex)
+        $this.InitDevice($AdapterIndex)
     }
 
     [void] InitDevice([int] $requestedAdapter) {
@@ -998,8 +999,8 @@ class CompiledDmlGraph {
     [IntPtr[]] $InputBuffers
     [IntPtr[]] $OutputBuffers
 
-    CompiledDmlGraph([D3D12Context] $ctx) {
-        $this.Ctx = $ctx
+    CompiledDmlGraph([D3D12Context] $context) {
+        $this.Ctx = $context
     }
 
     [void] Run([System.Collections.Generic.Dictionary[string, byte[]]] $dynamicInputs) {
@@ -1075,8 +1076,8 @@ class DmlGraph {
     [bool] $Alone = $false          # compiles the only operator by itself, for Test-Demucs.ps1
     [uint] $ExecutionFlags = 0      # 1 lets DirectML drop to 16 bit, which breaks Demucs. 2 turns the driver's own kernels off
 
-    DmlGraph([D3D12Context] $ctx) {
-        $this.Ctx = $ctx
+    DmlGraph([D3D12Context] $context) {
+        $this.Ctx = $context
     }
 
     static [ulong] ComputeBytes([uint] $dtype, [uint[]] $sizes, [uint[]] $strides) {
@@ -1187,20 +1188,20 @@ class DmlGraph {
         return $tr
     }
 
-    [DmlTensorRef[]] AddNode([uint] $opType, [IntPtr] $descPtr, [DmlTensorRef[]] $inputs, [DmlTensorSpec[]] $outputs) {
+    [DmlTensorRef[]] AddNode([uint] $opType, [IntPtr] $descPtr, [DmlTensorRef[]] $reads, [DmlTensorSpec[]] $specs) {
         $idx = $this.Nodes.Count
         $n = [DmlNodeDef]::new()
         $n.Index = $idx
         $n.OpType = $opType
         $n.Label = $this.Label
         $n.OpDescPtr = $descPtr
-        $n.Inputs = $inputs
-        $n.Outputs = $outputs
+        $n.Inputs = $reads
+        $n.Outputs = $specs
         $this.Nodes.Add($n)
-        $refs = [DmlTensorRef[]]::new($outputs.Length)
-        for ($i = 0; $i -lt $outputs.Length; $i++) {
+        $refs = [DmlTensorRef[]]::new($specs.Length)
+        for ($i = 0; $i -lt $specs.Length; $i++) {
             $r = [DmlTensorRef]::new()
-            $r.Spec = $outputs[$i]
+            $r.Spec = $specs[$i]
             $r.ProducerNodeIndex = $idx
             $r.ProducerOutputIndex = $i
             $refs[$i] = $r
@@ -1606,7 +1607,7 @@ class DmlGraph {
         return $graphDesc
     }
 
-    [CompiledDmlGraph] Compile([System.Collections.Generic.Dictionary[string, byte[]]] $weights) {
+    [CompiledDmlGraph] Compile([System.Collections.Generic.Dictionary[string, byte[]]] $Weights) {
         $arena = $this.Ctx.Arena
         $dml = $this.Ctx.DmlDevice1
         $ops = [IntPtr[]]::new($this.Nodes.Count)
@@ -1683,10 +1684,10 @@ class DmlGraph {
                 for ($i = 0; $i -lt $this.Inputs.Count; $i++) {
                     $inp = $this.Inputs[$i]
                     if ($inp.OwnedByDml) {
-                        if (-not $weights.ContainsKey($inp.WeightKey)) {
+                        if (-not $Weights.ContainsKey($inp.WeightKey)) {
                             throw "Missing weight tensor '$($inp.WeightKey)' for DirectML graph."
                         }
-                        $payload = $weights[$inp.WeightKey]
+                        $payload = $Weights[$inp.WeightKey]
                         if ([ulong]$payload.Length -ne $inp.Spec.Bytes) {
                             throw "Weight byte length mismatch for '$($inp.WeightKey)': expected $($inp.Spec.Bytes), got $($payload.Length)."
                         }
@@ -2021,7 +2022,7 @@ class OnnxGraph {
 class ProtoReader {
     [byte[]]$B; [int]$P; [int]$End
     [int]$Field; [int]$Wire; [long]$Num; [int]$Start; [int]$Len
-    ProtoReader([byte[]]$b, [int]$start, [int]$len) { $this.B = $b; $this.P = $start; $this.End = $start + $len }
+    ProtoReader([byte[]]$raw, [int]$from, [int]$size) { $this.B = $raw; $this.P = $from; $this.End = $from + $size }
     [long] Varint() {
         [ulong]$v = 0; $shift = 0
         while ($true) {
@@ -2099,8 +2100,8 @@ function Read-OnnxValue([ProtoReader]$r) {
     }
     return $v
 }
-function Read-OnnxGraph([ProtoReader]$r, [byte[]]$file) {
-    $g = [OnnxGraph]::new(); $g.File = $file
+function Read-OnnxGraph([ProtoReader]$r, [byte[]]$File) {
+    $g = [OnnxGraph]::new(); $g.File = $File
     while ($r.Next()) {
         switch ($r.Field) {
             1 {
@@ -2123,8 +2124,8 @@ function Read-OnnxGraph([ProtoReader]$r, [byte[]]$file) {
     }
     return $g
 }
-function Read-Onnx([string]$Path) {
-    $bytes = [IO.File]::ReadAllBytes($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+function Read-Onnx([string]$path) {
+    $bytes = [IO.File]::ReadAllBytes($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($path))
     $r = [ProtoReader]::new($bytes, 0, $bytes.Length)
     $g = $null; $opset = 0L; $ir = 0L; $producer = ''
     while ($r.Next()) {
@@ -2151,13 +2152,13 @@ function ConvertFrom-RawTensor([byte[]]$File, [long]$Offset, [long]$Length, [str
     }
     throw "tensor type $Type is not handled"
 }
-function ConvertTo-Transposed([float[]]$F, [int]$Rows, [int]$Cols) {
-    $o = [float[]]::new($F.Length)
-    for ($r = 0; $r -lt $Rows; $r++) { $p = $r * $Cols; for ($c = 0; $c -lt $Cols; $c++) { $o[$c * $Rows + $r] = $F[$p + $c] } }
+function ConvertTo-Transposed([float[]]$f, [int]$rows, [int]$Cols) {
+    $o = [float[]]::new($f.Length)
+    for ($r = 0; $r -lt $rows; $r++) { $p = $r * $Cols; for ($c = 0; $c -lt $Cols; $c++) { $o[$c * $rows + $r] = $f[$p + $c] } }
     return , $o
 }
-function Import-ExportedOnnxWeights([string]$Path) {
-    $g = Read-Onnx $Path
+function Import-ExportedOnnxWeights([string]$path) {
+    $g = Read-Onnx $path
     $used = @{}
     foreach ($n in $g.Nodes) { foreach ($i in $n.In) { if ($i.StartsWith('onnx::') -and $g.Tensors.Contains($i)) { $used[$i] = $n } } }
     $w = [ordered]@{}
@@ -2322,7 +2323,7 @@ class SongFile {
 class DemucsGraph : DmlGraph {
     [System.Collections.Generic.Dictionary[string, byte[]]] $Data      # every weight and table, by name
 
-    DemucsGraph([D3D12Context] $ctx, [System.Collections.Generic.Dictionary[string, byte[]]] $data) : base($ctx) { $this.Data = $data }
+    DemucsGraph([D3D12Context] $ctx, [System.Collections.Generic.Dictionary[string, byte[]]] $table) : base($ctx) { $this.Data = $table }
 
     static [uint[]] Packed([uint[]] $sizes) {
         $st = [uint[]]::new($sizes.Length); [uint]$run = 1
@@ -2451,9 +2452,10 @@ class DemucsGraph : DmlGraph {
         [NativeArena]::WP($d, 0, $this.AllocTensorDesc($flat.Spec)); [NativeArena]::WP($d, 8, $this.AllocTensorDesc($o))
         return $this.View($this.AddNode(48, $d, [DmlTensorRef[]]@($flat), [DmlTensorSpec[]]@($o))[0], $s)
     }
-    # Parts are cut out one by one. With DirectML's own SPLIT in a gate, whoever reads the second half gets the first: the same wrong numbers
-    # on every run on a steady V340L, and seen on a P2000 and Microsoft's software renderer. Why is not known. -UseSplit brings SPLIT back, to
-    # test it; Test-Demucs.ps1 -Split takes it apart.
+    # Parts are cut out one by one, because DirectML gets one thing wrong after a SPLIT: part1 x sigmoid(part2) comes out as
+    # part2 x sigmoid(part2). SPLIT itself is right, and so are the same parts added, joined or multiplied without the sigmoid. DirectML 1.8.2,
+    # 1.10.1 and 1.12.1 are right, 1.13.1 to 1.15.6 are wrong, on every card tried. It looks as if 1.13 takes x * sigmoid(y) for its new SWISH,
+    # x * sigmoid(x), when both come from one operator, without checking that they are the same result of it. Test-Demucs.ps1 -Split shows it.
     static [bool] $UseSplit = $false
     [DmlTensorRef[]] Split([DmlTensorRef] $x, [int] $count, [uint] $axis) {
         if ([DemucsGraph]::UseSplit) { return ([DmlGraph]$this).Split($x, $count, $axis) }
@@ -2669,14 +2671,14 @@ class DemucsModel {
     }
 
     # joins the wanted steps into one graph
-    static [DemucsGraph] Graph([D3D12Context] $ctx, [System.Collections.Generic.Dictionary[string, byte[]]] $data, [object[]] $steps, [string[]] $keep) {
+    static [DemucsGraph] Graph([D3D12Context] $ctx, [System.Collections.Generic.Dictionary[string, byte[]]] $data, [object[]] $steps, [string[]] $Keep) {
         $g = [DemucsGraph]::new($ctx, $data)
         $live = [System.Collections.Generic.Dictionary[string, DmlTensorRef]]::new([StringComparer]::Ordinal)
         foreach ($s in $steps) {
             foreach ($r in $s[1]) { if (-not $live.ContainsKey($r)) { $live[$r] = $g.Input($r, [DemucsModel]::SizeOf($r), 1) } }
             [DemucsModel]::Build($g, $s, $live)
         }
-        foreach ($k in $keep) { $g.Outputs.Add($live[$k]) }
+        foreach ($k in $Keep) { $g.Outputs.Add($live[$k]) }
         return $g
     }
 }
@@ -2695,37 +2697,37 @@ class DemucsChain {
     [IntPtr] $Temporary = [IntPtr]::Zero
 
     # steps in order; ends: names of the steps after which a graph ends
-    DemucsChain([D3D12Context] $ctx, [System.Collections.Generic.Dictionary[string, byte[]]] $data, [object[]] $steps, [string[]] $ends, [string[]] $keep, [uint] $flags) {
-        $this.Ctx = $ctx
+    DemucsChain([D3D12Context] $context, [System.Collections.Generic.Dictionary[string, byte[]]] $data, [object[]] $steps, [string[]] $ends, [string[]] $Keep, [uint] $flags) {
+        $this.Ctx = $context
         $groups = [System.Collections.Generic.List[object]]::new(); $now = [System.Collections.Generic.List[object]]::new()
         foreach ($s in $steps) { $now.Add($s); if ($s[0] -in $ends) { $groups.Add($now.ToArray()); $now.Clear() } }
         if ($now.Count) { $groups.Add($now.ToArray()) }
         $leaves = @($steps | ForEach-Object { $_[2] }); $reads = @($steps | ForEach-Object { $_[1] })
-        foreach ($k in $keep) { if ($k -cnotin $leaves) { throw "-Keep ${k}: these steps make $($leaves -join ', ')." } }
-        $this.Results = @($leaves | Where-Object { $_ -cnotin $reads -or $_ -cin $keep })
+        foreach ($k in $Keep) { if ($k -cnotin $leaves) { throw "-Keep ${k}: these steps make $($leaves -join ', ')." } }
+        $this.Results = @($leaves | Where-Object { $_ -cnotin $reads -or $_ -cin $Keep })
         [ulong]$most = 0
         for ($i = 0; $i -lt $groups.Count; $i++) {
             $mine = @($groups[$i] | ForEach-Object { $_[2] }); $later = @(for ($j = $i + 1; $j -lt $groups.Count; $j++) { $groups[$j] | ForEach-Object { $_[1] } })
             $leave = @($mine | Where-Object { $_ -cin $later -or $_ -cin $this.Results })
-            $g = [DemucsModel]::Graph($ctx, $data, $groups[$i], $leave); $g.ExecutionFlags = $flags
+            $g = [DemucsModel]::Graph($context, $data, $groups[$i], $leave); $g.ExecutionFlags = $flags
             $c = $g.Compile($data); $this.Parts.Add($c); $this.Operators.Add($g.Nodes.Count); $this.Working.Add($c.TemporaryBytes)
             $this.Names.Add($(if ($groups[$i].Count -eq 1) { $groups[$i][0][0] } else { "$($groups[$i][0][0]) to $($groups[$i][-1][0])" }))
             for ($n = 0; $n -lt $c.Inputs.Length; $n++) {
                 $name = $c.Inputs[$n].Name
                 if ($c.Inputs[$n].OwnedByDml) { continue }
-                if ($this.At.ContainsKey($name)) { $null = $ctx.Binder.ReleaseCom($c.InputBuffers[$n]); $c.InputBuffers[$n] = $this.At[$name] } else { $this.At[$name] = $c.InputBuffers[$n] }
+                if ($this.At.ContainsKey($name)) { $null = $context.Binder.ReleaseCom($c.InputBuffers[$n]); $c.InputBuffers[$n] = $this.At[$name] } else { $this.At[$name] = $c.InputBuffers[$n] }
             }
             for ($n = 0; $n -lt $leave.Count; $n++) { $this.At[$leave[$n]] = $c.OutputBuffers[$n]; $this.Made[$leave[$n]] = @($i, $n) }
-            if ($c.TemporaryBuffer -ne [IntPtr]::Zero) { $null = $ctx.Binder.ReleaseCom($c.TemporaryBuffer); $c.TemporaryBuffer = [IntPtr]::Zero; $most = [Math]::Max($most, $c.TemporaryBytes) }
+            if ($c.TemporaryBuffer -ne [IntPtr]::Zero) { $null = $context.Binder.ReleaseCom($c.TemporaryBuffer); $c.TemporaryBuffer = [IntPtr]::Zero; $most = [Math]::Max($most, $c.TemporaryBytes) }
         }
         if ($most -gt 0) {
-            $this.Temporary = $ctx.CreateDefaultVramBuffer($most)
+            $this.Temporary = $context.CreateDefaultVramBuffer($most)
             foreach ($c in $this.Parts) {
                 if ($c.TemporaryBytes -eq 0) { continue }
-                $b = $ctx.Arena.Alloc(24); [NativeArena]::WP($b, 0, $this.Temporary); [NativeArena]::W64($b, 8, 0); [NativeArena]::W64($b, 16, $most)
-                $d = $ctx.Arena.Alloc(16); [NativeArena]::W32($d, 0, 1); [NativeArena]::WP($d, 8, $b)
-                if ($ctx.Binder.IsCompiled) { [NativeInterop]::Call_V_PP([NativeBinder]::VtableSlot($c.BindingTable, 10), $c.BindingTable, $d) }
-                else { $null = $ctx.Binder.CallCom($c.BindingTable, 10, [void], [Type[]]@([IntPtr]), [object[]]@($d)) }
+                $b = $context.Arena.Alloc(24); [NativeArena]::WP($b, 0, $this.Temporary); [NativeArena]::W64($b, 8, 0); [NativeArena]::W64($b, 16, $most)
+                $d = $context.Arena.Alloc(16); [NativeArena]::W32($d, 0, 1); [NativeArena]::WP($d, 8, $b)
+                if ($context.Binder.IsCompiled) { [NativeInterop]::Call_V_PP([NativeBinder]::VtableSlot($c.BindingTable, 10), $c.BindingTable, $d) }
+                else { $null = $context.Binder.CallCom($c.BindingTable, 10, [void], [Type[]]@([IntPtr]), [object[]]@($d)) }
             }
         }
     }
@@ -2752,10 +2754,10 @@ class DemucsChain {
 # 7. Weights and tables, as bytes ready for the card
 # ==============================================================================
 
-function Import-DemucsWeights([string] $Path) {
+function Import-DemucsWeights([string] $path) {
     $out = @{}
-    if ($Path.EndsWith('.onnx')) { $w = Import-ExportedOnnxWeights $Path; foreach ($k in $w.Keys) { $out[$k] = $w[$k].Data }; return $out }
-    $f = [SafeTensorFile]::new($Path)
+    if ($path.EndsWith('.onnx')) { $w = Import-ExportedOnnxWeights $path; foreach ($k in $w.Keys) { $out[$k] = $w[$k].Data }; return $out }
+    $f = [SafeTensorFile]::new($path)
     try {
         foreach ($k in $f.Tensors.Keys) {
             $t = $f.Tensors[$k]
@@ -2849,7 +2851,7 @@ function Get-OperatorTests {
         , $y
     }
     $tests = [System.Collections.Generic.List[object]]::new()
-    $add = { param($name, $sizes, $x, $weights, $want, $make) $tests.Add([pscustomobject]@{ Name = $name; Sizes = [uint[]]$sizes; X = $x; Weights = $weights; Want = $want; Make = $make }) }
+    $add = { param($name, $sizes, $x, $Weights, $want, $make) $tests.Add([pscustomobject]@{ Name = $name; Sizes = [uint[]]$sizes; X = $x; Weights = $Weights; Want = $want; Make = $make }) }
 
     $x = & $new 24; $w = & $new (4 * 3 * 3); $b = & $new 4
     & $add 'convolution, dilated' @(1, 3, 1, 8) $x @{ 'c.weight' = $w; 'c.bias' = $b } (& $conv $x $w $b 3 4 8 3 1 2 2 2 $false) { param($g, $t) $g.Convolve($t, 'c', 4, @(1, 3), @(1, 1), @(1, 2), @(0, 2, 0, 2), $false) }
@@ -3097,8 +3099,8 @@ function New-PartGraph($g, [int] $out, [System.Collections.Generic.HashSet[int]]
     return [pscustomobject]@{ Graph = $s; Nodes = [int[]]@($need); Inputs = [string[]]@($s.Inputs | Where-Object { -not $_.OwnedByDml } | ForEach-Object Name) }
 }
 # runs such a part twice and stops everything if the two answers differ; $value gives the bytes of an input by name
-function Invoke-Part($part, $weights, [scriptblock] $value) {
-    $c = $part.Graph.Compile($weights)
+function Invoke-Part($part, $Weights, [scriptblock] $value) {
+    $c = $part.Graph.Compile($Weights)
     try {
         $in = @{}; foreach ($k in $part.Inputs) { $in[$k] = & $value $k }
         $c.Run((New-Inputs $in)); $b = $c.ReadOutput(0); $c.Run($null)
@@ -3319,11 +3321,11 @@ function New-Inputs([hashtable] $x) {
     foreach ($k in $x.Keys) { $d[$k] = $x[$k] }
     return $d
 }
-function Get-StemsOneByOne($Ctx, $Data, [byte[]] $Mix, [scriptblock] $Each) {
-    $have = @{ mix = $Mix }
+function Get-StemsOneByOne($ctx, $data, [byte[]] $mix, [scriptblock] $Each) {
+    $have = @{ mix = $mix }
     foreach ($s in [DemucsModel]::Steps()) {
-        $g = [DemucsModel]::Graph($Ctx, $Data, @(, $s), $s[2]); $g.ExecutionFlags = $script:Flags
-        $c = $g.Compile($Data)
+        $g = [DemucsModel]::Graph($ctx, $data, @(, $s), $s[2]); $g.ExecutionFlags = $script:Flags
+        $c = $g.Compile($data)
         try {
             $in = @{}; foreach ($r in $s[1]) { $in[$r] = $have[$r] }
             $sw = [Diagnostics.Stopwatch]::StartNew()
@@ -3336,16 +3338,16 @@ function Get-StemsOneByOne($Ctx, $Data, [byte[]] $Mix, [scriptblock] $Each) {
     return , $have['stems']
 }
 
-function Split-Song($Ctx, $Data, [string] $Path, [string] $Dir) {
+function Split-Song($ctx, $data, [string] $path, [string] $dir) {
     $names = 'drums', 'bass', 'other', 'vocals', 'guitar', 'piano'
     'Reading the song'
-    $x = [SongFile]::Read($Path); $count = [int]($x.Length / 2)
+    $x = [SongFile]::Read($path); $count = [int]($x.Length / 2)
     $mean, $dev = [DemucsLoops]::Loudness($x)
     $size = [DemucsModel]::Length; $fade = 85995; $hop = $size - $fade
     $stems = @(foreach ($n in $names) { , [float[]]::new($x.Length) }); $weight = [float[]]::new($count)
     $ends = Get-Ends 'none'; $sw = [Diagnostics.Stopwatch]::StartNew()
     'Preparing the model on the card'
-    $c = [DemucsChain]::new($Ctx, $Data, [DemucsModel]::BranchSteps(), $ends, (Get-Kept), $script:Flags)
+    $c = [DemucsChain]::new($ctx, $data, [DemucsModel]::BranchSteps(), $ends, (Get-Kept), $script:Flags)
     "Ready in {0:n1} s, as {1} graph{2}" -f $sw.Elapsed.TotalSeconds, $c.Parts.Count, $(if ($c.Parts.Count -gt 1) { 's' } else { '' })
     try {
         $in = [float[]]::new(2 * $size); $chunks = 0; $all = [Math]::Ceiling($count / $hop); $sw.Restart()
@@ -3363,12 +3365,12 @@ function Split-Song($Ctx, $Data, [string] $Path, [string] $Dir) {
     } finally { $c.Dispose() }
     Write-Progress 'Separating' -Completed
     $took = $sw.Elapsed.TotalSeconds
-    $null = [IO.Directory]::CreateDirectory($Dir)
+    $null = [IO.Directory]::CreateDirectory($dir)
     for ($s = 0; $s -lt 6; $s++) {
         [DemucsLoops]::Finish($stems[$s], $weight, $mean, $dev)
-        [SongFile]::WriteWav((Join-Path $Dir "$($names[$s]).wav"), $stems[$s])
+        [SongFile]::WriteWav((Join-Path $dir "$($names[$s]).wav"), $stems[$s])
     }
-    "Six stems are in $Dir"
+    "Six stems are in $dir"
     "{0:n0} s of music in {1:n1} s, {2:n1} times real time" -f ($count / 44100), $took, ($count / 44100 / $took)
 }
 
