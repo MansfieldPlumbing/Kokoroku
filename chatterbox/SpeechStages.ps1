@@ -16,22 +16,22 @@ class ChatterboxMatrix {
     [float[]] $Bias
 
     # From outputs by inputs by taps, or, Turned, from inputs by outputs. The taps' inputs follow each other, first tap first.
-    static [ChatterboxMatrix] Create([float[]] $weight, [float[]] $bias, [int] $outputs, [int] $taps, [bool] $turned) {
+    static [ChatterboxMatrix] Create([float[]] $weight, [float[]] $offsets, [int] $made, [int] $taps, [bool] $turned) {
         [ChatterboxMatrix] $m = [ChatterboxMatrix]::new()
-        $m.Outputs = $outputs
-        $m.Inputs = [int]($weight.Length / $outputs)
-        [int] $count = ($outputs + 31) -shr 5
+        $m.Outputs = $made
+        $m.Inputs = [int]($weight.Length / $made)
+        [int] $count = ($made + 31) -shr 5
         $m.Wide = 32 * $count
         $m.Panels = [float[]]::new($m.Wide * $m.Inputs)
         $m.Bias = [float[]]::new($m.Wide)
-        if ($bias.Length -gt 0) { [Array]::Copy($bias, 0, $m.Bias, 0, $outputs) }
+        if ($offsets.Length -gt 0) { [Array]::Copy($offsets, 0, $m.Bias, 0, $made) }
         [int] $channels = [int]($m.Inputs / $taps)
-        for ([int] $o = 0; $o -lt $outputs; $o++) {
+        for ([int] $o = 0; $o -lt $made; $o++) {
             [int] $to = ($o -shr 5) * 32 * $m.Inputs + ($o -band 31)
             for ([int] $k = 0; $k -lt $taps; $k++) {
                 for ([int] $c = 0; $c -lt $channels; $c++) {
                     [int] $i = $k * $channels + $c
-                    if ($turned) { $m.Panels[$to + 32 * $i] = $weight[$i * $outputs + $o] } else { $m.Panels[$to + 32 * $i] = $weight[($o * $channels + $c) * $taps + $k] }
+                    if ($turned) { $m.Panels[$to + 32 * $i] = $weight[$i * $made + $o] } else { $m.Panels[$to + 32 * $i] = $weight[($o * $channels + $c) * $taps + $k] }
                 }
             }
         }
@@ -41,9 +41,9 @@ class ChatterboxMatrix {
 
 class ChatterboxMath {
     # Six rows, or one, by a panel of 32 outputs.
-    static [void] Six([float[]] $x, [int] $at, [int] $step, [float[]] $w, [int] $from, [int] $columns, [float[]] $bias, [int] $first, [float[]] $y, [int] $to, [int] $wide) {
-        [System.Runtime.Intrinsics.Vector512[float]] $c = [System.Runtime.Intrinsics.Vector512]::Create($bias, $first)
-        [System.Runtime.Intrinsics.Vector512[float]] $d = [System.Runtime.Intrinsics.Vector512]::Create($bias, $first + 16)
+    static [void] Six([float[]] $x, [int] $at, [int] $step, [float[]] $w, [int] $from, [int] $columns, [float[]] $offsets, [int] $first, [float[]] $y, [int] $to, [int] $wide) {
+        [System.Runtime.Intrinsics.Vector512[float]] $c = [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first)
+        [System.Runtime.Intrinsics.Vector512[float]] $d = [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first + 16)
         [System.Runtime.Intrinsics.Vector512[float]] $a0 = [System.Runtime.Intrinsics.Vector512[float]]::Zero
         [System.Runtime.Intrinsics.Vector512[float]] $b0 = [System.Runtime.Intrinsics.Vector512[float]]::Zero
         [System.Runtime.Intrinsics.Vector512[float]] $a1 = [System.Runtime.Intrinsics.Vector512[float]]::Zero
@@ -91,9 +91,9 @@ class ChatterboxMath {
         [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($a5, $c), $y, $to + 5 * $wide)
         [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($b5, $d), $y, $to + 5 * $wide + 16)
     }
-    static [void] Single([float[]] $x, [int] $at, [int] $step, [float[]] $w, [int] $from, [int] $columns, [float[]] $bias, [int] $first, [float[]] $y, [int] $to, [int] $wide) {
-        [System.Runtime.Intrinsics.Vector512[float]] $c = [System.Runtime.Intrinsics.Vector512]::Create($bias, $first)
-        [System.Runtime.Intrinsics.Vector512[float]] $d = [System.Runtime.Intrinsics.Vector512]::Create($bias, $first + 16)
+    static [void] Single([float[]] $x, [int] $at, [int] $step, [float[]] $w, [int] $from, [int] $columns, [float[]] $offsets, [int] $first, [float[]] $y, [int] $to, [int] $wide) {
+        [System.Runtime.Intrinsics.Vector512[float]] $c = [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first)
+        [System.Runtime.Intrinsics.Vector512[float]] $d = [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first + 16)
         [System.Runtime.Intrinsics.Vector512[float]] $a0 = [System.Runtime.Intrinsics.Vector512[float]]::Zero
         [System.Runtime.Intrinsics.Vector512[float]] $b0 = [System.Runtime.Intrinsics.Vector512[float]]::Zero
         for ([int] $i = 0; $i -lt $columns; $i++) {
@@ -107,7 +107,7 @@ class ChatterboxMath {
         [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($b0, $d), $y, $to + 0 * $wide + 16)
     }
     # One row by four panels: what each new token costs.
-    static [void] Four([float[]] $x, [int] $at, [float[]] $w, [int] $from, [int] $size, [int] $columns, [float[]] $bias, [int] $first, [float[]] $y, [int] $to) {
+    static [void] Four([float[]] $x, [int] $at, [float[]] $w, [int] $from, [int] $size, [int] $columns, [float[]] $offsets, [int] $first, [float[]] $y, [int] $to) {
         [System.Runtime.Intrinsics.Vector512[float]] $a0 = [System.Runtime.Intrinsics.Vector512[float]]::Zero
         [System.Runtime.Intrinsics.Vector512[float]] $b0 = [System.Runtime.Intrinsics.Vector512[float]]::Zero
         [System.Runtime.Intrinsics.Vector512[float]] $a1 = [System.Runtime.Intrinsics.Vector512[float]]::Zero
@@ -128,14 +128,14 @@ class ChatterboxMath {
             $a3 = [System.Runtime.Intrinsics.Vector512]::FusedMultiplyAdd($u, [System.Runtime.Intrinsics.Vector512]::Create($w, $j + 3 * $size + 0), $a3)
             $b3 = [System.Runtime.Intrinsics.Vector512]::FusedMultiplyAdd($u, [System.Runtime.Intrinsics.Vector512]::Create($w, $j + 3 * $size + 16), $b3)
         }
-        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($a0, [System.Runtime.Intrinsics.Vector512]::Create($bias, $first + 0)), $y, $to + 0)
-        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($b0, [System.Runtime.Intrinsics.Vector512]::Create($bias, $first + 16)), $y, $to + 16)
-        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($a1, [System.Runtime.Intrinsics.Vector512]::Create($bias, $first + 32)), $y, $to + 32)
-        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($b1, [System.Runtime.Intrinsics.Vector512]::Create($bias, $first + 48)), $y, $to + 48)
-        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($a2, [System.Runtime.Intrinsics.Vector512]::Create($bias, $first + 64)), $y, $to + 64)
-        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($b2, [System.Runtime.Intrinsics.Vector512]::Create($bias, $first + 80)), $y, $to + 80)
-        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($a3, [System.Runtime.Intrinsics.Vector512]::Create($bias, $first + 96)), $y, $to + 96)
-        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($b3, [System.Runtime.Intrinsics.Vector512]::Create($bias, $first + 112)), $y, $to + 112)
+        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($a0, [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first + 0)), $y, $to + 0)
+        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($b0, [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first + 16)), $y, $to + 16)
+        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($a1, [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first + 32)), $y, $to + 32)
+        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($b1, [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first + 48)), $y, $to + 48)
+        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($a2, [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first + 64)), $y, $to + 64)
+        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($b2, [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first + 80)), $y, $to + 80)
+        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($a3, [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first + 96)), $y, $to + 96)
+        [System.Runtime.Intrinsics.Vector512]::CopyTo([System.Runtime.Intrinsics.Vector512]::Add($b3, [System.Runtime.Intrinsics.Vector512]::Create($offsets, $first + 112)), $y, $to + 112)
     }
 
     # Rows from $x, $step apart, by a matrix, to rows of $y that are $m.Wide apart. Panels $first up to $last only.
@@ -878,7 +878,7 @@ class ChatterboxWords {
 
     # From the list of joins, a pair with a space between on each line; lines that start with #version are skipped. Tokens follow from it as GPT-2 made
     # them: first the 256 bytes, those that print before the others, then each join that makes a new piece, then a sign for the end of a text, then the tags.
-    static [ChatterboxWords] Create([string[]] $pairs, [string[]] $tags) {
+    static [ChatterboxWords] Create([string[]] $pairs, [string[]] $signs) {
         [ChatterboxWords] $w = [ChatterboxWords]::new()
         $w.Pieces = [System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
         $w.Joins = [System.Collections.Generic.Dictionary[string,int]]::new([StringComparer]::Ordinal)
@@ -896,10 +896,10 @@ class ChatterboxWords {
             [string] $piece = $pairs[$i].Replace(' ', '')
             if (-not $w.Pieces.ContainsKey($piece)) { $w.Pieces.Add($piece, $w.Pieces.Count) }
         }
-        $w.Tags = $tags
-        $w.TagTokens = [int[]]::new($tags.Length)
-        [int[]] $sizes = [int[]]::new($tags.Length)
-        for ([int] $i = 0; $i -lt $tags.Length; $i++) { $w.TagTokens[$i] = $w.Pieces.Count + $i; $sizes[$i] = -$tags[$i].Length }
+        $w.Tags = $signs
+        $w.TagTokens = [int[]]::new($signs.Length)
+        [int[]] $sizes = [int[]]::new($signs.Length)
+        for ([int] $i = 0; $i -lt $signs.Length; $i++) { $w.TagTokens[$i] = $w.Pieces.Count + $i; $sizes[$i] = -$signs[$i].Length }
         [Array]::Sort($sizes.Clone(), $w.TagTokens)
         [Array]::Sort($sizes, $w.Tags)
         return $w

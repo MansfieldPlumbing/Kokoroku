@@ -22,7 +22,7 @@ function Import-ChatterboxStages([string] $Root) {
     if (![IO.File]::Exists("$folder/SpeechStages.dll")) {
         # In a folder of its own first, so that a build that stops halfway leaves nothing half made behind.
         $making = "$folder.$PID"; $null = [IO.Directory]::CreateDirectory($making)
-        foreach ($round in @('HandleTable', 'Sha256', 'Json'), @('ScriptType', 'ByteSource'), @('Tensor'), @('Safetensors')) {
+        foreach ($round in @('HandleTable', 'Sha256'), @('ScriptType', 'ByteSource'), @('Json', 'Tensor'), @('Safetensors')) {
             $jobs = foreach ($name in $round) { Start-Process $pwsh -PassThru -NoNewWindow -RedirectStandardOutput "$making/$name.log" -RedirectStandardError "$making/$name.err" -ArgumentList '-NoProfile', '-File', "`"$($psc.Path)`"", '-Mode', 'BuildFaculty', '-Faculty', $name, '-RuntimeDirectory', "`"$making`"" }
             foreach ($job in $jobs) { $null = $job.Handle; $job.WaitForExit() }
             foreach ($name in $round) { if (![IO.File]::Exists("$making/$name.dll")) { throw "PSC could not build ${name}: $(Get-Content -Raw "$making/$name.err")" } }
@@ -38,8 +38,8 @@ function Import-ChatterboxStages([string] $Root) {
 function Read-ChatterboxNumbers($File, [string] $Name) { $tensor = $File.Find($Name); if (!$tensor) { throw "The weights have no $Name." }; , [float[]] $tensor.Floats(0, $tensor.Count()) }
 function Read-ChatterboxMatrix($File, [string] $Name, [switch] $Turned) {
     $weight = Read-ChatterboxNumbers $File "$Name.weight"; $bias = if ($File.Find("$Name.bias")) { Read-ChatterboxNumbers $File "$Name.bias" } else { , [float[]]::new(0) }
-    $shape = $File.Find("$Name.weight").Dimensions; $taps = if ($shape.Count -eq 3) { $shape[2] } else { 1 }
-    [ChatterboxMatrix]::Create($weight, $bias, [int] $shape[$Turned ? 1 : 0], [int] $taps, [bool] $Turned)
+    $sizes = $File.Find("$Name.weight").Dimensions; $taps = if ($sizes.Count -eq 3) { $sizes[2] } else { 1 }
+    [ChatterboxMatrix]::Create($weight, $bias, [int] $sizes[$Turned ? 1 : 0], [int] $taps, [bool] $Turned)
 }
 function Read-ChatterboxNorm($File, [string] $Name) { , [float[]]((Read-ChatterboxNumbers $File "$Name.weight") + (Read-ChatterboxNumbers $File "$Name.bias")) }
 
@@ -110,4 +110,62 @@ function Invoke-ChatterboxMel($Stage, $Voice, [int[]] $Tokens, [int] $Seed = 17,
     $Stage.Tokens = [int[]](@($Tokens.Where({ $_ -lt 6561 })) + 4299, 4299, 4299); $count = 160 * ($Stage.PromptTokens.Length + $Stage.Tokens.Length)
     if (!$Noise) { $random = [Random]::new($Seed); $Noise = [float[]]::new($count); for ($i = 0; $i -lt $count; $i++) { $Noise[$i] = [Math]::Sqrt(-2 * [Math]::Log(1 - $random.NextDouble())) * [Math]::Cos(2 * [Math]::PI * $random.NextDouble()) } }
     $Stage.Noise = $Noise; Start-ChatterboxThreads $Stage Mel; , $Stage.Mel
+}
+
+# Whole numbers, kept as I32 or I64.
+function Read-ChatterboxWhole($File, [string] $Name) {
+    $tensor = $File.Find($Name); if (!$tensor) { throw "The weights have no $Name." }; $count = [int]$tensor.Count(); [byte[]] $bytes = $tensor.Bytes(0, $tensor.Length)
+    if ($bytes.Length -eq 8 * $count) { $wide = [long[]]::new($count); [Buffer]::BlockCopy($bytes, 0, $wide, 0, $bytes.Length); return , [int[]]$wide }
+    if ($bytes.Length -ne 4 * $count) { throw "$Name holds neither I32 nor I64." }
+    $whole = [int[]]::new($count); [Buffer]::BlockCopy($bytes, 0, $whole, 0, $bytes.Length); , $whole
+}
+
+# A voice: Chatterbox's own conds.pt, or a safetensors file with the same five tensors. Invoke-ChatterboxSpeech.ps1 lists them.
+function Read-ChatterboxVoice([string] $Root, [string] $Path) {
+    Import-ChatterboxStages $Root; $Path = (Resolve-Path -LiteralPath $Path).Path; $names = 't3.speaker_emb', 't3.cond_prompt_speech_tokens', 'gen.prompt_token', 'gen.prompt_feat', 'gen.embedding'; $all = @{}
+    if ([IO.Path]::GetExtension($Path) -eq '.safetensors') {
+        $file = ([type] 'Safetensors')::Open($Path); try { foreach ($name in $names) { $all[$name] = if ($name.Contains('token')) { Read-ChatterboxWhole $file $name } else { Read-ChatterboxNumbers $file $name } } } finally { $file.Close() }
+    }
+    else {
+        $torch = & ([scriptblock]::Create([IO.File]::ReadAllText("$Root/src/runspace/Torch.Checkpoint.psm1"))); $file = & $torch.Read $Path
+        foreach ($name in $names) {
+            $tensor = $file.Tensors[$name]; if (!$tensor) { throw "The voice has no $name." }; $bytes = & $torch.Bytes $file $name
+            $all[$name] = switch -CaseSensitive ($tensor.DType) {
+                'float32' { $v = [float[]]::new($bytes.Length / 4); [Buffer]::BlockCopy($bytes, 0, $v, 0, $bytes.Length); , $v }
+                'int64' { $v = [long[]]::new($bytes.Length / 8); [Buffer]::BlockCopy($bytes, 0, $v, 0, $bytes.Length); , [float[]]$v }
+                default { throw "$name holds $($tensor.DType), which this does not read." }
+            }
+            # Torch may keep a turned tensor as it was before turning; its strides say how to walk it. conds.pt has the mel that way.
+            [long[]] $sizes = $tensor.Shape; [long[]] $steps = $tensor.Stride; $next = 1; $plain = $true
+            for ($d = $sizes.Length - 1; $d -ge 0; $d--) { if ($sizes[$d] -gt 1 -and $steps[$d] -ne $next) { $plain = $false }; $next *= $sizes[$d] }
+            if (!$plain) {
+                if ($sizes.Length -ne 3 -or $sizes[0] -ne 1) { throw "$name is turned in a way this does not read." }
+                $from = $all[$name]; $to = [float[]]::new($from.Length); $at = 0
+                for ($r = 0; $r -lt $sizes[1]; $r++) { for ($c = 0; $c -lt $sizes[2]; $c++) { $to[$at++] = $from[$r * $steps[1] + $c * $steps[2]] } }
+                $all[$name] = $to
+            }
+        }
+    }
+    $voice = @{ Speaker = $all['t3.speaker_emb']; Prompt = [int[]]$all['t3.cond_prompt_speech_tokens']; PromptTokens = [int[]]$all['gen.prompt_token']; PromptMel = $all['gen.prompt_feat']; Print = $all['gen.embedding'] }
+    if ($voice.Speaker.Length -ne 256 -or $voice.Print.Length -ne 192 -or $voice.PromptMel.Length -ne 160 * $voice.PromptTokens.Length) { throw "This is not a voice: $($voice.Speaker.Length) and $($voice.Print.Length) numbers for the speaker, $($voice.PromptMel.Length / 80) frames for $($voice.PromptTokens.Length) tokens." }
+    foreach ($token in $voice.Prompt + $voice.PromptTokens) { if ($token -lt 0 -or $token -gt 6560) { throw "The voice has a speech token of $token." } }
+    $voice
+}
+
+# Text in parts of whole sentences, up to so many letters each: the text model says at most 40 seconds at once. A longer sentence is parted at a comma or a space.
+function Split-ChatterboxText([string] $Text, [int] $Letters = 300) {
+    $parts = [Collections.Generic.List[string]]::new(); $rest = $Text.Trim()
+    while ($rest.Length -gt $Letters) {
+        $cut = $rest.LastIndexOfAny([char[]]".!?`n", $Letters - 1); while ($cut -gt 0 -and $cut + 1 -lt $rest.Length -and ![char]::IsWhiteSpace($rest[$cut + 1]) -and $rest[$cut] -ne "`n") { $cut = $rest.LastIndexOfAny([char[]]".!?`n", $cut - 1) }
+        if ($cut -le 0) { $cut = $rest.LastIndexOfAny([char[]]',;:', $Letters - 1) }; if ($cut -le 0) { $cut = $rest.LastIndexOf(' ', $Letters - 1) }; if ($cut -le 0) { $cut = $Letters - 1 }
+        $parts.Add($rest.Substring(0, $cut + 1).Trim()); $rest = $rest.Substring($cut + 1).Trim()
+    }
+    if ($rest) { $parts.Add($rest) }; $parts.Where({ $_ })
+}
+
+# The mel stage gives one frame after another; the vocoder takes one band after another.
+function ConvertTo-ChatterboxBands([float[]] $Mel) {
+    $frames = [int]($Mel.Length / 80); $turned = [float[]]::new($Mel.Length)
+    for ($frame = 0; $frame -lt $frames; $frame++) { for ($band = 0; $band -lt 80; $band++) { $turned[$band * $frames + $frame] = $Mel[$frame * 80 + $band] } }
+    , $turned
 }
