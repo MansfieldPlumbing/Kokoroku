@@ -22,7 +22,7 @@ function Import-ChatterboxStages([string] $Root) {
     if (![IO.File]::Exists("$folder/SpeechStages.dll")) {
         # In a folder of its own first, so that a build that stops halfway leaves nothing half made behind.
         $making = "$folder.$PID"; $null = [IO.Directory]::CreateDirectory($making)
-        foreach ($round in @('HandleTable', 'Sha256', 'Json'), @('ScriptType', 'ByteSource'), @('Tensor'), @('Safetensors')) {
+        foreach ($round in @('HandleTable', 'Sha256'), @('ScriptType', 'ByteSource'), @('Tensor', 'Json'), @('Safetensors')) {
             $jobs = foreach ($name in $round) { Start-Process $pwsh -PassThru -NoNewWindow -RedirectStandardOutput "$making/$name.log" -RedirectStandardError "$making/$name.err" -ArgumentList '-NoProfile', '-File', "`"$($psc.Path)`"", '-Mode', 'BuildFaculty', '-Faculty', $name, '-RuntimeDirectory', "`"$making`"" }
             foreach ($job in $jobs) { $null = $job.Handle; $job.WaitForExit() }
             foreach ($name in $round) { if (![IO.File]::Exists("$making/$name.dll")) { throw "PSC could not build ${name}: $(Get-Content -Raw "$making/$name.err")" } }
