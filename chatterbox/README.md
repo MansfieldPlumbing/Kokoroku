@@ -60,38 +60,55 @@ The makers' own model files, and the steps of an ONNX program that sends the sta
 
 The mel stage also works through the voice's own 10 seconds, each time, before the new speech. That is a fixed cost.
 
-`Test-ChatterboxSpeech.ps1 -Reference <folder>` compares both with numbers from Chatterbox's own Python. **So far only with stand-in weights of the real shapes:**
+`Test-ChatterboxSpeech.ps1 -Reference <folder>` compares both with numbers from Chatterbox's own Python, with Turbo's real weights:
 
 | | Match |
 |---|---:|
-| Text model, scores at 41 steps, one token at a time | 114 dB |
-| Text model, chances after temperature, top-k, top-p and the penalty for repeats | 116 dB |
-| Mel | 118 dB |
-| Text to tokens, 1,504 odd texts, with a small list of joins in place of the real one | all the same |
+| Text model, scores at 119 steps, one token at a time | 122 dB |
+| Text model, chances after temperature, top-k, top-p and the penalty for repeats | 103 dB |
+| Mel | 130 dB |
+| Text to tokens, 1,504 odd texts | all the same |
+
+## Say something
+
+```powershell
+./chatterbox/Invoke-ChatterboxSpeech.ps1 -Weights ../chatterbox-turbo -Voice ../chatterbox-turbo/conds.pt -Text 'Hello there.' -Out ../hello.wav
+```
+
+`-Weights` is a folder with `t3_turbo_v1.safetensors`, `s3gen_meanflow.safetensors` and `merges.txt` from Chatterbox Turbo. On four 2.6 GHz cores, 7 seconds of speech take about 21: 12 for the text model, 7 for the mel, 3 for the sound.
+
+## The voice file
+
+`-Voice` is Chatterbox's own `conds.pt`, or a safetensors file with these five tensors. Rows are stored one after another.
+
+| Tensor | Shape | Type | What it is |
+|---|---|---|---|
+| `t3.speaker_emb` | 1, 256 | F32 | The voice encoder's print of the whole recording, of length 1 |
+| `t3.cond_prompt_speech_tokens` | 1, up to 375 | I64 or I32 | Speech tokens of the first 15 seconds, 25 a second, each 0 to 6560 |
+| `gen.prompt_token` | 1, T up to 250 | I64 or I32 | Speech tokens of the first 10 seconds |
+| `gen.prompt_feat` | 1, 2T, 80 | F32 | The mel of the same 10 seconds at 24 kHz: natural logarithm, 50 frames a second, one frame of 80 bands after another |
+| `gen.embedding` | 1, 192 | F32 | The mel stage's speaker print |
+
+Chatterbox first brings the recording to a loudness of -27 LUFS. In `conds.pt` itself the mel is kept band after band and its strides say so; the reader follows them. A voice file has no strides, so its mel must be written frame after frame.
 
 ## A voice from a recording
 
-`Chatterbox.Voice.ps1` makes the voice that both stages take, from any clean recording of one speaker that is longer than 5 seconds: `VoiceStages.ps1` holds the arithmetic. Nothing in it is tuned to a voice. The recording is a wave file of any sample rate, one channel or more.
+`Chatterbox.Voice.ps1` makes the voice that both stages take, from any recording of one speaker that is longer than 5 seconds: `VoiceStages.ps1` holds the arithmetic. Nothing in it is tuned to a voice. The recording is a wave file of any sample rate, one channel or more.
 
 ```powershell
-. ./chatterbox/Chatterbox.Voice.ps1
-$maker = Open-ChatterboxVoiceMaker $PWD ../ve.safetensors ../s3gen_meanflow.safetensors
-Save-ChatterboxVoice (New-ChatterboxVoice $maker ../recording.wav) ../somebody.pt
-
-$voice = Read-ChatterboxVoice ../somebody.pt    # Chatterbox's own conds.pt opens the same way
-$said = Invoke-ChatterboxTokens $tokens $voice $text
-$mel = Invoke-ChatterboxMel $stage $voice $said
+./chatterbox/Chatterbox.Voice.ps1 -Weights ../chatterbox-turbo -Recording ../recording.wav -Out ../somebody.safetensors
+./chatterbox/Invoke-ChatterboxSpeech.ps1 -Weights ../chatterbox-turbo -Voice ../somebody.safetensors -Text 'Hello there.' -Out ../hello.wav
 ```
 
-The file has the fields, order, shapes and types of Chatterbox's `conds.pt`, and Chatterbox's own code loads it.
+`-Weights` needs Turbo's `ve.safetensors` here too. The file is the one under "The voice file" above.
 
 | Field | Made from | By |
 |---|---|---|
-| `speaker_emb`, 256 numbers | the whole recording | three LSTM layers over pieces of 1.6 s |
-| `cond_prompt_speech_tokens`, up to 375 | the first 15 s | the speech tokenizer: 6 layers of 1,280 channels |
-| `prompt_token`, up to 250 | the first 10 s | the same, but after another change of sample rate, as in Chatterbox |
-| `prompt_feat`, two frames a token | the first 10 s | the mel itself |
-| `embedding`, 192 numbers | the first 10 s | 13 convolutions over time and pitch, then 52 layers |
+| `t3.speaker_emb`, 256 numbers | the whole recording | three LSTM layers over pieces of 1.6 s |
+| `t3.cond_prompt_speech_tokens`, up to 375 | the first 15 s | the speech tokenizer: 6 layers of 1,280 channels |
+| `gen.prompt_token`, up to 250 | the first 10 s | the same, but after another change of sample rate, as in Chatterbox |
+| `gen.prompt_feat`, two frames a token | the first 10 s | the mel itself |
+| `gen.embedding`, 192 numbers | the first 10 s | 13 convolutions over time and pitch, then 52 layers |
 
 `Test-ChatterboxVoice.ps1` compares each field, and with `-Stages` every step between, with an answer key that Chatterbox's own Python left once. With the real weights, on recordings of four readers of 23 to 29 s, and on parts of them as 5 s, 44.1 kHz stereo in 24 bits, 22.05 kHz floating point and 48 kHz:
 

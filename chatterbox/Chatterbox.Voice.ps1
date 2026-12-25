@@ -1,22 +1,19 @@
 #requires -Version 7.7
 <#
 .SYNOPSIS
-A voice for Chatterbox Turbo from a recording, on a PC's processor, and voice files in the form of Chatterbox's own conds.pt.
+A voice for Chatterbox Turbo from a recording, on a PC's processor.
 .DESCRIPTION
-The arithmetic is in VoiceStages.ps1, which PSC compiles once for each version of it. Any clean recording of one speaker that is
-longer than 5 seconds works the same way; 10 to 20 seconds are best. The text model hears the first 15 seconds, the mel stage the
-first 10, and the speaker's 256 numbers come from all of it. It must be a wave file; its sample rate and channels don't matter.
+With -Recording it writes the voice file that Invoke-ChatterboxSpeech.ps1 takes; without, it only defines the functions. The
+arithmetic is in VoiceStages.ps1, which PSC compiles once for each version of it. Any recording of one speaker that is longer
+than 5 seconds works the same way; 10 to 20 seconds without music or other voices are best. The text model hears the first 15
+seconds, the mel stage the first 10, and the speaker's 256 numbers come from all of it. It must be a wave file; its sample rate
+and channels don't matter. -Weights is the folder with Turbo's ve.safetensors and s3gen_meanflow.safetensors. Use a voice only
+with its owner's consent.
 .EXAMPLE
-. ./chatterbox/Chatterbox.Voice.ps1
-$maker = Open-ChatterboxVoiceMaker $PWD ./ve.safetensors ./s3gen_meanflow.safetensors
-$voice = New-ChatterboxVoice $maker ./recording.wav
-Save-ChatterboxVoice $voice ./somebody.pt
-.EXAMPLE
-$voice = Read-ChatterboxVoice ./somebody.pt     # or Chatterbox's own conds.pt
-$said = Invoke-ChatterboxTokens $tokens $voice $text
-$mel = Invoke-ChatterboxMel $stage $voice $said
+./chatterbox/Chatterbox.Voice.ps1 -Weights ../chatterbox-turbo -Recording ../recording.wav -Out ../somebody.safetensors
+./chatterbox/Invoke-ChatterboxSpeech.ps1 -Weights ../chatterbox-turbo -Voice ../somebody.safetensors -Text 'Hello there.' -Out ../hello.wav
 #>
-param()
+param([string] $Weights, [string] $Recording, [string] $Out)
 . "$PSScriptRoot/Chatterbox.Speech.ps1"
 
 function Import-ChatterboxVoiceStages([string] $Root) {
@@ -82,8 +79,8 @@ function Invoke-ChatterboxEar($Ear, [float[]] $Sound) {
     $Ear.Ready(([type] 'ChatterboxRecording')::EarMel($Sound, $Ear.Filters)); do { Invoke-ChatterboxShares $Ear $Ear.Shares() } while ($Ear.Next()); , $Ear.Tokens
 }
 
-# The voice of a recording. -Exaggeration is in Chatterbox's file; Turbo doesn't use it. -Keep, for checks, leaves the steps between in .Steps.
-function New-ChatterboxVoice($Maker, [string] $Recording, [float] $Exaggeration = 0.5, [switch] $Keep) {
+# The voice of a recording. -Keep, for checks, leaves the steps between in .Steps.
+function New-ChatterboxVoice($Maker, [string] $Recording, [switch] $Keep) {
     $sound = [type] 'ChatterboxRecording'; $rate = [int[]]::new(1); $steps = [ordered]@{}; $ear = $Maker.Ear; $ear.Keep = $Maker.Print.Keep = [bool]$Keep
     $x = $sound::Resample($sound::Read([IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Recording).Path), $rate), $rate[0], 24000)
     if ($x.Length -le 5 * 24000) { throw 'The recording must be longer than 5 seconds.' }
@@ -103,47 +100,19 @@ function New-ChatterboxVoice($Maker, [string] $Recording, [float] $Exaggeration 
     $ends = $sound::Trim($low); $part = [float[]]::new($ends[1] - $ends[0]); [Array]::Copy($low, $ends[0], $part, 0, $part.Length)
     $who = $Maker.Speaker; $who.Ready($sound::SpeakerMel($part)); Invoke-ChatterboxShares $who $who.Pieces; $who.End()
     if ($Keep) { $steps.audio24 = $first; $steps.audio16 = $low; $steps['speaker.trim'] = $ends; $steps['speaker.partials'] = $who.Mel; $steps['speaker.mel'] = $sound::SpeakerMel($part); $steps['speaker.partial_embeds'] = $who.Each; $steps['gen.print'] = $Maker.Print.Kept }
-    [pscustomobject]@{ Speaker = $who.Numbers; Prompt = $prompt; Exaggeration = $Exaggeration; PromptTokens = $own; PromptMel = $mel; Print = $Maker.Print.Numbers; Steps = $steps }
+    [pscustomobject]@{ Speaker = $who.Numbers; Prompt = $prompt; PromptTokens = $own; PromptMel = $mel; Print = $Maker.Print.Numbers; Steps = $steps }
 }
 
-# Chatterbox keeps a voice as PyTorch saves it: a zip that is not compressed, with the names and shapes in data.pkl and each
-# field's numbers in a file of its own, always in this order.
-$script:ChatterboxVoiceFields = 'speaker_emb', 'cond_prompt_speech_tokens', 'emotion_adv', 'prompt_token', 'prompt_token_len', 'prompt_feat', 'embedding'
+# The voice file: a safetensors file with five tensors, each row after row. Read-ChatterboxVoice opens it.
 function Save-ChatterboxVoice($Voice, [string] $Path) {
-    $shapes = @(1, 256), @(1, $Voice.Prompt.Length), @(1, 1, 1), @(1, $Voice.PromptTokens.Length), @(, 1), @(1, ($Voice.PromptMel.Length / 80), 80), @(1, 192)
-    $values = [float[]]$Voice.Speaker, [long[]]$Voice.Prompt, [float[]]@($Voice.Exaggeration), [long[]]$Voice.PromptTokens, [long[]]@($Voice.PromptTokens.Length), [float[]]$Voice.PromptMel, [float[]]$Voice.Print
-    $pickle = [IO.MemoryStream]::new(); $put = { param([byte[]] $bytes) $pickle.Write($bytes) }; $script:n = 0
-    $text = { param($s) $b = [Text.Encoding]::UTF8.GetBytes($s); & $put (, 0x58 + [BitConverter]::GetBytes([int]$b.Length) + $b) }
-    $global = { param($module, $name) & $put (, 0x63 + [Text.Encoding]::ASCII.GetBytes("$module`n$name`n")) }
-    $numbers = { param($all) & $put 0x28; foreach ($one in $all) { & $put (, 0x4A + [BitConverter]::GetBytes([int]$one)) }; & $put 0x74 }
-    $none = { param($name) & $text $name; & $put 0x4E }
-    $field = {
-        $i = $script:n++; $shape = $shapes[$i]; $steps = [int[]]::new($shape.Count); $step = 1; for ($d = $shape.Count - 1; $d -ge 0; $d--) { $steps[$d] = $step; $step *= $shape[$d] }
-        & $text $script:ChatterboxVoiceFields[$i]; & $global 'torch._utils' '_rebuild_tensor_v2'; & $put 0x28, 0x28; & $text 'storage'; & $global 'torch' ($values[$i] -is [float[]] ? 'FloatStorage' : 'LongStorage'); & $text "$i"; & $text 'cpu'
-        & $put (, 0x4A + [BitConverter]::GetBytes([int]$values[$i].Length)); & $put 0x74, 0x51, 0x4B, 0; & $numbers $shape; & $numbers $steps; & $put 0x89; & $global 'collections' 'OrderedDict'; & $put 0x29, 0x52, 0x74, 0x52
-    }
-    & $put 0x80, 2, 0x7D, 0x28; & $text 't3'; & $put 0x7D, 0x28; & $field; & $none 'clap_emb'; & $field; & $none 'cond_prompt_speech_emb'; & $field; & $put 0x75
-    & $text 'gen'; & $put 0x7D, 0x28; & $field; & $field; & $field; & $none 'prompt_feat_len'; & $field; & $put 0x75, 0x75, 0x2E
-    $Path = $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path); $file = [IO.File]::Create($Path); $zip = [IO.Compression.ZipArchive]::new($file, 'Create')
-    try {
-        $add = { param($name, [byte[]] $bytes) $entry = $zip.CreateEntry("conds/$name", 'NoCompression'); $entry.LastWriteTime = [DateTimeOffset]::new(1980, 1, 1, 0, 0, 0, [TimeSpan]::Zero); $to = $entry.Open(); try { $to.Write($bytes) } finally { $to.Dispose() } }
-        & $add 'data.pkl' $pickle.ToArray(); & $add 'byteorder' ([Text.Encoding]::ASCII.GetBytes('little'))
-        for ($i = 0; $i -lt 7; $i++) { $bytes = [byte[]]::new([Buffer]::ByteLength($values[$i])); [Buffer]::BlockCopy($values[$i], 0, $bytes, 0, $bytes.Length); & $add "data/$i" $bytes }
-        & $add 'version' ([Text.Encoding]::ASCII.GetBytes("3`n"))
-    } finally { $zip.Dispose(); $file.Dispose() }
+    $tensors = @('t3.speaker_emb', '1,256', [float[]]$Voice.Speaker), @('t3.cond_prompt_speech_tokens', "1,$($Voice.Prompt.Length)", [long[]]$Voice.Prompt), @('gen.prompt_token', "1,$($Voice.PromptTokens.Length)", [long[]]$Voice.PromptTokens), @('gen.prompt_feat', "1,$($Voice.PromptMel.Length / 80),80", [float[]]$Voice.PromptMel), @('gen.embedding', '1,192', [float[]]$Voice.Print)
+    $at = 0; $about = foreach ($one in $tensors) { $size = [Buffer]::ByteLength($one[2]); "`"$($one[0])`":{`"dtype`":`"$($one[2] -is [float[]] ? 'F32' : 'I64')`",`"shape`":[$($one[1])],`"data_offsets`":[$at,$($at + $size)]}"; $at += $size }
+    $head = "{$($about -join ',')}"; $head = $head.PadRight(8 * [Math]::Ceiling($head.Length / 8)); $file = [IO.File]::Create($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($Path))
+    try { $file.Write([BitConverter]::GetBytes([long]$head.Length)); $file.Write([Text.Encoding]::ASCII.GetBytes($head)); foreach ($one in $tensors) { $bytes = [byte[]]::new([Buffer]::ByteLength($one[2])); [Buffer]::BlockCopy($one[2], 0, $bytes, 0, $bytes.Length); $file.Write($bytes) } } finally { $file.Dispose() }
 }
 
-function Read-ChatterboxVoice([string] $Path) {
-    $zip = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $Path).Path)
-    try {
-        $bytes = { param($end) $entry = $zip.Entries.Where({ $_.FullName.EndsWith("/$end") }, 'First'); if (!$entry) { throw "This is not a voice file: it has no $end." }; $to = [byte[]]::new($entry[0].Length); $from = $entry[0].Open(); try { $from.ReadExactly($to) } finally { $from.Dispose() }; , $to }
-        $names = [Text.Encoding]::Latin1.GetString((& $bytes 'data.pkl')); $at = 0
-        foreach ($name in $script:ChatterboxVoiceFields) { $at = $names.IndexOf("X$([char]$name.Length)`0`0`0$name", $at, [StringComparison]::Ordinal); if ($at -lt 0) { throw "This is not a voice file for Turbo: $name is missing or out of its place." } }
-        $read = { param($n, [type] $type, $size) $b = & $bytes "data/$n"; $v = [Array]::CreateInstance($type, $b.Length / $size); [Buffer]::BlockCopy($b, 0, $v, 0, $b.Length); , $v }
-        # What was cut short in PyTorch is still saved whole, so the number of tokens goes by its own field.
-        $count = (& $read 4 ([long]) 8)[0]; $own = [int[]](& $read 3 ([long]) 8)[0..($count - 1)]
-        $voice = [pscustomobject]@{ Speaker = & $read 0 ([float]) 4; Prompt = [int[]](& $read 1 ([long]) 8); Exaggeration = (& $read 2 ([float]) 4)[0]; PromptTokens = $own; PromptMel = & $read 5 ([float]) 4; Print = & $read 6 ([float]) 4 }
-        if ($voice.Speaker.Length -ne 256 -or $voice.Print.Length -ne 192 -or $voice.PromptMel.Length -ne 160 * $count) { throw 'This voice file has not the shapes that Turbo takes.' }
-        $voice
-    } finally { $zip.Dispose() }
+if ($Recording) {
+    $ErrorActionPreference = 'Stop'; if (!$Weights -or !$Out) { throw 'Name -Weights and -Out too.' }; if ([IO.Path]::GetExtension($Out) -ne '.safetensors') { throw 'A voice file ends in .safetensors.' }
+    $made = New-ChatterboxVoice (Open-ChatterboxVoiceMaker (Resolve-Path "$PSScriptRoot/..").Path "$Weights/ve.safetensors" "$Weights/s3gen_meanflow.safetensors") $Recording; Save-ChatterboxVoice $made $Out
+    [pscustomobject]@{ Voice = $Out; PromptTokens = $made.Prompt.Length; MelTokens = $made.PromptTokens.Length }
 }
