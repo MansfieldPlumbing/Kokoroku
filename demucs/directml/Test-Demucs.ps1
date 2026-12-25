@@ -95,6 +95,13 @@ function Get-SplitCases {
     & $case 'three parts, each through a SIGMOID' (1, 3, 3, 4) 1 (1, 1, 1) { param($g, $h) foreach ($q in $h) { $g.Sigmoid($q) } } { param($p) foreach ($q in $p) { , (Get-Sigmoid $q) } }
     & $case 'the gate, promising no alignment' $s 1 $two $gate $gateWant -edit $align0
     & $case 'the gate, strides written out' $s 1 $two $gate $gateWant -edit $strides
+    & $case 'the gate, factors the other way round' $s 1 $two { param($g, $h) , $g.Times($g.Sigmoid($h[0]), $h[1]) } $gateWant
+    & $case 'second + sigmoid(first)' $s 1 $two { param($g, $h) , $g.Plus($h[1], $g.Sigmoid($h[0])) } { param($p) , (Get-Sum $p[1] (Get-Sigmoid $p[0])) }
+    & $case 'sigmoid(second) x sigmoid(first)' $s 1 $two { param($g, $h) , $g.Times($g.Sigmoid($h[1]), $g.Sigmoid($h[0])) } { param($p) , (Get-Product (Get-Sigmoid $p[1]) (Get-Sigmoid $p[0])) }
+    & $case 'the gate, an IDENTITY before the SIGMOID' $s 1 $two { param($g, $h) , $g.Times($h[1], $g.Sigmoid((Copy-Tensor $g $h[0]))) } $gateWant
+    & $case 'the gate, an IDENTITY on the other factor' $s 1 $two { param($g, $h) , $g.Times((Copy-Tensor $g $h[1]), $g.Sigmoid($h[0])) } $gateWant
+    & $case 'the gate, each half from its own SPLIT' $s 1 $two { param($g, $h, $x) , $g.Times($h[1], $g.Sigmoid((Add-Split $g $x @(1, 1) 1)[0])) } $gateWant
+    & $case 'the gate, on two of three parts' (1, 3, 3, 4) 1 (1, 1, 1) { param($g, $h) , $g.Times($h[2], $g.Sigmoid($h[0])) } { param($p) , (Get-Product $p[2] (Get-Sigmoid $p[0])) }
     & $case "the gate, driver's own kernels off" $s 1 $two $gate $gateWant -flags 2
 }
 
@@ -102,7 +109,7 @@ function Test-SplitCase($gpu, $t) {
     $n = 1; foreach ($v in $t.Sizes) { $n *= $v }; $r = [Random]::new(7); $x = [float[]]::new($n); for ($i = 0; $i -lt $n; $i++) { $x[$i] = $r.NextDouble() * 2 - 1 }
     $none = New-Inputs @{}; $g = [DemucsGraph]::new($gpu, $none); $g.ExecutionFlags = $t.Flags; $g.Alone = $t.Alone; $g.Label = $t.Name
     $in = $g.Input('x', $t.Sizes, 1); if ($t.First) { $in = (Copy-Tensor $g $in) }
-    foreach ($o in (& $t.Make $g (Add-Split $g $in $t.Parts $t.Axis))) { $g.Outputs.Add($o) }
+    foreach ($o in (& $t.Make $g (Add-Split $g $in $t.Parts $t.Axis) $in)) { $g.Outputs.Add($o) }
     if ($t.Edit) { Edit-Tensors $g $t.Edit }
     $c = $g.Compile($none)
     try { $c.Run((New-Inputs @{ x = (ConvertTo-Bytes $x) })); $got = @(for ($i = 0; $i -lt $g.Outputs.Count; $i++) { , (ConvertTo-Floats $c.ReadOutput($i)) }) } finally { $c.Dispose() }
