@@ -1,0 +1,47 @@
+name: Demucs rebuild
+# Makes the model on machines that have nothing but the scripts, and checks that the file is the same on all of them.
+on:
+  push:
+    branches: [claude/project-thread-9col00]
+    paths: ['demucs/**', '.github/workflows/demucs-rebuild.yml']
+permissions:
+  contents: read
+jobs:
+  rebuild:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: demucs
+      - name: Copy the scripts to an empty folder
+        run: |
+          $to = New-Item -ItemType Directory (Join-Path $env:RUNNER_TEMP 'alone')
+          Copy-Item demucs/*.ps1 $to
+          "PowerShell $($PSVersionTable.PSVersion), $([Runtime.InteropServices.RuntimeInformation]::RuntimeIdentifier)"
+          if ($PSVersionTable.PSVersion -lt [version]'7.5') { dotnet tool install PowerShell --version 7.6.4 --tool-path (Join-Path $env:RUNNER_TEMP 'newer') }
+      - name: Make the model
+        run: |
+          Set-Location (Join-Path $env:RUNNER_TEMP 'alone')
+          ./Make-Demucs.ps1
+          Get-ChildItem | Format-Table Name, Length
+      - name: Check the arithmetic and time it
+        run: |
+          Set-Location (Join-Path $env:RUNNER_TEMP 'alone')
+          $newer = Join-Path $env:RUNNER_TEMP 'newer' 'pwsh'
+          $run = if (Test-Path "$newer*") { $newer } else { 'pwsh' }
+          & $run -NoProfile -File ./Test-Demucs.ps1
+          if ($LASTEXITCODE) { exit 1 }
+          & $run -NoProfile -Command {
+            . ./Split-Song.ps1; $m = Import-Model (Resolve-Path demucs-6s.safetensors).Path
+            $random = [Random]::new(1); $mix = [float[]]::new(2 * $size); for ($i = 0; $i -lt $mix.Length; $i++) { $mix[$i] = $random.NextDouble() - 0.5 }; $stems = [float[]]::new(12 * $size)
+            $ms = foreach ($n in 0..10) { $w = [Diagnostics.Stopwatch]::StartNew(); Split-Piece $mix $stems; [int]$w.ElapsedMilliseconds }
+            "7.8 s pieces, $Threads threads, $wide numbers at a time: first $($ms[0]) ms, then $($ms[1..10] -join ', ')"
+          }
