@@ -10,12 +10,14 @@ Splits a song into drums, bass, other, vocals, guitar and piano with Demucs v4 (
 | `Write-DemucsReference.ps1` | Writes the full right answer of all 35 steps, 349 MB, for `-Reference` |
 
 ```powershell
-pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -Song song.mp3 -Weights demucsv4.onnx
-pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -SelfTest -Weights demucsv4.onnx
-pwsh -ExecutionPolicy Bypass -File .\Demucs-Cpu.ps1 -Song song.mp3 -Weights demucsv4.onnx
+pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -Song song.mp3 -Weights 5c90dfd2.safetensors
+pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -SelfTest -Weights 5c90dfd2.safetensors
+pwsh -ExecutionPolicy Bypass -File .\Demucs-Cpu.ps1 -Song song.mp3 -Weights 5c90dfd2.safetensors
 ```
 
-**Weights are not here and are not covered by this repository's licence.** Use the author's `5c90dfd2.safetensors` (55 MB, `adefossez/HTDemucs-6s` on Hugging Face) or an exported `demucsv4.onnx`. The maintainer has said that they are for scientific purposes.
+**Weights are not here and are not covered by this repository's licence.** Use the author's `5c90dfd2.safetensors` (55 MB, `adefossez/HTDemucs-6s` on Hugging Face). They are likely for non-commercial use only: the [author says](https://github.com/adefossez/demucs#license) that the six-stem model was trained on Meta's internal data, which likely means a CC BY-NC licence, and that they can't clarify it further.
+
+The model's design, layer names and constants are Meta's Demucs, under the MIT licence. Its notice is in `THIRD_PARTY_NOTICES.md`.
 
 ## Measured
 Error is how far below the sound it lies, so more is better. Inputs are made-up music, 7.8 s a chunk.
@@ -28,7 +30,7 @@ Error is how far below the sound it lies, so more is better. Inputs are made-up 
 The V340L gave changing and wrong answers at higher clocks (up to 769 MHz core, 645 MHz memory, on a custom power table). That was the card: a healthy one gives the same bits every time. To check one:
 
 ```powershell
-pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -TestSteps encoder.1 -Repeat 20 -Weights demucsv4.onnx
+pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -TestSteps encoder.1 -Repeat 20 -Weights 5c90dfd2.safetensors
 ```
 
 It ends in RIGHT, WRONG but the same every time, or UNSTABLE.

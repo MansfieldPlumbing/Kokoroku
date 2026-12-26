@@ -2,14 +2,14 @@
 .SYNOPSIS
 Writes the full-size right answer for each of the 35 steps of Demucs.ps1, worked out at 32 bits on the CPU. No Python.
 .EXAMPLE
-pwsh -ExecutionPolicy Bypass -File .\Write-DemucsReference.ps1 -Weights "models\demucsv4.onnx" -OutDir .\reference
+pwsh -ExecutionPolicy Bypass -File .\Write-DemucsReference.ps1 -Weights "models\5c90dfd2.safetensors" -OutDir .\reference
 .EXAMPLE
-pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -SelfTest -Weights "models\demucsv4.onnx" -Reference .\reference
+pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -SelfTest -Weights "models\5c90dfd2.safetensors" -Reference .\reference
 .DESCRIPTION
 Leaves one file a tensor (mix.f32, f1.f32, ...), 343 MB in all, and manifest.tsv with every shape, range and checksum.
 Uses the onnxruntime folder that Demucs-Cpu.ps1 leaves beside itself, or downloads it (about 185 MB) from nuget.org.
 .PARAMETER Weights
-demucsv4.onnx, or the author's 5c90dfd2.safetensors.
+The author's 5c90dfd2.safetensors (55 MB, huggingface.co/adefossez/HTDemucs-6s).
 .PARAMETER Mix
 Another input: raw 32-bit floats, 343,980 for the left channel and then 343,980 for the right, already brought to mean 0 and spread 1.
 Left out, it is the made-up music of Demucs.ps1 -SelfTest.
@@ -347,9 +347,6 @@ No Python, no PyTorch, no exporter. Every shape is fixed, no tensor has more tha
 no Shape/Gather/Cast bookkeeping in the graph.
 .PARAMETER Weights
 The author's 5c90dfd2.safetensors, or an ONNX file exported from the same model.
-.PARAMETER Fourier
-Fast: each 4096 point transform is two sets of 64 point matrix multiplies with a twiddle between them.
-Dense: one 2049 x 4096 matrix each way, which is what the PyTorch exporter writes.
 .PARAMETER Precision
 Float: 32 bit throughout. Half: 16 bit storage. ONNX Runtime quietly computes most of it at 32 bits, so this is for file size only.
 Real 16 bit hardware must keep the sums inside every normalization, both transforms, the final sum and decoder.3's residual branches at 32 bits.
@@ -359,7 +356,6 @@ Folds layer scales into the weights next to them. The arithmetic is the same wit
 param(
     [Parameter(Mandatory)][string]$Weights,
     [Parameter(Mandatory)][string]$Out,
-    [ValidateSet('Fast', 'Dense')][string]$Fourier = 'Fast',
     [ValidateSet('Float', 'Half')][string]$Precision = 'Float',
     [switch]$Fold,
     [string]$Report
@@ -561,13 +557,6 @@ function Turn([string]$n, $re, $im, $c, $s, [bool]$forward) {
     if ($forward) { return @((Same Add "$n/re" @($rc, $is)), (Same Sub "$n/im" @($ic, $rs))) }
     return @((Same Sub "$n/re" @($rc, $is)), (Same Add "$n/im" @($ic, $rs)))
 }
-function Get-DenseMatrices {
-    $cos = [double[]]::new($n); $sin = [double[]]::new($n); for ($i = 0; $i -lt $n; $i++) { $cos[$i] = [Math]::Cos($Tau * $i / $n); $sin[$i] = [Math]::Sin($Tau * $i / $n) }
-    $f = [float[]]::new(4096 * 4096); $v = [float[]]::new(4096 * 4096)
-    for ($k = 0; $k -lt 2048; $k++) { $z = if ($k) { 2 } else { 1 }; $o = $k * 4096; $o2 = ($k + 2048) * 4096
-        for ($n = 0; $n -lt 4096; $n++) { $j = ($k * $n) -band 4095; $h = $Hann[$n]; $f[$o + $n] = $h * $cos[$j] / 64; $f[$o2 + $n] = - $h * $sin[$j] / 64; $g = $z * $h / 1.5 / 64; $v[$o + $n] = $g * $cos[$j]; $v[$o2 + $n] = - $g * $sin[$j] } }
-    return @{ F = $f; I = $v }
-}
 
 # ---------- the model ----------
 $Len = 343980; $t = 336; $Stems = 6
@@ -586,25 +575,18 @@ function Standardize([string]$n, $x, [int[]]$axes) {       # always 32 bit: thes
 }
 
 $pad = Emit Pad 'stft/pad' @('mix', (Ints @(0, 0, 1536, 0, 0, 1620))) @(1, 2, 347136) @{ mode = 'reflect' }
-if ($Fourier -eq 'Fast') {
-    $m = Get-FourierMatrices
-    $hops = Reshape 'stft/hops' $pad @(2, 339, 1024)
-    $fr = Emit Concat 'stft/frames' @(0..3 | ForEach-Object { Slice "stft/hop$_" $hops 1 $_ ($_ + $t) }) @(2, $t, 4096) @{ axis = 2L }
-    $f = $t * 2
-    $x = Same Mul 'stft/windowed' @((Reshape 'stft/grid' (Convert-Real 'stft/half' $fr 10) @($f, 64, 64)), (Const 'stft.window' @(64, 64) $m.Window))
-    $tc = Const 'twiddle.cos' @(64, 64) $m.TwCos; $ts = Const 'twiddle.sin' @(64, 64) $m.TwSin
-    $re, $im = Turn 'stft/turn' (MatMul 'stft/columns_re' (Const 'stft.cos' @(64, 64) $m.Cos) $x) (MatMul 'stft/columns_im' (Const 'stft.sin' @(64, 64) $m.Sin) $x) $tc $ts $true
-    $x = Emit Concat 'stft/planes' @($re, $im) @($f, 64, 128) @{ axis = 2L }
-    $x = MatMul 'stft/rows' $x (Const 'stft.rows' @(128, 64) $m.Rows)                                  # [frame, c, (re|im) d]
-    $x = Transpose 'stft/time_last' (Reshape 'stft/flat' $x @(2, $t, 4096)) @(0, 2, 1)
-    $x = Transpose 'stft/order' (Reshape 'stft/bins' $x @(2, 64, 64, $t)) @(0, 2, 1, 3)
-    $spec = Reshape 'stft/spectrum' $x @(1, 4, 2048, $t)
-}
-else {
-    $m = Get-DenseMatrices
-    $x = Emit Conv 'stft/conv' @((Convert-Real 'stft/half' (Reshape 'stft/mono' $pad @(2, 1, 1, 347136)) 10), (Const 'stft.dense' @(4096, 1, 1, 4096) $m.F)) @(2, 4096, 1, $t) @{ kernel_shape = [long[]]@(1, 4096); strides = [long[]]@(1, 1024); pads = [long[]]@(0, 0, 0, 0); dilations = [long[]]@(1, 1) } (2L * 4096 * $t * 4096)
-    $spec = Reshape 'stft/spectrum' $x @(1, 4, 2048, $t)
-}
+$m = Get-FourierMatrices
+$hops = Reshape 'stft/hops' $pad @(2, 339, 1024)
+$fr = Emit Concat 'stft/frames' @(0..3 | ForEach-Object { Slice "stft/hop$_" $hops 1 $_ ($_ + $t) }) @(2, $t, 4096) @{ axis = 2L }
+$f = $t * 2
+$x = Same Mul 'stft/windowed' @((Reshape 'stft/grid' (Convert-Real 'stft/half' $fr 10) @($f, 64, 64)), (Const 'stft.window' @(64, 64) $m.Window))
+$tc = Const 'twiddle.cos' @(64, 64) $m.TwCos; $ts = Const 'twiddle.sin' @(64, 64) $m.TwSin
+$re, $im = Turn 'stft/turn' (MatMul 'stft/columns_re' (Const 'stft.cos' @(64, 64) $m.Cos) $x) (MatMul 'stft/columns_im' (Const 'stft.sin' @(64, 64) $m.Sin) $x) $tc $ts $true
+$x = Emit Concat 'stft/planes' @($re, $im) @($f, 64, 128) @{ axis = 2L }
+$x = MatMul 'stft/rows' $x (Const 'stft.rows' @(128, 64) $m.Rows)                                  # [frame, c, (re|im) d]
+$x = Transpose 'stft/time_last' (Reshape 'stft/flat' $x @(2, $t, 4096)) @(0, 2, 1)
+$x = Transpose 'stft/order' (Reshape 'stft/bins' $x @(2, 64, 64, $t)) @(0, 2, 1, 3)
+$spec = Reshape 'stft/spectrum' $x @(1, 4, 2048, $t)
 $sf = Standardize 'spectrum' (Convert-Real 'spectrum/full' $spec 1) @(1, 2, 3)
 $st = Standardize 'waveform' 'mix' @(1, 2)
 $x = Convert-Real 'spectrum/half' $sf.Out 10
@@ -652,29 +634,22 @@ foreach ($i in 0..3) {
 $k = $Stems * 2
 $sdev = Convert-Real 'spectrum/deviation_half' $sf.Dev 10; $smean = Convert-Real 'spectrum/mean_half' $sf.Mean 10
 $x = Same Add 'istft/offset' @((Same Mul 'istft/loudness' @($x, $sdev)), $smean)
-if ($Fourier -eq 'Fast') {
-    $f = $k * $t
-    $x = Transpose 'istft/order' (Reshape 'istft/bins' $x @($k, 64, 64, $t)) @(0, 2, 1, 3)
-    $x = Transpose 'istft/time_first' (Reshape 'istft/flat' $x @($k, 4096, $t)) @(0, 2, 1)
-    $wt = [float[]]::new(4096); [Array]::Fill($wt, [float]2); $wt[0] = 1; $wt[32] = 1       # half the spectrum is stored, so it counts twice, except the constant term
-    $x = Same Mul 'istft/weighted' @((Reshape 'istft/planes' $x @($f, 64, 64)), (Const 'istft.weight' @(64, 64) $wt))
-    $x = MatMul 'istft/rows' $x (Const 'istft.rows' @(64, 128) $m.RowsBack)                            # [frame, c, (re|im) b]
-    $re, $im = Turn 'istft/turn' (Slice 'istft/re' $x 2 0 64) (Slice 'istft/im' $x 2 64 128) $tc $ts $false
-    $x = MatMul 'istft/columns' (Const 'istft.columns' @(64, 128) $m.ColsBack) (Emit Concat 'istft/stack' @($re, $im) @($f, 128, 64) @{ axis = 1L })
-    $fr = Reshape 'istft/frames' (Same Mul 'istft/windowed' @($x, (Const 'istft.window' @(64, 64) $m.OutWindow))) @($k, $t, 4096)
-    $sum = $null
-    foreach ($j in 0..3) {
-        $piece = Slice "istft/piece$j" $fr 2 (1024 * $j) (1024 * ($j + 1))
-        $piece = Emit Pad "istft/shift$j" @($piece, (Ints @(0, $j, 0, 0, (3 - $j), 0))) @($k, 339, 1024) @{ mode = 'constant' }
-        $sum = if ($sum) { Same Add "istft/overlap$j" @($sum, $piece) } else { $piece }
-    }
-    $x = Reshape 'istft/line' $sum @($k, 347136)
+$f = $k * $t
+$x = Transpose 'istft/order' (Reshape 'istft/bins' $x @($k, 64, 64, $t)) @(0, 2, 1, 3)
+$x = Transpose 'istft/time_first' (Reshape 'istft/flat' $x @($k, 4096, $t)) @(0, 2, 1)
+$wt = [float[]]::new(4096); [Array]::Fill($wt, [float]2); $wt[0] = 1; $wt[32] = 1       # half the spectrum is stored, so it counts twice, except the constant term
+$x = Same Mul 'istft/weighted' @((Reshape 'istft/planes' $x @($f, 64, 64)), (Const 'istft.weight' @(64, 64) $wt))
+$x = MatMul 'istft/rows' $x (Const 'istft.rows' @(64, 128) $m.RowsBack)                            # [frame, c, (re|im) b]
+$re, $im = Turn 'istft/turn' (Slice 'istft/re' $x 2 0 64) (Slice 'istft/im' $x 2 64 128) $tc $ts $false
+$x = MatMul 'istft/columns' (Const 'istft.columns' @(64, 128) $m.ColsBack) (Emit Concat 'istft/stack' @($re, $im) @($f, 128, 64) @{ axis = 1L })
+$fr = Reshape 'istft/frames' (Same Mul 'istft/windowed' @($x, (Const 'istft.window' @(64, 64) $m.OutWindow))) @($k, $t, 4096)
+$sum = $null
+foreach ($j in 0..3) {
+    $piece = Slice "istft/piece$j" $fr 2 (1024 * $j) (1024 * ($j + 1))
+    $piece = Emit Pad "istft/shift$j" @($piece, (Ints @(0, $j, 0, 0, (3 - $j), 0))) @($k, 339, 1024) @{ mode = 'constant' }
+    $sum = if ($sum) { Same Add "istft/overlap$j" @($sum, $piece) } else { $piece }
 }
-else {
-    $x = Reshape 'istft/planes' $x @($k, 4096, 1, $t)
-    $x = Emit ConvTranspose 'istft/conv' @($x, (Const 'istft.dense' @(4096, 1, 1, 4096) $m.I)) @($k, 1, 1, 347136) @{ kernel_shape = [long[]]@(1, 4096); strides = [long[]]@(1, 1024); pads = [long[]]@(0, 0, 0, 0) } ([long]$k * 4096 * $t * 4096)
-    $x = Reshape 'istft/line' $x @($k, 347136)
-}
+$x = Reshape 'istft/line' $sum @($k, 347136)
 $x = Reshape 'istft/stems' (Slice 'istft/trim' $x 1 1536 (1536 + $Len)) @(1, $Stems, 2, $Len)
 $tdev = Convert-Real 'waveform/deviation_half' $st.Dev 10; $tmean = Convert-Real 'waveform/mean_half' $st.Mean 10
 $xt = Reshape 'waveform/stems' $xt @(1, $Stems, 2, $Len)

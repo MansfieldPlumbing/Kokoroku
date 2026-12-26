@@ -2,11 +2,11 @@
 .SYNOPSIS
 Demucs v4, six stems, on DirectML called directly from PowerShell. No Python, no ONNX Runtime, no TensorRT.
 .EXAMPLE
-pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -SelfTest -Weights "models\demucsv4.onnx"
+pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -SelfTest -Weights "models\5c90dfd2.safetensors"
 .EXAMPLE
-pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -Song "song.mp3" -Weights "models\demucsv4.onnx"
+pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -Song "song.mp3" -Weights "models\5c90dfd2.safetensors"
 .PARAMETER Weights
-The author's 5c90dfd2.safetensors (55 MB, huggingface.co/adefossez/HTDemucs-6s), or demucsv4.onnx, which holds the same weights.
+The author's 5c90dfd2.safetensors (55 MB, huggingface.co/adefossez/HTDemucs-6s).
 .PARAMETER SelfTest
 Checks each kind of operator, then each step of the model against saved answers, and names the first that differs.
 Everything it prints is also saved to demucs-selftest.txt.
@@ -38,11 +38,11 @@ and tries it again with made-up numbers. Ends with a list of the operators and a
 .PARAMETER Replay
 What -FindFault printed. Runs that small graph with made-up numbers. Needs no weights.
 .EXAMPLE
-pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -TestSteps "encoder.0,encoder.1" -Keep f1 -Weights "models\demucsv4.onnx" -Reference .\reference
+pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -TestSteps "encoder.0,encoder.1" -Keep f1 -Weights "models\5c90dfd2.safetensors" -Reference .\reference
 .EXAMPLE
-pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -TestSteps encoder.1 -Repeat 20 -Weights "models\demucsv4.onnx"
+pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -TestSteps encoder.1 -Repeat 20 -Weights "models\5c90dfd2.safetensors"
 .EXAMPLE
-pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -FindFault "encoder.0,encoder.1" -Weights "models\demucsv4.onnx" -Reference .\reference
+pwsh -ExecutionPolicy Bypass -File .\Demucs.ps1 -FindFault "encoder.0,encoder.1" -Weights "models\5c90dfd2.safetensors" -Reference .\reference
 #>
 #requires -Version 7.4
 [CmdletBinding()]
@@ -3384,7 +3384,7 @@ if ($Replay) {
     if (-not $FindFault) { throw '-Replay goes with the same -FindFault steps it was printed for.' }
     Invoke-Replay (Select-Steps (Get-List $FindFault) '-FindFault') $Replay $AdapterIndex *>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath $log; return
 }
-if (-not $Weights) { throw 'Point -Weights at demucsv4.onnx or 5c90dfd2.safetensors.' }
+if (-not $Weights) { throw 'Point -Weights at 5c90dfd2.safetensors.' }
 $weightPath = & $full $Weights
 if (-not (Test-Path -LiteralPath $weightPath)) { throw "Weights not found: $weightPath" }
 if ($Song) {
