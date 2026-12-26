@@ -33,7 +33,7 @@ The model is Hybrid Transformer Demucs by Simon Rouard, Francisco Massa and Alex
 
 General methods, written out here from their formulas: the Hann window, the Stockham form of the fast Fourier transform, overlap-add, exp by a power of two and a short series. The curve used for GELU is fitted by `Make-Demucs.ps1` itself, so there is no table of numbers from elsewhere.
 
-Written by Claude, an AI, for [MansfieldPlumbing](https://github.com/MansfieldPlumbing). Two earlier, unpublished PowerShell versions of this model from the same author were read first. This one is new code, and nothing was copied from them. This is not a clean-room claim: before writing, Claude had read notes describing how the Mixxx project's version of Demucs handles the Fourier step. None of that code was opened for this or used in it.
+Written by Claude, an AI, for [MansfieldPlumbing](https://github.com/MansfieldPlumbing). Two earlier, unpublished PowerShell versions of this model from the same author were read first. This one is new code, and nothing was copied from them.
 
 ## Check it yourself
 
@@ -50,3 +50,9 @@ If it isn't, the script stops with an error. Sines and exponentials are worked o
 **What this does not show.** The result has not been compared with the authors' own program, because that needs Python. The order in which the layers are joined follows their source as read, and the test doesn't cover it.
 
 One known difference: the authors' command line shifts the song by a random amount before splitting, so its output changes from run to run. This doesn't, so the same song gives the same stems.
+
+## Acknowledgement
+
+Thanks to the [Mixxx](https://mixxx.org) project for making me realize any model's graph can be fused.
+
+This version uses a different method and none of their code. It goes between sound and spectrogram with an ordinary fast Fourier transform, where theirs uses large convolutions with sine and cosine tables. Their code was not opened for this. Claude had seen a short description of it beforehand, so this isn't called a clean-room version.
