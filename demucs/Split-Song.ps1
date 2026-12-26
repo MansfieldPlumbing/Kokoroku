@@ -52,7 +52,7 @@ class LoopCompiler {
     static [Collections.Generic.Dictionary[string, type[]]] $Takes = [Collections.Generic.Dictionary[string, type[]]]::new()
 
     [Reflection.Emit.ILGenerator] $IL
-    [string] $Name
+    [string] $Title
     [bool] $Looking
     static [Reflection.Emit.ILGenerator] $Aside
     [Collections.Generic.Dictionary[string, Reflection.Emit.LocalBuilder]] $Locals = [Collections.Generic.Dictionary[string, Reflection.Emit.LocalBuilder]]::new([StringComparer]::OrdinalIgnoreCase)
@@ -72,7 +72,7 @@ class LoopCompiler {
         $params = $body.Ast.ParamBlock.Parameters
         $types = [type[]]@($params | ForEach-Object { $_.StaticType })
         $method = [Reflection.Emit.DynamicMethod]::new($name, [void], $types, [LoopCompiler].Module, $true)
-        $c = [LoopCompiler]::new(); $c.IL = $method.GetILGenerator(); $c.Name = $name
+        $c = [LoopCompiler]::new(); $c.IL = $method.GetILGenerator(); $c.Title = $name
         for ($i = 0; $i -lt $types.Length; $i++) {
             $key = $params[$i].Name.VariablePath.UserPath
             $local = $c.IL.DeclareLocal($types[$i]); $c.Locals[$key] = $local
@@ -96,7 +96,7 @@ class LoopCompiler {
         [LoopCompiler]::Shared[$name] = $start; [LoopCompiler]::Takes[$name] = $types
     }
 
-    [exception] Refuse([Management.Automation.Language.Ast]$at, [string]$why) { return [InvalidOperationException]::new("Loop $($this.Name), line $($at.Extent.StartLineNumber): $why in '$($at.Extent.Text)'") }
+    [exception] Refuse([Management.Automation.Language.Ast]$at, [string]$why) { return [InvalidOperationException]::new("Loop $($this.Title), line $($at.Extent.StartLineNumber): $why in '$($at.Extent.Text)'") }
 
     # Remembers where an array's first number lies, so that reading it needs no more than an address.
     [void] KeepStart([string]$key) {
@@ -279,7 +279,7 @@ class LoopCompiler {
             $g.Emit($op::Ldloc, $at); $g.Emit($op::Ldc_I4_0); $g.Emit($op::Conv_I8); $g.Emit($op::Blt, $bad)
             $g.Emit($op::Ldloc, $at); $g.Emit($op::Ldc_I4, $many); $g.Emit($op::Conv_I8); $g.Emit($op::Add)
             $this.Fetch($this.Locals[$array.VariablePath.UserPath]); $g.Emit($op::Ldlen); $g.Emit($op::Conv_I8); $g.Emit($op::Ble, $good); $g.MarkLabel($bad)
-            $g.Emit($op::Ldstr, "Loop $($this.Name), line $($array.Extent.StartLineNumber): $($array.Extent.Text)[$($index.Extent.Text)] is outside the array"); $g.Emit($op::Newobj, [IndexOutOfRangeException].GetConstructor([type[]]@([string]))); $g.Emit($op::Throw)
+            $g.Emit($op::Ldstr, "Loop $($this.Title), line $($array.Extent.StartLineNumber): $($array.Extent.Text)[$($index.Extent.Text)] is outside the array"); $g.Emit($op::Newobj, [IndexOutOfRangeException].GetConstructor([type[]]@([string]))); $g.Emit($op::Throw)
             $g.MarkLabel($good); $g.Emit($op::Ldloc, $at)
         }
         $g.Emit($op::Conv_I); $g.Emit($op::Ldc_I4, $size); $g.Emit($op::Conv_I); $g.Emit($op::Mul); $g.Emit($op::Add)
@@ -781,15 +781,15 @@ function Invoke-Loop([string]$name, [int]$count, [object[]]$with) {
 # There are zeros around it, so that a layer may look past the edge. A grid is used again for the next one of the same shape. Nothing ever
 # writes on the edge, so it stays zero.
 class Grid {
-    [float[]] $V; [int] $Rows; [int] $Cols; [int] $Step; [long] $At; [long] $Row; [int] $Tiles; [string] $Shape
+    [float[]] $V; [int] $Rows; [int] $Cols; [int] $Step; [long] $At; [long] $Row; [int] $Tiles; [string] $Kind
     static [Collections.Generic.Dictionary[string, Collections.Generic.Stack[float[]]]] $Spare = [Collections.Generic.Dictionary[string, Collections.Generic.Stack[float[]]]]::new()
     [void] Room([string]$shape, [int]$size) {
-        $this.Shape = $shape; $stack = $null
+        $this.Kind = $shape; $stack = $null
         if ([Grid]::Spare.TryGetValue($shape, [ref]$stack) -and $stack.Count) { $this.V = $stack.Pop() } else { $this.V = [float[]]::new($size) }
     }
     [void] Free() {
-        if (-not [Grid]::Spare.ContainsKey($this.Shape)) { [Grid]::Spare[$this.Shape] = [Collections.Generic.Stack[float[]]]::new() }
-        [Grid]::Spare[$this.Shape].Push($this.V); $this.V = $null
+        if (-not [Grid]::Spare.ContainsKey($this.Kind)) { [Grid]::Spare[$this.Kind] = [Collections.Generic.Stack[float[]]]::new() }
+        [Grid]::Spare[$this.Kind].Push($this.V); $this.V = $null
     }
 }
 function Get-Padded([int]$n) { return [int]([Math]::Ceiling($n / $wide) * $wide) }

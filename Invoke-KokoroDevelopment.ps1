@@ -296,6 +296,10 @@ $script:KokoroJsonFiles = @(
     'student/percepts/timing/fixtures.json'
 )
 $script:KokoroJsonUses = @(
+    # The header of a .safetensors file is JSON by that format's definition.
+    'demucs/Make-Demucs.ps1'
+    'demucs/Split-Song.ps1'
+    'demucs/Test-Demucs.ps1'
     'Invoke-HexagonDevelopment.ps1'
     'Invoke-KokoroDevelopment.ps1'
     'Kokoroku.ps1'
