@@ -446,24 +446,14 @@ function Invoke-Loop([string]$name, [int]$count, [object[]]$with) {
     }
 })
 
-# The loops below split a grid of rows and columns into tiles, 48 columns wide unless told otherwise. Piece i of the work is one tile.
-[LoopCompiler]::Add('Mix', {
-    param([float[]]$x, [long]$xAt, [long]$xRow, [int]$xStep, [int[]]$taps, [int]$ins, [float[]]$w, [float[]]$bias,
-        [float[]]$y, [long]$yAt, [long]$yRow, [int]$yStep, [int]$groups, [int]$cols, [int]$wide, [int]$from, [int]$to)
-    [int]$tiles = [Math]::Ceiling($cols / $wide)
-    for ([int]$i = $from; $i -lt $to; $i++) {
-        [int]$r = [Math]::Floor($i / $tiles); [int]$c = ($i - $r * $tiles) * $wide
-        Mix-Tile $x ($xAt + $r * $xRow + [long]$c * $xStep) $xStep $taps $ins $w $bias $y ($yAt + $r * $yRow + [long]$c * $yStep) $yStep ([Math]::Min($wide, $cols - $c)) $groups
-    }
-})
-
 # ---- exp, sigmoid and GELU ----
+# x becomes exp((x - less) * scale), and the sum of it goes to total[slot].
 # exp(v) = 2^n * exp(rest): the whole power of two goes straight into the exponent bits, the rest is a short series.
-[LoopCompiler]::Add('Set-Exp', {
-    param([float[]]$x, [long]$at, [long]$count, [float]$less)
-    [Wide]$lo = [Wide]::Create(-87); [Wide]$one = [Wide]::Create(1); [Wide]$cut = [Wide]::Create($less)
+[LoopCompiler]::Add('Set-Shares', {
+    param([float[]]$x, [long]$at, [long]$count, [float]$less, [float]$scale, [float[]]$total, [int]$slot)
+    [Wide]$lo = [Wide]::Create(-87); [Wide]$one = [Wide]::Create(1); [Wide]$cut = [Wide]::Create($less); [Wide]$by = [Wide]::Create($scale); [Wide]$sum = [Wide]::Create(0)
     for ([long]$i = $at; $i -lt $at + $count; $i += [Wide]::Count) {
-        [Wide]$v = [Wide]::Max([Wide]::Load($x, $i) - $cut, $lo)
+        [Wide]$v = [Wide]::Max(([Wide]::Load($x, $i) - $cut) * $by, $lo)
         [Wide]$n = [Wide]::Floor([Wide]::FusedMultiplyAdd($v, [Wide]::Create(1.4426950408889634), [Wide]::Create(0.5)))
         [Wide]$r = [Wide]::FusedMultiplyAdd($n, [Wide]::Create(-0.693145751953125), $v)
         $r = [Wide]::FusedMultiplyAdd($n, [Wide]::Create(-1.428606820309417e-6), $r)
@@ -471,8 +461,9 @@ function Invoke-Loop([string]$name, [int]$count, [object[]]$with) {
         $p = [Wide]::FusedMultiplyAdd($p, $r, [Wide]::Create(0.041666668)); $p = [Wide]::FusedMultiplyAdd($p, $r, [Wide]::Create(0.16666667))
         $p = [Wide]::FusedMultiplyAdd($p, $r, [Wide]::Create(0.5)); $p = [Wide]::FusedMultiplyAdd($p, $r, $one); $p = [Wide]::FusedMultiplyAdd($p, $r, $one)
         [Wide]$two = [Wide]::AsSingle([Wide]::ShiftLeft([Wide]::ConvertToInt32($n + [Wide]::Create(127)), 23))
-        [Wide]::Store($p * $two, $x, $i)
+        $p = $p * $two; $sum += $p; [Wide]::Store($p, $x, $i)
     }
+    $total[$slot] = [Wide]::Sum($sum)
 })
 # x becomes gelu(x). See Make-Demucs.ps1 for where the polynomial comes from.
 [LoopCompiler]::Add('Set-Gelu', {
@@ -521,29 +512,24 @@ function Invoke-Loop([string]$name, [int]$count, [object[]]$with) {
         Set-Gelu $x ($at + $r * $row + [long]$c * $step) ([long]$step * [Math]::Min(48, $cols - $c)) $poly
     }
 })
-[LoopCompiler]::Add('Gate', {
-    param([float[]]$x, [long]$xAt, [long]$xRow, [float[]]$y, [long]$yAt, [long]$yRow, [int]$step, [int]$cols, [int]$tiles, [int]$from, [int]$to)
-    for ([int]$i = $from; $i -lt $to; $i++) {
-        [int]$r = [Math]::Floor($i / $tiles); [int]$c = ($i - $r * $tiles) * 48
-        Add-Gated $x ($xAt + $r * $xRow + [long]$c * 2 * $step) $step ([Math]::Min(48, $cols - $c)) $x 0 $y ($yAt + $r * $yRow + [long]$c * $step)
-    }
-})
-
 # ---- normalising ----
 # Adds up each tile, and its squares. Sums stay short in 32 bits and are joined in 64.
+[LoopCompiler]::Add('Measure-Tile', {
+    param([float[]]$x, [long]$p, [long]$count, [double[]]$sums, [int]$i)
+    [int]$lot = [Wide]::Count; [long]$end = $p + $count; [double]$sum = 0; [double]$square = 0
+    while ($p + $lot -le $end) {
+        [Wide]$s = [Wide]::Create(0); [Wide]$q = $s; [long]$stop = [Math]::Min($end, $p + 32 * $lot)
+        while ($p + $lot -le $stop) { [Wide]$v = [Wide]::Load($x, $p); $s += $v; $q = [Wide]::FusedMultiplyAdd($v, $v, $q); $p += $lot }
+        $sum += [Wide]::Sum($s); $square += [Wide]::Sum($q)
+    }
+    while ($p -lt $end) { [double]$one = $x[$p]; $sum += $one; $square += $one * $one; $p++ }
+    $sums[2 * $i] = $sum; $sums[2 * $i + 1] = $square
+})
 [LoopCompiler]::Add('Measure-Tiles', {
     param([float[]]$x, [long]$at, [long]$row, [int]$step, [int]$cols, [int]$tiles, [double[]]$sums, [int]$from, [int]$to)
-    [int]$lot = [Wide]::Count
     for ([int]$i = $from; $i -lt $to; $i++) {
         [int]$r = [Math]::Floor($i / $tiles); [int]$c = ($i - $r * $tiles) * 48
-        [long]$p = $at + $r * $row + [long]$c * $step; [long]$end = $p + [long]$step * [Math]::Min(48, $cols - $c); [double]$sum = 0; [double]$square = 0
-        while ($p + $lot -le $end) {
-            [Wide]$s = [Wide]::Create(0); [Wide]$q = $s; [long]$stop = [Math]::Min($end, $p + 32 * $lot)
-            while ($p + $lot -le $stop) { [Wide]$v = [Wide]::Load($x, $p); $s += $v; $q = [Wide]::FusedMultiplyAdd($v, $v, $q); $p += $lot }
-            $sum += [Wide]::Sum($s); $square += [Wide]::Sum($q)
-        }
-        while ($p -lt $end) { [double]$one = $x[$p]; $sum += $one; $square += $one * $one; $p++ }
-        $sums[2 * $i] = $sum; $sums[2 * $i + 1] = $square
+        Measure-Tile $x ($at + $r * $row + [long]$c * $step) ([long]$step * [Math]::Min(48, $cols - $c)) $sums $i
     }
 })
 # Joins the tiles of each group into its mean and variance.
@@ -573,36 +559,101 @@ function Invoke-Loop([string]$name, [int]$count, [object[]]$with) {
         if ($then -eq 2) { [int]$half = $step -shr 1; Add-Gated $x $start $half $n $scale 1 $y ($yAt + $r * $yRow + [long]$c * $half) }
     }
 })
-# Each place on its own: y = (x - its mean) / its deviation * weight + bias
-[LoopCompiler]::Add('Normalize-Places', {
-    param([float[]]$x, [long]$xAt, [long]$xRow, [int]$step, [int]$cols, [int]$tiles, [float[]]$w, [float[]]$b, [float[]]$y, [long]$yAt, [long]$yRow, [int]$from, [int]$to)
-    [int]$lot = [Wide]::Count
-    for ([int]$i = $from; $i -lt $to; $i++) {
-        [int]$r = [Math]::Floor($i / $tiles); [int]$c = ($i - $r * $tiles) * 48; [int]$n = [Math]::Min(48, $cols - $c)
-        [long]$p = $xAt + $r * $xRow + [long]$c * $step; [long]$q = $yAt + $r * $yRow + [long]$c * $step
-        for ([int]$k = 0; $k -lt $n; $k++) {
-            [Wide]$s = [Wide]::Create(0); [int]$j = 0
-            for ($j = 0; $j -lt $step; $j += $lot) { $s += [Wide]::Load($x, $p + $j) }
-            [Wide]$m = [Wide]::Create([Wide]::Sum($s) / [float]$step); $s = [Wide]::Create(0)
-            for ($j = 0; $j -lt $step; $j += $lot) { [Wide]$v = [Wide]::Load($x, $p + $j) - $m; $s = [Wide]::FusedMultiplyAdd($v, $v, $s) }
-            [Wide]$d = [Wide]::Create([float]1 / [MathF]::Sqrt([Wide]::Sum($s) / [float]$step + 0.00001))
-            for ($j = 0; $j -lt $step; $j += $lot) { [Wide]::Store([Wide]::FusedMultiplyAdd(([Wide]::Load($x, $p + $j) - $m) * $d, [Wide]::Load($w, $j), [Wide]::Load($b, $j)), $y, $q + $j) }
-            $p += $step; $q += $step
+# One round of the residual branch on the spectrogram side, a whole row at a time. Rows don't hear each other here, so a row can go through
+# all of it without leaving the nearest cache.
+[LoopCompiler]::Add('Residual-Row', {
+    param([float[]]$x, [long]$at, [long]$row, [int]$step, [int]$cols, [int]$channels, [int[]]$taps, [float[]]$w1, [float[]]$b1, [float[]]$nw1, [float[]]$nb1,
+        [float[]]$w2, [float[]]$b2, [float[]]$nw2, [float[]]$nb2, [float[]]$scale, [float[]]$poly, [int]$from, [int]$to)
+    [int]$lot = [Wide]::Count; [int]$small = $b1.Length; [int]$tiles = [Math]::Ceiling($cols / 48); [int[]]$tap = [int[]]::new(1); [double[]]$sums = [double[]]::new(2 * $tiles)
+    [double[]]$mean = [double[]]::new(1); [double[]]$variance = [double[]]::new(1); [float[]]$h = [float[]]::new($cols * $small); [float[]]$y = [float[]]::new($cols * 2 * $step)
+    for ([int]$r = $from; $r -lt $to; $r++) {
+        [long]$p = $at + $r * $row; [int]$t = 0; [int]$c = 0; [int]$n = 0
+        for ($t = 0; $t -lt $tiles; $t++) {
+            $c = $t * 48; $n = [Math]::Min(48, $cols - $c)
+            Mix-Tile $x ($p + [long]$c * $step) $step $taps $step $w1 $b1 $h ([long]$c * $small) $small $n ([int]($small / $lot)); Measure-Tile $h ([long]$c * $small) ([long]$small * $n) $sums $t
         }
+        Join-Tiles $sums $tiles ([double]($cols * ($channels -shr 3))) $mean $variance 0 1
+        Normalize $h 0 0 $small $cols $tiles $mean $variance 1 $nw1 $nb1 1 $poly $scale $h 0 0 0 $tiles
+        for ($t = 0; $t -lt $tiles; $t++) {
+            $c = $t * 48; $n = [Math]::Min(48, $cols - $c)
+            Mix-Tile $h ([long]$c * $small) $small $tap ($channels -shr 3) $w2 $b2 $y ([long]$c * 2 * $step) (2 * $step) $n ([int](2 * $step / $lot)); Measure-Tile $y ([long]$c * 2 * $step) ([long]2 * $step * $n) $sums $t
+        }
+        Join-Tiles $sums $tiles ([double]($cols * 2 * $channels)) $mean $variance 0 1
+        Normalize $y 0 0 (2 * $step) $cols $tiles $mean $variance 1 $nw2 $nb2 2 $poly $scale $x $p 0 0 $tiles
+    }
+})
+# Each place on its own: y = (x - its mean) / its deviation * weight + bias
+[LoopCompiler]::Add('Normalize-Tile', {
+    param([float[]]$x, [long]$p, [int]$step, [int]$n, [float[]]$w, [float[]]$b, [float[]]$y, [long]$q)
+    [int]$lot = [Wide]::Count
+    for ([int]$k = 0; $k -lt $n; $k++) {
+        [Wide]$s = [Wide]::Create(0); [int]$j = 0
+        for ($j = 0; $j -lt $step; $j += $lot) { $s += [Wide]::Load($x, $p + $j) }
+        [Wide]$m = [Wide]::Create([Wide]::Sum($s) / [float]$step); $s = [Wide]::Create(0)
+        for ($j = 0; $j -lt $step; $j += $lot) { [Wide]$v = [Wide]::Load($x, $p + $j) - $m; $s = [Wide]::FusedMultiplyAdd($v, $v, $s) }
+        [Wide]$d = [Wide]::Create([float]1 / [MathF]::Sqrt([Wide]::Sum($s) / [float]$step + 0.00001))
+        for ($j = 0; $j -lt $step; $j += $lot) { [Wide]::Store([Wide]::FusedMultiplyAdd(([Wide]::Load($x, $p + $j) - $m) * $d, [Wide]::Load($w, $j), [Wide]::Load($b, $j)), $y, $q + $j) }
+        $p += $step; $q += $step
     }
 })
 # x = x + y * scale, place by place
+[LoopCompiler]::Add('Add-Tile', {
+    param([float[]]$x, [long]$p, [float[]]$y, [long]$q, [int]$step, [int]$n, [float[]]$scale)
+    for ([int]$k = 0; $k -lt $n; $k++) {
+        for ([int]$j = 0; $j -lt $step; $j += [Wide]::Count) { [Wide]::Store([Wide]::FusedMultiplyAdd([Wide]::Load($y, $q + $j), [Wide]::Load($scale, $j), [Wide]::Load($x, $p + $j)), $x, $p + $j) }
+        $p += $step; $q += $step
+    }
+})
+[LoopCompiler]::Add('Normalize-Places', {
+    param([float[]]$x, [long]$xAt, [long]$xRow, [int]$step, [int]$cols, [int]$tiles, [float[]]$w, [float[]]$b, [float[]]$y, [long]$yAt, [long]$yRow, [int]$from, [int]$to)
+    for ([int]$i = $from; $i -lt $to; $i++) {
+        [int]$r = [Math]::Floor($i / $tiles); [int]$c = ($i - $r * $tiles) * 48
+        Normalize-Tile $x ($xAt + $r * $xRow + [long]$c * $step) $step ([Math]::Min(48, $cols - $c)) $w $b $y ($yAt + $r * $yRow + [long]$c * $step)
+    }
+})
 [LoopCompiler]::Add('Add-Scaled', {
     param([float[]]$x, [long]$xAt, [long]$xRow, [float[]]$y, [long]$yAt, [long]$yRow, [int]$step, [int]$cols, [int]$tiles, [float[]]$scale, [int]$from, [int]$to)
     for ([int]$i = $from; $i -lt $to; $i++) {
-        [int]$r = [Math]::Floor($i / $tiles); [int]$c = ($i - $r * $tiles) * 48; [int]$n = [Math]::Min(48, $cols - $c)
-        [long]$p = $xAt + $r * $xRow + [long]$c * $step; [long]$q = $yAt + $r * $yRow + [long]$c * $step
-        for ([int]$k = 0; $k -lt $n; $k++) {
-            for ([int]$j = 0; $j -lt $step; $j += [Wide]::Count) { [Wide]::Store([Wide]::FusedMultiplyAdd([Wide]::Load($y, $q + $j), [Wide]::Load($scale, $j), [Wide]::Load($x, $p + $j)), $x, $p + $j) }
-            $p += $step; $q += $step
-        }
+        [int]$r = [Math]::Floor($i / $tiles); [int]$c = ($i - $r * $tiles) * 48
+        Add-Tile $x ($xAt + $r * $xRow + [long]$c * $step) $y ($yAt + $r * $yRow + [long]$c * $step) $step ([Math]::Min(48, $cols - $c)) $scale
     }
 })
+# The second half of a transformer layer. Every place is worked out alone, so all of it happens to one tile before the next:
+# add what attention brought, normalise, widen to 1536, GELU, narrow to 384, add, and add the tile up for the last normalisation.
+[LoopCompiler]::Add('Feed-Forward', {
+    param([float[]]$x, [long]$at, [long]$row, [int]$cols, [float[]]$heard, [long]$hAt, [long]$hRow, [float[]]$outW, [float[]]$outB, [float[]]$scale1, [float[]]$nw, [float[]]$nb,
+        [float[]]$w1, [float[]]$b1, [float[]]$poly, [float[]]$w2, [float[]]$b2, [float[]]$scale2, [double[]]$sums, [int]$from, [int]$to)
+    [int]$tiles = [Math]::Ceiling($cols / 84); [int[]]$tap = [int[]]::new(1); [float[]]$narrow = [float[]]::new(84 * 384); [float[]]$broad = [float[]]::new(84 * 1536); [int]$lot = [Wide]::Count
+    for ([int]$i = $from; $i -lt $to; $i++) {
+        [int]$r = [Math]::Floor($i / $tiles); [int]$c = ($i - $r * $tiles) * 84; [int]$n = [Math]::Min(84, $cols - $c); [long]$p = $at + $r * $row + [long]$c * 384
+        Mix-Tile $heard ($hAt + $r * $hRow + [long]$c * 384) 384 $tap 384 $outW $outB $narrow 0 384 $n ([int](384 / $lot))
+        Add-Tile $x $p $narrow 0 384 $n $scale1
+        Normalize-Tile $x $p 384 $n $nw $nb $narrow 0
+        Mix-Tile $narrow 0 384 $tap 384 $w1 $b1 $broad 0 1536 $n ([int](1536 / $lot))
+        Set-Gelu $broad 0 ([long]1536 * $n) $poly
+        Mix-Tile $broad 0 1536 $tap 1536 $w2 $b2 $narrow 0 384 $n ([int](384 / $lot))
+        Add-Tile $x $p $narrow 0 384 $n $scale2
+        Measure-Tile $x $p ([long]384 * $n) $sums $i
+    }
+})
+# The loops below split a grid of rows and columns into tiles, 48 columns wide unless told otherwise. Piece i of the work is one tile.
+# Mix also does what comes right after, while the tile is still in the nearest cache: 1 is GELU, 2 is the gate, 3 adds the tile up for
+# Join-Tiles, 0 is nothing.
+[LoopCompiler]::Add('Mix', {
+    param([float[]]$x, [long]$xAt, [long]$xRow, [int]$xStep, [int[]]$taps, [int]$ins, [float[]]$w, [float[]]$bias,
+        [float[]]$y, [long]$yAt, [long]$yRow, [int]$yStep, [int]$groups, [int]$cols, [int]$wide, [int]$then, [float[]]$poly, [double[]]$sums, [int]$from, [int]$to)
+    [int]$tiles = [Math]::Ceiling($cols / $wide); [int]$full = $groups * [Wide]::Count; [float[]]$spare = [float[]]::new(0)
+    if ($then -eq 2) { $spare = [float[]]::new($wide * $full) }
+    for ([int]$i = $from; $i -lt $to; $i++) {
+        [int]$r = [Math]::Floor($i / $tiles); [int]$c = ($i - $r * $tiles) * $wide; [int]$n = [Math]::Min($wide, $cols - $c)
+        [long]$in = $xAt + $r * $xRow + [long]$c * $xStep; [long]$out = $yAt + $r * $yRow + [long]$c * $yStep
+        if ($then -eq 2) { Mix-Tile $x $in $xStep $taps $ins $w $bias $spare 0 $full $n $groups; Add-Gated $spare 0 $yStep $n $spare 0 $y $out }
+        else { Mix-Tile $x $in $xStep $taps $ins $w $bias $y $out $yStep $n $groups }
+        if ($then -eq 1) { Set-Gelu $y $out ([long]$yStep * $n) $poly }
+        if ($then -eq 3) { Measure-Tile $y $out ([long]$yStep * $n) $sums $i }
+    }
+})
+
 # x = (x - mean) * factor
 [LoopCompiler]::Add('Shift-Level', {
     param([float[]]$x, [long]$at, [long]$row, [int]$step, [int]$cols, [int]$tiles, [float]$mean, [float]$factor, [int]$from, [int]$to)
@@ -635,7 +686,7 @@ function Invoke-Loop([string]$name, [int]$count, [object[]]$with) {
 [LoopCompiler]::Add('Attend', {
     param([float[]]$x, [long]$xAt, [long]$xRow, [float[]]$keys, [float[]]$values, [int]$places, [int]$padded, [float[]]$y, [long]$yAt, [long]$yRow, [int]$cols, [int]$tiles, [int]$from, [int]$to)
     [int]$lot = [Wide]::Count; [int[]]$tap = [int[]]::new(1); [float[]]$none = [float[]]::new(0); [float[]]$share = [float[]]::new(24 * $padded)
-    [float[]]$k = [float[]]::new(48 * $padded); [float[]]$u = [float[]]::new(48 * $places); [Wide]$small = [Wide]::Create(0.14433756729740643)
+    [float[]]$k = [float[]]::new(48 * $padded); [float[]]$u = [float[]]::new(48 * $places); [float[]]$total = [float[]]::new(24)
     [int]$had = -1
     for ([int]$i = $from; $i -lt $to; $i++) {
         [int]$h = [Math]::Floor($i / $tiles); [int]$rest = $i - $h * $tiles; [int]$perRow = [Math]::Ceiling($cols / 24)
@@ -647,15 +698,16 @@ function Invoke-Loop([string]$name, [int]$count, [object[]]$with) {
         for ([int]$q = 0; $q -lt $n; $q++) {
             [long]$at = [long]$q * $padded; [long]$j = 0; [long]$end = $at + $places
             for ($j = $end; $j -lt $at + $padded; $j++) { $share[$j] = -1e30 }
-            [Wide]$top = [Wide]::Create(-1e30)
-            for ($j = $at; $j -lt $at + $padded; $j += $lot) { [Wide]$s = [Wide]::Load($share, $j) * $small; $top = [Wide]::Max($top, $s); [Wide]::Store($s, $share, $j) }
+            [Wide]$top = [Wide]::Create(-1e30); for ($j = $at; $j -lt $at + $padded; $j += $lot) { $top = [Wide]::Max($top, [Wide]::Load($share, $j)) }
             [float]$most = -1e30; for ([int]$l = 0; $l -lt $lot; $l++) { $most = [Math]::Max($most, [Wide]::GetElement($top, $l)) }
-            Set-Exp $share $at $padded $most
-            for ($j = $end; $j -lt $at + $padded; $j++) { $share[$j] = 0 }
-            [Wide]$sum = [Wide]::Create(0); for ($j = $at; $j -lt $at + $padded; $j += $lot) { $sum += [Wide]::Load($share, $j) }
-            [Wide]$over = [Wide]::Create([float]1 / [Wide]::Sum($sum)); for ($j = $at; $j -lt $at + $padded; $j += $lot) { [Wide]::Store([Wide]::Load($share, $j) * $over, $share, $j) }
+            Set-Shares $share $at $padded $most 0.14433756729740643 $total $q
         }
-        Mix-Tile $share 0 $padded $tap $places $u $none $y ($yAt + $r * $yRow + [long]$c * 384 + $h * 48) 384 $n ([int](48 / $lot))
+        [long]$out = $yAt + $r * $yRow + [long]$c * 384 + $h * 48
+        Mix-Tile $share 0 $padded $tap $places $u $none $y $out 384 $n ([int](48 / $lot))
+        for ([int]$q = 0; $q -lt $n; $q++) {      # now make the shares add up to one
+            [Wide]$over = [Wide]::Create([float]1 / $total[$q]); for ([long]$j = $out; $j -lt $out + 48; $j += $lot) { [Wide]::Store([Wide]::Load($y, $j) * $over, $y, $j) }
+            $out += 384
+        }
     }
 })
 
@@ -861,57 +913,62 @@ function Import-Model([string]$path) {
 
 # ---- layers, on grids ----
 # y[row, col] = mix of the places of x that $taps names. Rows and columns of x advance by $down and $along.
-function Invoke-Mix([Grid]$x, [Mixer]$by, [int[]]$taps, [Grid]$y, [int]$down = 1, [int]$along = 1) {
-    $tile = if ($by.Weight.Length -gt 100000 -and $taps.Count -eq 1) { 168 } else { 48 }      # big tables are worth using longer once they are at hand
-    Invoke-Loop Mix ($y.Rows * [int][Math]::Ceiling($y.Cols / $tile)) @($x.V, $x.At, ($down * $x.Row), ($along * $x.Step), $taps, $by.Ins, $by.Weight, $by.Bias, $y.V, $y.At, $y.Row, $y.Step, [int]($by.Step / $wide), $y.Cols, $tile)
+$noSums = [double[]]::new(0)
+function Invoke-Mix([Grid]$x, [Mixer]$by, [int[]]$taps, [Grid]$y, [int]$down = 1, [int]$along = 1, [int]$then = 0, [double[]]$sums = $noSums) {
+    $tile = if ($by.Weight.Length -gt 100000 -and $taps.Count -eq 1 -and $then -ne 3) { 168 } else { 48 }      # big tables are worth using longer once they are at hand
+    Invoke-Loop Mix ($y.Rows * [int][Math]::Ceiling($y.Cols / $tile)) @($x.V, $x.At, ($down * $x.Row), ($along * $x.Step), $taps, $by.Ins, $by.Weight, $by.Bias, $y.V, $y.At, $y.Row, $y.Step, [int]($by.Step / $wide), $y.Cols, $tile, $then, $m['gelu'], $sums)
 }
 function Measure-Level([Grid]$x, [int]$channels, [bool]$byRow) {
-    $groups = if ($byRow) { $x.Rows } else { 1 }; $n = $x.Rows * $x.Tiles; $sums = [double[]]::new(2 * $n); $mean = [double[]]::new($groups); $var = [double[]]::new($groups)
+    $groups = if ($byRow) { $x.Rows } else { 1 }; $n = $x.Rows * $x.Tiles; $sums = [double[]]::new(2 * $n)
     Invoke-Loop Measure-Tiles $n @($x.V, $x.At, $x.Row, $x.Step, $x.Cols, $x.Tiles, $sums)
+    return Join-Level $x $channels $groups $sums
+}
+function Join-Level([Grid]$x, [int]$channels, [int]$groups, [double[]]$sums) {
+    $n = $sums.Length / 2; $mean = [double[]]::new($groups); $var = [double[]]::new($groups)
     Invoke-Loop Join-Tiles $groups @($sums, [int]($n / $groups), [double]([double]$x.Rows / $groups * $x.Cols * $channels), $mean, $var)
     return $mean, $var
 }
 function Invoke-Gelu([Grid]$x) { Invoke-Loop Gelu ($x.Rows * $x.Tiles) @($x.V, $x.At, $x.Row, $x.Step, $x.Cols, $x.Tiles, $m['gelu']) }
-function Invoke-Gate([Grid]$x) {
-    $y = New-Grid $x.Rows $x.Cols ($x.Step / 2); Invoke-Loop Gate ($y.Rows * $y.Tiles) @($x.V, $x.At, $x.Row, $y.V, $y.At, $y.Row, $y.Step, $y.Cols, $y.Tiles); $x.Free(); return $y
-}
 function Add-Grid([Grid]$x, [Grid]$y, [float[]]$scale) { Invoke-Loop Add-Scaled ($x.Rows * $x.Tiles) @($x.V, $x.At, $x.Row, $y.V, $y.At, $y.Row, $x.Step, $x.Cols, $x.Tiles, $scale) }
 
 # Two rounds of: look a little to each side in time through a narrow layer, and add what comes back.
 function Invoke-Residual([Grid]$x, [string]$name, [int]$channels) {
     foreach ($i in 0, 1) {
         $q = "$name.dconv.layers.$i"; $reach = ($i + 1) * $x.Step; $one = $m["$q.0"]; $two = $m["$q.3"]
-        $h = New-Grid $x.Rows $x.Cols $one.Step; Invoke-Mix $x $one @((-$reach), 0, $reach) $h
-        $mean, $var = Measure-Level $h ($channels / 8) $true
+        if ($x.Rows -gt 1) {
+            Invoke-Loop Residual-Row $x.Rows @($x.V, $x.At, $x.Row, $x.Step, $x.Cols, $channels, [int[]]@((-$reach), 0, $reach), $one.Weight, $one.Bias, $m["$q.1"][0], $m["$q.1"][1], $two.Weight, $two.Bias, $m["$q.4"][0], $m["$q.4"][1], $m["$q.6"], $m['gelu'])
+            continue
+        }
+        $h = New-Grid $x.Rows $x.Cols $one.Step; $sums = [double[]]::new(2 * $h.Rows * $h.Tiles)
+        Invoke-Mix $x $one @((-$reach), 0, $reach) $h 1 1 3 $sums; $mean, $var = Join-Level $h ($channels / 8) $h.Rows $sums
         Invoke-Loop Normalize ($h.Rows * $h.Tiles) @($h.V, $h.At, $h.Row, $h.Step, $h.Cols, $h.Tiles, $mean, $var, 1, $m["$q.1"][0], $m["$q.1"][1], 1, $m['gelu'], $m['ones'], $h.V, $h.At, $h.Row)
-        $y = New-Grid $x.Rows $x.Cols $two.Step; Invoke-Mix $h $two @(0) $y; $h.Free()
-        $mean, $var = Measure-Level $y (2 * $channels) $true
+        $y = New-Grid $x.Rows $x.Cols $two.Step; $sums = [double[]]::new($sums.Length)
+        Invoke-Mix $h $two @(0) $y 1 1 3 $sums; $h.Free(); $mean, $var = Join-Level $y (2 * $channels) $y.Rows $sums
         Invoke-Loop Normalize ($y.Rows * $y.Tiles) @($y.V, $y.At, $y.Row, $y.Step, $y.Cols, $y.Tiles, $mean, $var, 1, $m["$q.4"][0], $m["$q.4"][1], 2, $m['gelu'], $m["$q.6"], $x.V, $x.At, $x.Row); $y.Free()
     }
 }
 function Invoke-Encoder([Grid]$x, [string]$name, [int]$channels) {
     $by = $m["$name.conv"]; $waveform = $x.Rows -eq 1; $jump = if ($waveform) { $x.Step } else { [int]$x.Row }
-    if ($waveform) { $y = New-Grid 1 ([int][Math]::Ceiling($x.Cols / 4)) $by.Step; Invoke-Mix $x $by @(-2..5 | ForEach-Object { $_ * $jump }) $y 1 4 }
-    else { $y = New-Grid ($x.Rows / 4) $x.Cols $by.Step; Invoke-Mix $x $by @(-2..5 | ForEach-Object { $_ * $jump }) $y 4 1 }
-    Invoke-Gelu $y; Invoke-Residual $y $name $channels
-    $by = $m["$name.rewrite"]; $z = New-Grid $y.Rows $y.Cols $by.Step; Invoke-Mix $y $by @(0) $z; $y.Free()
-    return Invoke-Gate $z
+    if ($waveform) { $y = New-Grid 1 ([int][Math]::Ceiling($x.Cols / 4)) $by.Step; Invoke-Mix $x $by @(-2..5 | ForEach-Object { $_ * $jump }) $y 1 4 1 }
+    else { $y = New-Grid ($x.Rows / 4) $x.Cols $by.Step; Invoke-Mix $x $by @(-2..5 | ForEach-Object { $_ * $jump }) $y 4 1 1 }
+    Invoke-Residual $y $name $channels
+    $by = $m["$name.rewrite"]; $z = New-Grid $y.Rows $y.Cols ($by.Step / 2); Invoke-Mix $y $by @(0) $z 1 1 2; $y.Free(); return $z
 }
 function Invoke-Decoder([Grid]$x, [Grid]$skip, [string]$name, [int]$channels, [int]$cols, [bool]$last) {
     $waveform = $x.Rows -eq 1; $row = [int]$x.Row; $c = $x.Step
     Add-Grid $x $skip $m['ones']
-    $by = $m["$name.rewrite"]; $y = New-Grid $x.Rows $x.Cols $by.Step
-    Invoke-Mix $x $by $(if ($waveform) { @((-$c), 0, $c) } else { @(foreach ($r in -1..1) { foreach ($t in -1..1) { $r * $row + $t * $c } }) }) $y
-    $y = Invoke-Gate $y; Invoke-Residual $y $name $channels
+    $by = $m["$name.rewrite"]; $y = New-Grid $x.Rows $x.Cols ($by.Step / 2)
+    Invoke-Mix $x $by $(if ($waveform) { @((-$c), 0, $c) } else { @(foreach ($r in -1..1) { foreach ($t in -1..1) { $r * $row + $t * $c } }) }) $y 1 1 2
+    Invoke-Residual $y $name $channels
     $four = $m["$name.conv_tr"]; $step = $four[0].Step
     if ($waveform) { $z = New-Grid 1 $cols $step; $jump = $c } else { $z = New-Grid (4 * $y.Rows) $cols $step; $jump = $row }
     for ($p = 0; $p -lt 4; $p++) {      # every fourth place of the result, four times over
         $part = [Grid]::new(); $part.V = $z.V; $part.Rows = $y.Rows; $part.Cols = $y.Cols; $part.Step = $step; $part.Row = 4 * $z.Row; $part.At = $z.At + $p * $z.Row
         if ($waveform) { $part.Cols = [Math]::Ceiling(($cols - $p) / 4); $part.Step = 4 * $step; $part.Row = $z.Row; $part.At = $z.At + $p * $step }
         $part.Tiles = [Math]::Ceiling($part.Cols / 48)
-        Invoke-Mix $y $four[$p] $(if ($p -lt 2) { @(0, (-$jump)) } else { @($jump, 0) }) $part
+        Invoke-Mix $y $four[$p] $(if ($p -lt 2) { @(0, (-$jump)) } else { @($jump, 0) }) $part 1 1 $(if ($last -or $waveform) { 0 } else { 1 })
     }
-    $y.Free(); if (-not $last) { Invoke-Gelu $z }
+    $y.Free(); if ($waveform -and -not $last) { Invoke-Gelu $z }
     return $z
 }
 
@@ -930,12 +987,12 @@ function Invoke-Transformer([Grid]$x, [Grid]$other, [string]$name) {
     Invoke-Loop Lay-Out 8 @($kv.V, $kv.At, $kv.Row, $kv.Cols, $places, $padded, $keys.V, $values.V); $kv.Free()
     $y = New-Grid $x.Rows $x.Cols 384; $tiles = [int]($x.Rows * [Math]::Ceiling($x.Cols / 24))
     Invoke-Loop Attend (8 * $tiles) @($q.V, $q.At, $q.Row, $keys.V, $values.V, $places, $padded, $y.V, $y.At, $y.Row, $x.Cols, $tiles); $q.Free(); $keys.Free(); $values.Free()
-    $z = Invoke-Linear $y $m["$name.out_proj"]; $y.Free(); $x2 = $x
+    $x2 = $x
     if ($other) { $x2 = New-Grid $x.Rows $x.Cols 384; [Array]::Copy($x.V, $x2.V, $x.V.Length) }      # the other side still needs x as it was
-    Add-Grid $x2 $z $m["$name.gamma_1"]; $z.Free()
-    $n = Invoke-Places $x2 $m["$name.$(if ($other) { 'norm3' } else { 'norm2' })"]; $h = Invoke-Linear $n $m["$name.linear1"]; $n.Free(); Invoke-Gelu $h
-    $z = Invoke-Linear $h $m["$name.linear2"]; $h.Free(); Add-Grid $x2 $z $m["$name.gamma_2"]; $z.Free()
-    $mean, $var = Measure-Level $x2 384 $false; $o = $m["$name.norm_out"]
+    $o = $m["$name.out_proj"]; $n = $m["$name.$(if ($other) { 'norm3' } else { 'norm2' })"]; $one = $m["$name.linear1"]; $two = $m["$name.linear2"]
+    $tiles = $x.Rows * [int][Math]::Ceiling($x.Cols / 84); $sums = [double[]]::new(2 * $tiles)
+    Invoke-Loop Feed-Forward $tiles @($x2.V, $x2.At, $x2.Row, $x2.Cols, $y.V, $y.At, $y.Row, $o.Weight, $o.Bias, $m["$name.gamma_1"], $n[0], $n[1], $one.Weight, $one.Bias, $m['gelu'], $two.Weight, $two.Bias, $m["$name.gamma_2"], $sums); $y.Free()
+    $mean, $var = Join-Level $x2 384 1 $sums; $o = $m["$name.norm_out"]
     Invoke-Loop Normalize ($x2.Rows * $x2.Tiles) @($x2.V, $x2.At, $x2.Row, 384, $x2.Cols, $x2.Tiles, $mean, $var, $x2.Rows, $o[0], $o[1], 0, $m['gelu'], $m['ones'], $x2.V, $x2.At, $x2.Row)
     return $x2
 }
